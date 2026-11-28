@@ -8,6 +8,7 @@ import { HmrcApiError, hmrcFetch } from "@/lib/hmrc/client";
 import { hmrcConnectEnabled, hmrcEnvironment, type HmrcEnvironment } from "@/lib/hmrc/config";
 import type { HmrcFraudContext } from "@/lib/hmrc/fraud-headers";
 import { syncVatObligations, vrnFromVatNumber, type VatObligationsSyncResult } from "@/lib/hmrc/vat-obligations";
+import { syncFiledVatReturns } from "@/lib/hmrc/vat-filed-returns";
 import { addDays } from "@/lib/ledger/corporation-tax";
 import {
   MATCH_DAYS_AFTER,
@@ -201,13 +202,16 @@ export async function syncVatAccount(params: SyncParams): Promise<VatAccountSync
 }
 
 /**
- * Everything Alfa checks with HMRC for VAT: the periods, then what's owed and
- * paid. The periods are stored before the second call, so they still show if
- * it fails, and the error still reaches the caller.
+ * Everything Alfa checks with HMRC for VAT: the periods, HMRC's copy of any
+ * newly filed return, then what's owed and paid. The periods are stored
+ * before the later calls, so they still show if one fails, and the error
+ * still reaches the caller. A filed return HMRC can't give back now is
+ * fetched on a later sync.
  */
 export async function syncVatFromHmrc(params: SyncParams): Promise<VatObligationsSyncResult> {
   const result = await syncVatObligations(params);
   if (!result.ok) return result;
+  await syncFiledVatReturns(params);
   await syncVatAccount(params);
   return result;
 }

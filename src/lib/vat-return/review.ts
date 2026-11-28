@@ -5,6 +5,7 @@
  * from the page.
  */
 import type { VatBox, VatBoxes, VatContribution, VatReturn } from "@/lib/vat-return/calc";
+import { correctionBlocker } from "@/lib/vat-return/corrections";
 
 export interface BoxRow {
   box: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
@@ -92,16 +93,26 @@ export function itemsNeedingReview(contributions: VatContribution[]): VatContrib
   });
 }
 
-/** Reasons the return can't be prepared yet; empty when it can. */
-export function vatReturnBlockers(r: Pick<VatReturn, "contributions">): string[] {
+/**
+ * Reasons the return can't be prepared yet; empty when it can. A return
+ * carrying corrections (PR 6) is also stopped when they are over HMRC's limit.
+ */
+export function vatReturnBlockers(
+  r: Pick<VatReturn, "contributions"> & { correctionPence?: number; boxes?: VatBoxes },
+): string[] {
+  const blockers: string[] = [];
   const review = itemsNeedingReview(r.contributions).length;
-  return review
-    ? [
-        review === 1
-          ? "1 document has a tax code to check before the return can be prepared."
-          : `${review} documents have tax codes to check before the return can be prepared.`,
-      ]
-    : [];
+  if (review) {
+    blockers.push(
+      review === 1
+        ? "1 document has a tax code to check before the return can be prepared."
+        : `${review} documents have tax codes to check before the return can be prepared.`,
+    );
+  }
+  const overLimit =
+    r.correctionPence && r.boxes ? correctionBlocker(r.correctionPence, r.boxes.totalValueSalesExVAT) : null;
+  if (overLimit) blockers.push(overLimit);
+  return blockers;
 }
 
 /** Boxes whose figure has changed since the return was prepared. */

@@ -11,7 +11,7 @@ import { submitVatReturn } from "@/lib/vat-return/submit";
 import type { VatBoxes } from "@/lib/vat-return/calc";
 import type { ActionResult } from "@/actions/result";
 import { findVatReturnPeriod } from "@/lib/vat-return/periods";
-import { getVatReturn } from "@/lib/vat-return/queries";
+import { addCorrections, getVatReturnForFiling, removeCorrections } from "@/lib/vat-return/filing";
 import { vatReturnBlockers } from "@/lib/vat-return/review";
 
 const NOTE_MAX = 2000;
@@ -32,7 +32,7 @@ export async function prepareVatReturn(slug: string, note: string): Promise<Acti
       if (period.status === "in_progress") {
         return { ok: false, error: "This period hasn't ended yet, so the return can't be prepared." };
       }
-      const result = await getVatReturn(companyId, period);
+      const result = await getVatReturnForFiling(companyId, period);
       if (!result.ok) return { ok: false, error: "Alfa can't work out this return for your VAT scheme yet." };
       const blockers = vatReturnBlockers(result);
       if (blockers.length) return { ok: false, error: blockers[0]! };
@@ -84,6 +84,44 @@ export async function clearVatReturnPreparation(slug: string): Promise<ActionRes
     },
     {
       audit: { action: "vat_return.unprepared", entityType: "vat_return", meta: { period: slug } },
+      paths: ["/vat-returns", `/vat-returns/${slug}`],
+    },
+  );
+}
+
+/**
+ * Carry the errors on earlier filed returns into this one (PR 6), within
+ * HMRC's limit. Whoever can prepare a return can do this; an admin still
+ * checks the boxes before submitting.
+ */
+export async function includeVatCorrections(slug: string): Promise<ActionResult> {
+  return mutate(
+    "tax:prepare",
+    async ({ companyId, localUserId }) => {
+      const period = await findVatReturnPeriod(companyId, slug);
+      if (!period) return { ok: false, error: "That VAT period wasn't found." };
+      const result = await addCorrections(companyId, localUserId, period);
+      return result.ok ? { ok: true } : result;
+    },
+    {
+      audit: { action: "vat_return.corrections_added", entityType: "vat_return", meta: { period: slug } },
+      paths: ["/vat-returns", `/vat-returns/${slug}`],
+    },
+  );
+}
+
+/** Take the corrections back out of a return before it is submitted. */
+export async function removeVatCorrections(slug: string): Promise<ActionResult> {
+  return mutate(
+    "tax:prepare",
+    async ({ companyId }) => {
+      const period = await findVatReturnPeriod(companyId, slug);
+      if (!period) return { ok: false, error: "That VAT period wasn't found." };
+      const result = await removeCorrections(companyId, period);
+      return result.ok ? { ok: true } : result;
+    },
+    {
+      audit: { action: "vat_return.corrections_removed", entityType: "vat_return", meta: { period: slug } },
       paths: ["/vat-returns", `/vat-returns/${slug}`],
     },
   );

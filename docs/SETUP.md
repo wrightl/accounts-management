@@ -224,10 +224,54 @@ return stores HMRC's receipt, locks the books to the period end and emails the
 person who submitted it. In the sandbox, submit for the test organisation's
 open periods; HMRC's sandbox accepts any figures.
 
+**What's owed and paid.** Each check with HMRC also fetches the company's VAT
+liabilities and payments for the last year. The VAT returns page shows what is
+still to pay and each payment beside the bank row that paid it, and Safe to pay
+and the forecast use HMRC's amounts for any quarter HMRC has charged.
+
+**Filed returns and corrections.** Each check also reads back HMRC's copy of
+up to four filed returns Alfa hasn't read yet, once each. A filed period's page
+shows HMRC's figures beside what Alfa sent and what the books say now. When the
+books now give different VAT for a filed return, the next return to file shows
+the difference. If its net value is within HMRC's limit (£10,000, or 1% of that
+return's Box 6 up to £50,000), anyone who can prepare returns can carry it into
+that return, in Box 1 or Box 4; over the limit, Alfa points to form VAT652.
+HMRC has no copy of returns filed before Making Tax Digital, so those can't be
+checked.
+
 Alfa can't send `Gov-Client-Public-Port`, because Vercel doesn't pass on the
 port the client connected from. HMRC's validator reports it as missing, and the
 CI check allows that one error. Before going live, tell HMRC why it can't be
-sent, as their validator asks.
+sent, as their validator asks (a draft is in `docs/hmrc-public-port-email.md`).
+
+### Moving to HMRC production
+
+HMRC grants production credentials only after checking the software. In order:
+
+1. **Sandbox testing.** With the final code, in the sandbox: connect, check the
+   VAT periods, submit a return for an open period, see the receipt, and check
+   with HMRC again so the period shows as filed, its return is read back and
+   the liabilities and payments load. HMRC looks for these calls in the
+   sandbox logs of the application.
+2. **Fraud prevention headers.** The CI check against HMRC's Test Fraud
+   Prevention Headers API passes with only the `Gov-Client-Public-Port` error,
+   and HMRC has the explanation for it.
+3. **Application details on the Developer Hub.** Add the production redirect
+   URI, the privacy policy and terms of use URLs (`/privacy` and `/terms`), and
+   complete HMRC's checklist for the application, including how Alfa stores
+   tokens (sealed with `SECRET_BOX_KEY`) and who can submit (admins only, after
+   the declaration).
+4. **Ask for production credentials.** HMRC reviews the application and may
+   ask for a demonstration. Once approved, it issues production credentials,
+   which are separate from the sandbox ones.
+5. **Switch over.** On Vercel Production only, set `HMRC_CLIENT_ID` and
+   `HMRC_CLIENT_SECRET` to the production values and `HMRC_ENV=production`.
+   Keep Preview on the sandbox. Connections are per environment, so each
+   company connects again in production; sandbox connections, periods and
+   submissions stay in the database marked `sandbox` and aren't shown.
+6. **First live return.** Have a pilot company file one quarter, check the
+   receipt and that the next check with HMRC shows it filed with matching
+   figures, before inviting others.
 
 ## 6. Custom subdomain **(you)**
 
@@ -376,5 +420,6 @@ hand or from a GitHub Actions `preview` environment.
 - [ ] Off Vercel only: the proxy overwrites `X-Forwarded-For`, or `CLIENT_IP_HEADER` is set (section 4c)
 - [ ] First Production deploy applied data migration `0001_platform_admin` (Clerk invite received)
 - [ ] Remove unused `ALLOW_PROD_SEED` from Vercel if it was set for the old CLI seed
+- [ ] HMRC: production credentials issued and `HMRC_ENV=production` on Production only (section 5c, "Moving to HMRC production")
 - [ ] `/platform` health all green
 - [ ] Errors appear in `/platform` logs (`reportError` / `onRequestError`); add Sentry when you outgrow `platform_logs`
