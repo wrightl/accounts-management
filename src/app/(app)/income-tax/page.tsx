@@ -13,6 +13,7 @@ import {
   taxYearOf,
   taxYearWords,
 } from "@/lib/income-tax/mtd";
+import { listItsaPeriods } from "@/lib/income-tax/periods";
 import { getIncomeTaxSettings } from "@/lib/income-tax/settings";
 import { formatGBP } from "@/lib/money";
 import { formatIsoDateLong } from "@/lib/dates";
@@ -91,9 +92,10 @@ export default async function IncomeTaxPage() {
   const [canConnect, canPrepare] = await Promise.all([hasPermission("tax:connect"), hasPermission("tax:prepare")]);
   const connectEnabled = hmrcConnectEnabled();
   const itsaEnabled = hmrcItsaEnabled();
-  const [status, stored] = await Promise.all([
+  const [status, stored, periods] = await Promise.all([
     connectEnabled ? getHmrcConnectionStatus(companyId) : null,
     getStoredItsa(companyId),
+    listItsaPeriods(companyId, today),
   ]);
   const missing = status?.connected ? missingHmrcScopes("sole_trader", status.scopes) : [];
   const check = checkMtdForIncomeTax(settings.itsaQualifyingIncome);
@@ -113,7 +115,6 @@ export default async function IncomeTaxPage() {
   );
   const selfEmployments = stored?.businesses.filter((b) => b.typeOfBusiness === "self-employment") ?? [];
   const otherSources = stored?.businesses.filter((b) => b.typeOfBusiness !== "self-employment") ?? [];
-  const quarterly = stored?.obligations.filter((o) => o.kind === "quarterly") ?? [];
   const finals = stored?.obligations.filter((o) => o.kind === "final_declaration") ?? [];
   const needsChoice = selfEmployments.length > 1 && !selfEmployments.some((b) => b.linked);
 
@@ -213,6 +214,57 @@ export default async function IncomeTaxPage() {
         )}
       </section>
 
+      <section className="mt-10 max-w-3xl space-y-3">
+        <h2 className="font-display text-lg font-semibold">Quarterly updates</h2>
+        <p className="text-sm text-muted">
+          {periods.source === "hmrc"
+            ? "The periods HMRC expects from you. "
+            : periods.mtdFrom
+              ? "The standard quarters from when Making Tax Digital applies to you. Once Alfa is connected to HMRC it uses HMRC's own periods. "
+              : "This tax year's quarters, as a preview until you know when Making Tax Digital applies to you. "}
+          Each update covers the tax year from its start. Open one to see the figures Alfa would send and where each
+          comes from.{" "}
+          <Link href="/income-tax/categories" className="underline">
+            Choose the HMRC line for each expense category
+          </Link>
+          .
+        </p>
+        <Table>
+          <THead>
+            <TR>
+              <TH>Period</TH>
+              <TH>Due</TH>
+              <TH>Status</TH>
+            </TR>
+          </THead>
+          <TBody>
+            {periods.periods.map((p) => (
+              <TR key={p.slug}>
+                <TD className="text-sm">
+                  <Link href={`/income-tax/${p.slug}`} className="underline">
+                    <DisplayDate value={p.periodStart} /> to <DisplayDate value={p.periodEnd} />
+                  </Link>
+                </TD>
+                <TD className="text-sm">
+                  <DisplayDate value={p.dueDate} />
+                </TD>
+                <TD className="text-sm">
+                  {p.status === "filed" ? (
+                    <>Received{p.receivedOn ? <> <DisplayDate value={p.receivedOn} /></> : null}</>
+                  ) : p.status === "in_progress" ? (
+                    "Quarter not ended"
+                  ) : p.dueDate < today ? (
+                    <span className="font-semibold text-destructive">Overdue</span>
+                  ) : (
+                    "To send"
+                  )}
+                </TD>
+              </TR>
+            ))}
+          </TBody>
+        </Table>
+      </section>
+
       {stored ? (
         <section className="mt-10 max-w-3xl space-y-6">
           <div className="space-y-2">
@@ -250,16 +302,6 @@ export default async function IncomeTaxPage() {
               </>
             )}
           </div>
-
-          {quarterly.length ? (
-            <div className="space-y-2">
-              <h2 className="font-display text-lg font-semibold">Quarterly updates</h2>
-              <p className="text-sm text-muted">
-                Each update covers the tax year so far. Sending them from Alfa comes next.
-              </p>
-              <ObligationRows rows={quarterly} today={today} />
-            </div>
-          ) : null}
 
           {finals.length ? (
             <div className="space-y-2">
