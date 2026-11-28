@@ -750,6 +750,13 @@
       "when": 1795875695984,
       "tag": "0106_vat_accounting_scheme",
       "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1795878117646,
+      "tag": "0107_vat_return_preparations",
+      "breakpoints": true
     }
   ]
 }

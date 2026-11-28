@@ -10,6 +10,7 @@ describe("accountant RBAC (filing, read-only records and queries)", () => {
       "queries:read",
       "records:read",
       "reports:export",
+      "tax:prepare",
       "workspace:read",
     ]);
   });

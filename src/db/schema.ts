@@ -2421,6 +2421,31 @@ export const taxSubmissions = pgTable(
   ],
 );
 
+/**
+ * A VAT return someone has prepared (roadmap item 18, PR 3): the boxes as they
+ * stood, so whoever submits can see whether anything has changed since. One
+ * per company and period; preparing again replaces it.
+ */
+export const vatReturnPreparations = pgTable(
+  "vat_return_preparations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    periodStart: date("period_start", { mode: "string" }).notNull(),
+    periodEnd: date("period_end", { mode: "string" }).notNull(),
+    /** HMRC's key for the period, when it came from HMRC's obligations. */
+    periodKey: text("period_key"),
+    /** The nine boxes when it was prepared (pence for 1 to 5, whole pounds for 6 to 9). */
+    boxes: jsonb("boxes").$type<Record<string, number>>().notNull(),
+    note: text("note"),
+    preparedByUserId: uuid("prepared_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    preparedAt: timestamp("prepared_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("uniq_vat_return_preparations_period").on(t.companyId, t.periodStart, t.periodEnd)],
+);
+
 export const vatObligationStatusEnum = pgEnum("vat_obligation_status", ["open", "fulfilled"]);
 
 /**

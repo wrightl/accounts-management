@@ -1,0 +1,114 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { guardTenantPage } from "@/lib/auth";
+import { getCompanySettings } from "@/lib/settings/queries";
+import { listPreparedPeriodSlugs, listVatReturnPeriods } from "@/lib/vat-return/periods";
+import { getVatReturn } from "@/lib/vat-return/queries";
+import { formatGBP } from "@/lib/money";
+import { cn } from "@/lib/utils";
+import { DisplayDate } from "@/components/date-format-provider";
+import { Callout } from "@/components/ui/callout";
+import { PageHeader } from "@/components/ui/page-header";
+import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
+import { PERIOD_STATUS_LABEL, PERIOD_STATUS_STYLE } from "@/components/vat-returns/format";
+
+export const metadata: Metadata = { title: "VAT returns" };
+
+export default async function VatReturnsPage() {
+  const { companyId } = await guardTenantPage("filing:read");
+  const company = await getCompanySettings(companyId);
+
+  if (!company.vatRegistered) {
+    return (
+      <div>
+        <PageHeader title="VAT returns" description="Check and file your VAT returns." />
+        <Callout className="mt-6">
+          This company isn&apos;t VAT registered. Turn on VAT registration in Settings to see VAT returns here.
+        </Callout>
+      </div>
+    );
+  }
+
+  const { periods, source } = await listVatReturnPeriods(companyId);
+  const preparedSlugs = await listPreparedPeriodSlugs(companyId);
+
+  // The amount due is worked out for returns still to file; filed ones are HMRC's record.
+  const netVat = new Map<string, number>();
+  if (company.vatAccountingScheme === "standard") {
+    for (const p of periods) {
+      if (p.status === "filed") continue;
+      const r = await getVatReturn(companyId, p);
+      if (r.ok) netVat.set(p.slug, r.netVatPence);
+    }
+  }
+
+  return (
+    <div>
+      <PageHeader title="VAT returns" description="Check each VAT return before it goes to HMRC." />
+
+      {company.vatAccountingScheme !== "standard" ? (
+        <Callout tone="warning" className="mt-6">
+          Alfa works out VAT returns for standard accounting only. Your company is set to{" "}
+          {company.vatAccountingScheme === "cash" ? "cash accounting" : "the Flat Rate Scheme"}, so file your
+          returns elsewhere for now.
+        </Callout>
+      ) : null}
+      {source === "calculated" ? (
+        <Callout className="mt-6">
+          These quarters are worked out from your VAT quarter dates in Deadlines. Connect to HMRC in Settings to
+          use HMRC&apos;s own periods, which you&apos;ll need to submit a return from Alfa.
+        </Callout>
+      ) : null}
+
+      {periods.length === 0 ? (
+        <p className="mt-6 text-sm text-muted">HMRC has no VAT periods for this company yet.</p>
+      ) : (
+        <div className="mt-6">
+          <Table>
+            <THead>
+              <TR>
+                <TH>Period</TH>
+                <TH>Due</TH>
+                <TH>Status</TH>
+                <TH className="text-right">VAT to pay</TH>
+              </TR>
+            </THead>
+            <TBody>
+              {periods.map((p) => {
+                const net = netVat.get(p.slug);
+                return (
+                  <TR key={p.slug}>
+                    <TD>
+                      <Link href={`/vat-returns/${p.slug}`} className="font-medium underline">
+                        <DisplayDate value={p.periodStart} /> to <DisplayDate value={p.periodEnd} />
+                      </Link>
+                      {preparedSlugs.has(p.slug) && p.status !== "filed" ? (
+                        <p className="text-xs text-muted">Prepared</p>
+                      ) : null}
+                    </TD>
+                    <TD className="whitespace-nowrap tabular-nums">
+                      <DisplayDate value={p.dueDate} />
+                    </TD>
+                    <TD>
+                      <span
+                        className={cn(
+                          "inline-flex whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium",
+                          PERIOD_STATUS_STYLE[p.status],
+                        )}
+                      >
+                        {PERIOD_STATUS_LABEL[p.status]}
+                      </span>
+                    </TD>
+                    <TD className="text-right tabular-nums">
+                      {net === undefined ? "" : net < 0 ? `${formatGBP(-net)} back` : formatGBP(net)}
+                    </TD>
+                  </TR>
+                );
+              })}
+            </TBody>
+          </Table>
+        </div>
+      )}
+    </div>
+  );
+}
