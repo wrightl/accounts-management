@@ -33,7 +33,7 @@ async function recurringSuggestion(
   const [row] = await getDb()
     .select({ clientName: clients.name, months })
     .from(invoices)
-    .innerJoin(clients, eq(clients.id, invoices.clientId))
+    .innerJoin(clients, and(eq(clients.id, invoices.clientId), eq(clients.companyId, invoices.companyId)))
     .where(
       and(
         eq(invoices.companyId, companyId),

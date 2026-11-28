@@ -27,8 +27,12 @@
  * these tables are reported outright, since their filters live in callbacks
  * the rule can't check; use the core query builder instead.
  *
- * `tests/unit/tenant-scope-rule.test.ts` keeps CHILD_TABLES in step with
- * the schema.
+ * Joins to tables that do have a `company_id` column are checked as well: the
+ * joined table itself must be limited to the company (see `isJoinScoped`),
+ * except for JOIN_UNCHECKED.
+ *
+ * `tests/unit/tenant-scope-rule.test.ts` keeps CHILD_TABLES and
+ * COMPANY_TABLES in step with the schema.
  */
 
 /** Schema exports for tenant-owned tables with no `company_id` column. */
@@ -65,6 +69,73 @@ export const NOT_COMPANY_OWNED = [
   "stripeWebhookEvents",
   "subscriptionTiers",
 ];
+
+/**
+ * Schema exports for tables with a `company_id` column. A join to one of these
+ * must limit the joined rows to the company too, so a foreign key that points
+ * at another company's row can't pull that row into the result.
+ */
+export const COMPANY_TABLES = [
+  "accountantQueries",
+  "accountantQueryMessages",
+  "assistantDraftRequests",
+  "auditLog",
+  "bankAccounts",
+  "bankSpendingCategories",
+  "billingEmailLog",
+  "clients",
+  "companyBilling",
+  "companyMemberships",
+  "companySupportNotes",
+  "creditNotes",
+  "dataOnboarding",
+  "deadlineFilings",
+  "directorLoanEntries",
+  "dividendDeclarations",
+  "documentSequences",
+  "expenses",
+  "hmrcConnections",
+  "hmrcOauthStates",
+  "inboundEmailJobs",
+  "incomeCategories",
+  "invoiceImportBatches",
+  "invoiceImportDrafts",
+  "invoicePdfReads",
+  "invoiceTemplateAssets",
+  "invoiceTemplates",
+  "invoiceWriteOffs",
+  "invoices",
+  "labels",
+  "notificationPreferences",
+  "notifications",
+  "orders",
+  "platformLogs",
+  "pushSubscriptions",
+  "quoteDeclineReasonCategories",
+  "quotes",
+  "recordCounters",
+  "recurringInvoices",
+  "reimbursements",
+  "sendJobs",
+  "shareholders",
+  "taxSubmissions",
+  "userNotificationPreferences",
+  "users",
+  "vatObligations",
+  "vatReturnPreparations",
+  "weeklyCloses",
+  "yearEndResponses",
+  "yearEndRuns",
+];
+
+/**
+ * Company tables whose joins the rule doesn't check. `users.company_id` only
+ * mirrors the company a person has open now (accountants belong to many), so
+ * filtering a join on it would hide an accountant who has switched company, or
+ * someone who has left, from the record of what they did. Scope comes from the
+ * row that references the user, which the server wrote from the session.
+ */
+export const JOIN_UNCHECKED = ["users"];
 
 const QUERY_METHODS = new Set(["from", "update", "delete"]);
 const JOIN_METHODS = new Set(["innerJoin", "leftJoin", "rightJoin", "fullJoin", "crossJoin"]);
@@ -139,9 +210,17 @@ function isCompanyIdMember(node) {
   );
 }
 
-/** `companyId` or `x.companyId` */
+/** `companyId`, `x.companyId` or `companies.id` (the tenant's own key). */
 function isCompanyIdRef(node) {
-  return (node?.type === "Identifier" && node.name === "companyId") || isCompanyIdMember(node);
+  return (
+    (node?.type === "Identifier" && node.name === "companyId") ||
+    isCompanyIdMember(node) ||
+    (node?.type === "MemberExpression" &&
+      !node.computed &&
+      tableName(node.object) === "companies" &&
+      node.property.type === "Identifier" &&
+      node.property.name === "id")
+  );
 }
 
 /**
@@ -265,6 +344,21 @@ function isScopedChain(top, sourceCode, seen) {
 }
 
 /**
+ * Whether a join to a table with a `company_id` column limits that table to the
+ * company: its own join condition, or one of the statement's filters, has
+ * `eq(t.companyId, companyId)` (or ties `t.companyId` to another table's
+ * `companyId`) in a conjunctive position. Scoping the statement's main table
+ * isn't enough, since the joined row comes from a foreign key that the
+ * database doesn't check belongs to the same company.
+ */
+function isJoinScoped(join, table, sourceCode) {
+  const only = new Set([table]);
+  const condition = join.arguments[1];
+  if (condition && isScoped(condition, sourceCode, new Set(), only)) return true;
+  return chainFilters(chainTop(join)).some((f) => isScoped(f, sourceCode, new Set(), only));
+}
+
+/**
  * Whether `id` names a local whose initial value is a company filter, such as
  * `const where = bankListWhere(companyId, filters)` used as `.where(where)`.
  * The scope is still part of the statement; it was just built a line earlier.
@@ -298,25 +392,39 @@ const requireCompanyScope = {
     schema: [
       {
         type: "object",
-        properties: { tables: { type: "array", items: { type: "string" } } },
+        properties: {
+          tables: { type: "array", items: { type: "string" } },
+          companyTables: { type: "array", items: { type: "string" } },
+        },
         additionalProperties: false,
       },
     ],
     messages: {
       unscoped:
         "`{{table}}` has no company_id column, so scope this statement to the company through its parent (join or subquery filtering on companyId). See CLAUDE.md, #78.",
+      unscopedJoin:
+        "This join to `{{table}}` doesn't limit `{{table}}` to the company. Add `eq({{table}}.companyId, companyId)` (or the referencing table's `companyId`) to the join condition. See CLAUDE.md.",
       relational:
         "`{{table}}` has no company_id column, and the lint rule can't check a relational query's scope. Use the core query builder with a company filter. See CLAUDE.md, #78.",
     },
   },
   create(context) {
     const tables = new Set(context.options[0]?.tables ?? CHILD_TABLES);
+    const companyTables = new Set(
+      (context.options[0]?.companyTables ?? COMPANY_TABLES).filter((t) => !JOIN_UNCHECKED.includes(t)),
+    );
     const sourceCode = context.sourceCode;
     return {
       CallExpression(node) {
         const method = methodName(node);
         if (!method || !(QUERY_METHODS.has(method) || JOIN_METHODS.has(method))) return;
         const table = tableName(node.arguments[0]);
+        if (JOIN_METHODS.has(method) && table && companyTables.has(table)) {
+          if (!isJoinScoped(node, table, sourceCode)) {
+            context.report({ node: node.callee.property, messageId: "unscopedJoin", data: { table } });
+          }
+          return;
+        }
         if (!table || !tables.has(table)) return;
         if (isScopedChain(chainTop(node), sourceCode, new Set())) return;
         context.report({ node, messageId: "unscoped", data: { table } });

@@ -1,5 +1,5 @@
 import "server-only";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { clients, orders } from "@/db/schema";
 import { formatGBP } from "@/lib/money";
@@ -47,7 +47,7 @@ export async function getOrdersSummary(companyId: string): Promise<OrdersSummary
       grossPence: orders.grossPence,
     })
     .from(orders)
-    .innerJoin(clients, eq(orders.clientId, clients.id))
+    .innerJoin(clients, and(eq(orders.clientId, clients.id), eq(clients.companyId, orders.companyId)))
     .where(eq(orders.companyId, companyId));
 
   let totalGrossPence = 0;

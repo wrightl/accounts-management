@@ -261,7 +261,7 @@ export async function getAgedReceivables(companyId: string) {
       clientName: clientDisplayNameSql.as("client_name"),
     })
     .from(invoices)
-    .innerJoin(clients, eq(invoices.clientId, clients.id))
+    .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
     .where(
       and(
         eq(invoices.companyId, companyId),

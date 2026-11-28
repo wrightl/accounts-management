@@ -61,7 +61,7 @@ export async function loadMobileExpense(companyId: string, id: string) {
     .from(expenses)
     .leftJoin(paidBy, eq(expenses.paidByUserId, paidBy.id))
     .leftJoin(createdBy, eq(expenses.createdByUserId, createdBy.id))
-    .leftJoin(clients, eq(expenses.clientId, clients.id))
+    .leftJoin(clients, and(eq(expenses.clientId, clients.id), eq(clients.companyId, expenses.companyId)))
     .where(and(eq(expenses.id, id), eq(expenses.companyId, companyId)))
     .limit(1);
   if (!row) return null;

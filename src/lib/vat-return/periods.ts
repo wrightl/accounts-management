@@ -128,7 +128,9 @@ export async function getVatReturnPreparation(companyId: string, period: { perio
       preparedByEmail: users.email,
     })
     .from(vatReturnPreparations)
-    .leftJoin(users, and(eq(users.id, vatReturnPreparations.preparedByUserId), eq(users.companyId, companyId)))
+    // Not filtered on users.companyId: an accountant who prepared the return
+    // may have another company open now. See JOIN_UNCHECKED in eslint-rules/tenant-scope.mjs.
+    .leftJoin(users, eq(users.id, vatReturnPreparations.preparedByUserId))
     .where(
       and(
         eq(vatReturnPreparations.companyId, companyId),

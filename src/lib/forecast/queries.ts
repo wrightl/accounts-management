@@ -47,7 +47,7 @@ async function invoiceEvents(companyId: string, today: string): Promise<Forecast
       grossPence: invoices.grossPence,
     })
     .from(invoices)
-    .innerJoin(clients, eq(invoices.clientId, clients.id))
+    .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
     .where(and(eq(invoices.companyId, companyId), eq(invoices.status, "sent")));
   if (open.length === 0) return [];
   const ids = open.map((i) => i.id);

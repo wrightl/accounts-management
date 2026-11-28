@@ -99,8 +99,8 @@ export async function getOrderDetail(companyId: string, id: string) {
   const rows = await db
     .select({ order: orders, client: clients, quote: quotes })
     .from(orders)
-    .innerJoin(clients, eq(orders.clientId, clients.id))
-    .leftJoin(quotes, eq(orders.quoteId, quotes.id))
+    .innerJoin(clients, and(eq(orders.clientId, clients.id), eq(clients.companyId, orders.companyId)))
+    .leftJoin(quotes, and(eq(orders.quoteId, quotes.id), eq(quotes.companyId, orders.companyId)))
     .where(and(eq(orders.id, id), eq(orders.companyId, companyId)))
     .limit(1);
   if (!rows[0]) return null;

@@ -20,7 +20,9 @@ export async function listVatReturnSubmissions(companyId: string, periodKey: str
       submittedByEmail: users.email,
     })
     .from(taxSubmissions)
-    .leftJoin(users, and(eq(users.id, taxSubmissions.submittedByUserId), eq(users.companyId, companyId)))
+    // Not filtered on users.companyId: that is only the company the person has
+    // open now. See JOIN_UNCHECKED in eslint-rules/tenant-scope.mjs.
+    .leftJoin(users, eq(users.id, taxSubmissions.submittedByUserId))
     .where(
       and(
         eq(taxSubmissions.companyId, companyId),

@@ -107,8 +107,8 @@ export async function getCreditNoteDetail(
   const rows = await db
     .select({ creditNote: creditNotes, invoice: invoices, client: clients })
     .from(creditNotes)
-    .innerJoin(invoices, eq(creditNotes.invoiceId, invoices.id))
-    .innerJoin(clients, eq(creditNotes.clientId, clients.id))
+    .innerJoin(invoices, and(eq(creditNotes.invoiceId, invoices.id), eq(invoices.companyId, creditNotes.companyId)))
+    .innerJoin(clients, and(eq(creditNotes.clientId, clients.id), eq(clients.companyId, creditNotes.companyId)))
     .where(
       and(
         eq(creditNotes.id, id),

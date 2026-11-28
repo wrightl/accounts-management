@@ -129,10 +129,6 @@ function expenseListConditions(companyId: string, filters: ExpenseFilters): SQL[
   return conditions;
 }
 
-function expenseClientJoin(companyId: string) {
-  return and(eq(expenses.clientId, clients.id), eq(clients.companyId, companyId));
-}
-
 /** Pass `page` to fetch a window of rows without a total (the mobile app). */
 export async function listExpenses(
   companyId: string,
@@ -182,7 +178,7 @@ export async function listExpenses(
     .leftJoin(paidBy, eq(expenses.paidByUserId, paidBy.id))
     .leftJoin(createdBy, eq(expenses.createdByUserId, createdBy.id))
     .leftJoin(submittedBy, eq(expenses.submittedByUserId, submittedBy.id))
-    .leftJoin(clients, expenseClientJoin(companyId))
+    .leftJoin(clients, and(eq(expenses.clientId, clients.id), eq(clients.companyId, companyId)))
     .where(and(...conditions))
     .orderBy(
       ...expenseListOrderBy(filters.sort, {
@@ -245,7 +241,7 @@ export async function listExpensePage(
         await db
           .select({ n: count() })
           .from(expenses)
-          .leftJoin(clients, expenseClientJoin(companyId))
+          .leftJoin(clients, and(eq(expenses.clientId, clients.id), eq(clients.companyId, companyId)))
           .where(and(...expenseListConditions(companyId, filters)))
       )[0]?.n ?? 0,
     (window) => listExpenses(companyId, filters, window),
@@ -268,7 +264,7 @@ export async function getExpenseDetail(
     })
     .from(expenses)
     .leftJoin(users, eq(expenses.paidByUserId, users.id))
-    .leftJoin(clients, eq(expenses.clientId, clients.id))
+    .leftJoin(clients, and(eq(expenses.clientId, clients.id), eq(clients.companyId, expenses.companyId)))
     .leftJoin(submitter, eq(expenses.submittedByUserId, submitter.id))
     .where(
       and(
