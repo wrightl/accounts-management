@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { companies, deadlineFilings, users } from "@/db/schema";
 import { todayIsoDate } from "@/lib/dates";
+import { getStoredVatObligations } from "@/lib/hmrc/vat-obligations";
 import { addDays } from "@/lib/ledger/corporation-tax";
 import {
   deadlineKey,
@@ -23,6 +24,8 @@ export type DeadlineRow = Deadline & {
   daysLeft: number;
   filedOn: string | null;
   filedByName: string | null;
+  /** Filed according to HMRC, so it can't be marked not done in Alfa. */
+  filedWithHmrc: boolean;
 };
 
 function daysBetween(from: string, to: string): number {
@@ -78,17 +81,24 @@ export async function getDeadlines(
     .leftJoin(users, eq(users.id, deadlineFilings.filedByUserId))
     .where(eq(deadlineFilings.companyId, companyId));
   const filed = new Map(filings.map((f) => [deadlineKey(f), f]));
+  const hmrc = settings.vatRegistered ? await getStoredVatObligations(companyId) : null;
 
-  const deadlines: DeadlineRow[] = listDeadlines(settings, from, to)
-    .filter((d) => d.source === "companies_house" || d.dueDate >= joined)
+  const deadlines: DeadlineRow[] = listDeadlines(settings, from, to, hmrc?.obligations ?? null)
+    .filter((d) => d.source !== "calculated" || d.dueDate >= joined)
     .map((d) => {
       const filing = filed.get(deadlineKey(d));
+      const filedWithHmrc = Boolean(d.hmrcReceivedOn);
       return {
         ...d,
-        status: deadlineStatus(d.dueDate, today, Boolean(filing)),
+        status: deadlineStatus(d.dueDate, today, Boolean(filing) || filedWithHmrc),
         daysLeft: daysBetween(today, d.dueDate),
-        filedOn: filing?.filedOn ?? null,
-        filedByName: filing ? (filing.filedByName ?? filing.filedByEmail ?? null) : null,
+        filedOn: d.hmrcReceivedOn ?? filing?.filedOn ?? null,
+        filedByName: filedWithHmrc
+          ? null
+          : filing
+            ? (filing.filedByName ?? filing.filedByEmail ?? null)
+            : null,
+        filedWithHmrc,
       };
     })
     // Done ones stay only while they're still in the future or recent.
@@ -99,6 +109,8 @@ export async function getDeadlines(
     today,
     settings,
     deadlines,
+    /** When VAT periods last came from HMRC; null when they're worked out here. */
+    vatObligationsSyncedAt: hmrc?.syncedAt ?? null,
     /** Ltd without any Companies House dates: the confirmation statement can't be shown. */
     missingCompaniesHouse:
       isLtd && !settings.incorporatedOn && !settings.confirmationStatementDue,

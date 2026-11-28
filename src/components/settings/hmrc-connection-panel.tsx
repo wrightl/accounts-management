@@ -1,9 +1,9 @@
 "use client";
 
-import { Landmark } from "lucide-react";
+import { Landmark, RefreshCw } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { connectHmrc, disconnectHmrcAction } from "@/actions/hmrc";
+import { connectHmrc, disconnectHmrcAction, syncVatObligationsAction } from "@/actions/hmrc";
 import { DisplayDate } from "@/components/date-format-provider";
 import { useAlert } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -31,6 +31,9 @@ export function HmrcConnectionPanel({
   lastUsedAt,
   daysLeft,
   outcome,
+  vatRegistered,
+  vatSyncedAt,
+  openVatPeriods,
 }: {
   environment: "sandbox" | "production";
   connected: boolean;
@@ -40,6 +43,10 @@ export function HmrcConnectionPanel({
   /** Whole days until access runs out, worked out on the server. */
   daysLeft: number | null;
   outcome: HmrcOutcome | null;
+  vatRegistered: boolean;
+  /** When VAT periods were last fetched over this connection; null if never. */
+  vatSyncedAt: string | null;
+  openVatPeriods: Array<{ periodStart: string; periodEnd: string; dueDate: string }>;
 }) {
   const router = useRouter();
   const { confirm } = useAlert();
@@ -55,6 +62,15 @@ export function HmrcConnectionPanel({
         return;
       }
       window.location.assign(result.url);
+    });
+  }
+
+  function syncVat() {
+    setError(null);
+    startTransition(async () => {
+      const result = await syncVatObligationsAction();
+      if (!result.ok) setError(result.error);
+      else router.refresh();
     });
   }
 
@@ -125,6 +141,41 @@ export function HmrcConnectionPanel({
         </div>
         <FieldError>{error}</FieldError>
       </Card>
+      {connected && vatRegistered ? (
+        <Card className="space-y-3">
+          <div>
+            <h2 className="font-display text-lg font-semibold">VAT periods</h2>
+            <p className="mt-1 text-sm text-muted">
+              {vatSyncedAt ? (
+                <>
+                  Last checked with HMRC <DisplayDate value={new Date(vatSyncedAt)} withTime />. Alfa checks
+                  every day, and Deadlines uses HMRC&apos;s periods and due dates.
+                </>
+              ) : (
+                "Alfa hasn't fetched your VAT periods from HMRC yet. It checks every day, or you can check now."
+              )}
+            </p>
+          </div>
+          {vatSyncedAt ? (
+            openVatPeriods.length ? (
+              <ul className="space-y-1 text-sm">
+                {openVatPeriods.map((p) => (
+                  <li key={`${p.periodStart}:${p.periodEnd}`}>
+                    <DisplayDate value={p.periodStart} /> to <DisplayDate value={p.periodEnd} />, due{" "}
+                    <DisplayDate value={p.dueDate} />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm">HMRC has no VAT returns waiting from you.</p>
+            )
+          ) : null}
+          <Button type="button" variant="ghost" disabled={pending} onClick={syncVat}>
+            <RefreshCw className="h-4 w-4" />
+            {pending ? "Checking…" : "Check with HMRC now"}
+          </Button>
+        </Card>
+      ) : null}
     </div>
   );
 }

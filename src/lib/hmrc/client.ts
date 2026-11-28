@@ -33,6 +33,11 @@ export interface HmrcRequest {
   fraud: HmrcFraudContext;
   /** The person the call is made for, for the audit log; null for scheduled work. */
   actorUserId: string | null;
+  /**
+   * HMRC sandbox test scenario (the Gov-Test-Scenario header), e.g.
+   * "QUARTERLY_ONE_MET". Ignored outside the sandbox.
+   */
+  testScenario?: string;
 }
 
 /**
@@ -65,6 +70,9 @@ export async function hmrcFetch<T = unknown>(
         Authorization: `Bearer ${accessToken}`,
         ...(request.body !== undefined ? { "Content-Type": "application/json" } : {}),
         ...buildFraudHeaders(request.fraud, vendorDetails()),
+        ...(request.testScenario && config.environment === "sandbox"
+          ? { "Gov-Test-Scenario": request.testScenario }
+          : {}),
       },
       body: request.body !== undefined ? JSON.stringify(request.body) : undefined,
       signal: AbortSignal.timeout(30_000),

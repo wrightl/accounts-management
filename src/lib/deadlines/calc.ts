@@ -26,8 +26,19 @@ export type Deadline = {
   period: string | null;
   /** Who it goes to and what happens if it's late. */
   detail: string;
-  /** Where the date came from: Companies House's record, or worked out here. */
-  source: "companies_house" | "calculated";
+  /** Where the date came from: Companies House's or HMRC's record, or worked out here. */
+  source: "companies_house" | "hmrc" | "calculated";
+  /** For a VAT period from HMRC: the day HMRC received the return, once it has. */
+  hmrcReceivedOn?: string | null;
+};
+
+/** A VAT period as HMRC's obligations API reports it (see src/lib/hmrc/vat-obligations.ts). */
+export type VatObligationInput = {
+  periodStart: string;
+  periodEnd: string;
+  dueDate: string;
+  status: "open" | "fulfilled";
+  receivedOn: string | null;
 };
 
 export type DeadlineInputs = {
@@ -177,13 +188,29 @@ function vatDeadlines(firstQuarterEndMonth: number, from: string, to: string): D
         dueDate: due,
         label: "VAT return and payment",
         period: `Quarter ended ${formatIsoDateLong(quarter.end)}`,
-        detail: "Filed through Making Tax Digital software. Late returns score penalty points.",
+        detail: VAT_DETAIL,
         source: "calculated",
       });
     }
     quarter = vatQuarterFor(addDays(quarter.end, 1), firstQuarterEndMonth);
   }
   return out;
+}
+
+const VAT_DETAIL = "Filed through Making Tax Digital software. Late returns score penalty points.";
+
+function hmrcVatDeadlines(obligations: VatObligationInput[], from: string, to: string): Deadline[] {
+  return obligations
+    .filter((o) => o.dueDate >= from && o.dueDate <= to)
+    .map((o) => ({
+      kind: "vat_return" as const,
+      dueDate: o.dueDate,
+      label: "VAT return and payment",
+      period: `${formatIsoDateLong(o.periodStart)} to ${formatIsoDateLong(o.periodEnd)}`,
+      detail: VAT_DETAIL,
+      source: "hmrc" as const,
+      hmrcReceivedOn: o.status === "fulfilled" ? (o.receivedOn ?? o.dueDate) : null,
+    }));
 }
 
 function selfAssessmentDeadlines(from: string, to: string): Deadline[] {
@@ -211,13 +238,27 @@ function selfAssessmentDeadlines(from: string, to: string): Deadline[] {
   return out.filter((d) => d.dueDate >= from && d.dueDate <= to);
 }
 
-/** Statutory deadlines due between `from` and `to` inclusive, soonest first. */
-export function listDeadlines(inputs: DeadlineInputs, from: string, to: string): Deadline[] {
+/**
+ * Statutory deadlines due between `from` and `to` inclusive, soonest first.
+ * With `vatObligations` (the company is connected to HMRC and has synced),
+ * VAT returns follow HMRC's periods instead of the calculated quarters.
+ */
+export function listDeadlines(
+  inputs: DeadlineInputs,
+  from: string,
+  to: string,
+  vatObligations: VatObligationInput[] | null = null,
+): Deadline[] {
+  const vat = !inputs.vatRegistered
+    ? []
+    : vatObligations
+      ? hmrcVatDeadlines(vatObligations, from, to)
+      : vatDeadlines(inputs.vatQuarterEndMonth, from, to);
   const all = [
     ...(inputs.entityType === "limited_company"
       ? ltdDeadlines(inputs, from, to)
       : selfAssessmentDeadlines(from, to)),
-    ...(inputs.vatRegistered ? vatDeadlines(inputs.vatQuarterEndMonth, from, to) : []),
+    ...vat,
   ];
   return all
     .filter((d) => d.dueDate >= from && d.dueDate <= to)
