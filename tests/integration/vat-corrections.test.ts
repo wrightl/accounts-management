@@ -241,6 +241,29 @@ describe("errors on filed returns", () => {
     expect((await listFiledPeriodErrors(companyId, q3)).errors).toHaveLength(1);
   });
 
+  it("are counted once when two requests add them at the same time", async () => {
+    await syncFiled(vi.fn(async () => json(Q2_AT_HMRC)) as unknown as typeof fetch);
+    await expense("2026-06-20", 5_000, "Late receipt");
+    const q3 = await period(Q3);
+    const results = await Promise.all([addCorrections(companyId, adminId, q3), addCorrections(companyId, adminId, q3)]);
+    expect(results.some((r) => r.ok)).toBe(true);
+    const rows = await db.select().from(vatReturnCorrections);
+    expect(rows.map((r) => r.netErrorPence)).toEqual([-5_000]);
+    const corrected = await getVatReturnForFiling(companyId, q3);
+    expect(corrected.ok && corrected.correctionPence).toBe(-5_000);
+  });
+
+  it("add a later change to the same return's correction, rather than a second one", async () => {
+    await syncFiled(vi.fn(async () => json(Q2_AT_HMRC)) as unknown as typeof fetch);
+    await expense("2026-06-20", 5_000, "Late receipt");
+    const q3 = await period(Q3);
+    await addCorrections(companyId, adminId, q3);
+    await expense("2026-06-21", 1_000, "Another late receipt");
+    expect(await addCorrections(companyId, adminId, q3)).toEqual({ ok: true, count: 1 });
+    const rows = await db.select().from(vatReturnCorrections);
+    expect(rows.map((r) => r.netErrorPence)).toEqual([-6_000]);
+  });
+
   it("can't go on a return when they are over HMRC's limit", async () => {
     await syncFiled(vi.fn(async () => json(Q2_AT_HMRC)) as unknown as typeof fetch);
     await expense("2026-06-20", 1_100_000, "Big missed receipt");

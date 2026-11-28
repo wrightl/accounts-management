@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, isNull, sql, sum } from "drizzle-orm";
+import { and, eq, isNull, sum } from "drizzle-orm";
 import { getDb } from "@/db";
 import { vatReturnCorrections } from "@/db/schema";
 import { hmrcEnvironment } from "@/lib/hmrc/config";
@@ -161,7 +161,9 @@ export async function addCorrections(companyId: string, userId: string, period: 
   if (!base.ok) return { ok: false, error: "Alfa can't work out this return for your VAT scheme yet." };
   const { errors } = await listFiledPeriodErrors(companyId, period);
   if (errors.length === 0) return { ok: false, error: "There are no errors on earlier returns to correct." };
-  const already = (await listIncludedCorrections(companyId, period.periodKey)).reduce((t, c) => t + c.netErrorPence, 0);
+  const included = await listIncludedCorrections(companyId, period.periodKey);
+  const onThisReturn = new Map(included.map((c) => [c.sourcePeriodKey, c.netErrorPence]));
+  const already = included.reduce((t, c) => t + c.netErrorPence, 0);
   const total = already + errors.reduce((t, e) => t + e.errorPence, 0);
   if (Math.abs(total) > errorThresholdPence(base.boxes.totalValueSalesExVAT)) {
     return {
@@ -171,8 +173,12 @@ export async function addCorrections(companyId: string, userId: string, period: 
   }
   const environment = hmrcEnvironment();
   const periodKey = period.periodKey;
+  // Each row is written as the total it should hold (what it carried plus the
+  // error left), not added to, so two requests at once (a double click, two
+  // tabs) write the same figure rather than counting the error twice.
   await getDb().transaction(async (tx) => {
     for (const e of errors) {
+      const netErrorPence = (onThisReturn.get(e.periodKey) ?? 0) + e.errorPence;
       await tx
         .insert(vatReturnCorrections)
         .values({
@@ -182,7 +188,7 @@ export async function addCorrections(companyId: string, userId: string, period: 
           sourcePeriodStart: e.periodStart,
           sourcePeriodEnd: e.periodEnd,
           periodKey,
-          netErrorPence: e.errorPence,
+          netErrorPence,
           createdByUserId: userId,
         })
         .onConflictDoUpdate({
@@ -193,7 +199,7 @@ export async function addCorrections(companyId: string, userId: string, period: 
             vatReturnCorrections.periodKey,
           ],
           set: {
-            netErrorPence: sql`${vatReturnCorrections.netErrorPence} + ${e.errorPence}`,
+            netErrorPence,
             createdByUserId: userId,
             createdAt: new Date(),
           },
