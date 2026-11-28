@@ -9,6 +9,8 @@ import { FieldError } from "@/components/ui/form";
 
 /** HMRC needs a few seconds to work a calculation out, so a pending one is fetched after a short wait. */
 const WAIT_MS = 6_000;
+/** Tries before leaving it for the next visit, about half a minute in all. */
+const MAX_TRIES = 5;
 
 /**
  * Fetches a pending calculation once HMRC has had time to work it out, and
@@ -27,14 +29,25 @@ export function CalculationActions({
 
   useEffect(() => {
     if (!pendingCalculationId) return;
-    const timer = setTimeout(() => {
-      startTransition(async () => {
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    let stopped = false;
+    const attempt = () => {
+      timer = setTimeout(async () => {
+        tries++;
         const result = await refreshItsaCalculationAction(pendingCalculationId);
-        if (!result.ok) setError(result.error ?? "Couldn't fetch the calculation.");
-        else router.refresh();
-      });
-    }, WAIT_MS);
-    return () => clearTimeout(timer);
+        if (stopped) return;
+        if (!result.ok) setError(result.error);
+        else if (result.status === "ready") router.refresh();
+        else if (tries < MAX_TRIES) attempt();
+        else setError("HMRC is taking a while. Reload the page in a minute to see the calculation.");
+      }, WAIT_MS);
+    };
+    attempt();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   }, [pendingCalculationId, router]);
 
   return (
