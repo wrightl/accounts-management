@@ -128,7 +128,7 @@ export async function submitVatReturn(params: {
           receiptId: null,
           confirmedFiled: true,
         });
-        await markObligationFiled(companyId, environment, periodKey, todayIsoDate(now));
+        await markObligationFiled(companyId, environment, periodKey, todayIsoDate(now), userId);
         return {
           ok: false,
           submissionId,
@@ -180,7 +180,7 @@ export async function submitVatReturn(params: {
     receiptId: outcome.receipt.formBundleNumber,
     correlationId: outcome.correlationId,
   });
-  await markObligationFiled(companyId, environment, periodKey, outcome.receipt.processingDate.slice(0, 10));
+  await markObligationFiled(companyId, environment, periodKey, outcome.receipt.processingDate.slice(0, 10), userId);
   await emailReceipt({ companyId, userId, companyName: company?.name ?? "", period, boxes: result.boxes, netVatPence: result.netVatPence, receipt: outcome.receipt }).catch(
     (e: unknown) => reportError({ source: "vat_return.receipt_email", error: e, companyId, actorUserId: userId }),
   );
@@ -192,18 +192,33 @@ export async function submitVatReturn(params: {
   };
 }
 
-/** Show the period as filed straight away; the next sync confirms it from HMRC. */
-async function markObligationFiled(companyId: string, environment: "sandbox" | "production", periodKey: string, receivedOn: string) {
-  await getDb()
-    .update(vatObligations)
-    .set({ status: "fulfilled", receivedOn })
-    .where(
-      and(
-        eq(vatObligations.companyId, companyId),
-        eq(vatObligations.environment, environment),
-        eq(vatObligations.periodKey, periodKey),
-      ),
-    );
+/**
+ * Show the period as filed straight away; the next sync confirms it from
+ * HMRC. It runs after HMRC has the return and the receipt and lock are
+ * stored, so a failure here is reported rather than shown as a failed
+ * submission.
+ */
+async function markObligationFiled(
+  companyId: string,
+  environment: "sandbox" | "production",
+  periodKey: string,
+  receivedOn: string,
+  userId: string,
+) {
+  try {
+    await getDb()
+      .update(vatObligations)
+      .set({ status: "fulfilled", receivedOn })
+      .where(
+        and(
+          eq(vatObligations.companyId, companyId),
+          eq(vatObligations.environment, environment),
+          eq(vatObligations.periodKey, periodKey),
+        ),
+      );
+  } catch (e) {
+    await reportError({ source: "vat_return.mark_filed", error: e, companyId, actorUserId: userId });
+  }
 }
 
 async function emailReceipt(p: {
