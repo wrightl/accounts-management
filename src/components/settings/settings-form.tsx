@@ -46,6 +46,7 @@ export function SettingsForm({
     utr: string | null;
     vatRegistered: boolean;
     vatNumber: string | null;
+    vatAccountingScheme: "standard" | "cash" | "flat_rate";
     defaultVatRate: number;
     addressLines: string | null;
     email: string | null;
@@ -550,11 +551,39 @@ export function SettingsForm({
                 {fieldErrors.defaultVatRate}
               </FieldError>
             </div>
+            <div>
+              <Label htmlFor="vatAccountingScheme">VAT accounting scheme</Label>
+              <Select
+                id="vatAccountingScheme"
+                name="vatAccountingScheme"
+                defaultValue={settings.vatAccountingScheme}
+                disabled={pending}
+                aria-invalid={Boolean(fieldErrors.vatAccountingScheme)}
+                aria-describedby={
+                  fieldErrors.vatAccountingScheme
+                    ? "vatAccountingScheme-error vatAccountingScheme-hint"
+                    : "vatAccountingScheme-hint"
+                }
+                onChange={() => clearField("vatAccountingScheme")}
+              >
+                <option value="standard">Standard accounting</option>
+                <option value="cash">Cash accounting</option>
+                <option value="flat_rate">Flat Rate Scheme</option>
+              </Select>
+              <p id="vatAccountingScheme-hint" className="mt-1 text-xs text-muted">
+                Alfa works out VAT returns for standard accounting only, by invoice and expense
+                date. On another scheme, file your returns elsewhere for now.
+              </p>
+              <FieldError id="vatAccountingScheme-error">
+                {fieldErrors.vatAccountingScheme}
+              </FieldError>
+            </div>
           </div>
         ) : (
           <>
             <input type="hidden" name="vatNumber" value="" />
             <input type="hidden" name="defaultVatRate" value="20" />
+            <input type="hidden" name="vatAccountingScheme" value={settings.vatAccountingScheme} />
           </>
         )}
 

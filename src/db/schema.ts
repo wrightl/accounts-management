@@ -20,6 +20,7 @@ import {
 import type { GenericCsvMapping } from "@/lib/bank/types";
 import type { ParsedInvoice } from "@/lib/invoices/import/parse";
 import { TAX_CODES } from "@/lib/tax-codes";
+import { VAT_ACCOUNTING_SCHEMES } from "@/lib/vat-schemes";
 
 /**
  * Currency columns shared by client documents (invoices, quotes, orders).
@@ -77,6 +78,9 @@ export const invoiceSourceEnum = pgEnum("invoice_source", ["alfa", "import"]);
 export const vatPenceSourceEnum = pgEnum("vat_pence_source", ["derived", "receipt", "manual"]);
 /** VAT tax codes; see src/lib/tax-codes.ts. */
 export const taxCodeEnum = pgEnum("tax_code", TAX_CODES);
+
+export { VAT_ACCOUNTING_SCHEMES, type VatAccountingScheme } from "@/lib/vat-schemes";
+export const vatAccountingSchemeEnum = pgEnum("vat_accounting_scheme", VAT_ACCOUNTING_SCHEMES);
 export const invoiceStatusEnum = pgEnum("invoice_status", [
   "draft",
   "sent",
@@ -139,6 +143,8 @@ export const companies = pgTable("companies", {
   vatRegistered: boolean("vat_registered").notNull().default(false),
   /** Default VAT rate percentage for new lines when registered (e.g. 20). */
   defaultVatRate: integer("default_vat_rate").notNull().default(20),
+  /** How the company accounts for VAT; only "standard" can file from Alfa for now. */
+  vatAccountingScheme: vatAccountingSchemeEnum("vat_accounting_scheme").notNull().default("standard"),
   /** Default tax code for new lines when registered. Null until set; then it wins over the rate. */
   defaultTaxCode: taxCodeEnum("default_tax_code"),
   addressLines: text("address_lines"),

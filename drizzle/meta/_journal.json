@@ -743,6 +743,13 @@
       "when": 1795874736532,
       "tag": "0105_vat_obligations",
       "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1795875695984,
+      "tag": "0106_vat_accounting_scheme",
+      "breakpoints": true
     }
   ]
 }
