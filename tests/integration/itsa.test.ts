@@ -26,7 +26,9 @@ const { HmrcApiError } = await import("@/lib/hmrc/client");
 const { companiesToSyncItsa, getStoredItsa, itsaErrorMessage, linkItsaBusiness, syncItsaFromHmrc } = await import(
   "@/lib/hmrc/itsa"
 );
-const { saveNino, saveQualifyingIncome } = await import("@/lib/income-tax/settings");
+const { getIncomeTaxSettings, openNino, saveNino, saveQualifyingIncome, sealNino } = await import(
+  "@/lib/income-tax/settings"
+);
 const { syncAllItsa } = await import("@/lib/hmrc/vat-obligations-cron");
 const { getDeadlines } = await import("@/lib/deadlines/queries");
 const { setDeadlineDone } = await import("@/lib/deadlines/filings");
@@ -143,7 +145,7 @@ beforeEach(async () => {
   const company = await seedCompany(db, {
     name: "Ada Plastering",
     entityType: "sole_trader",
-    nino: NINO,
+    nino: sealNino(NINO),
     createdAt: new Date("2026-01-01T00:00:00Z"),
   });
   companyId = company!.id;
@@ -348,9 +350,29 @@ describe("the National Insurance number and the in-scope check", () => {
     expect(await saveNino(companyId, "ab 12 34 56 c")).toEqual({ ok: true, changed: false });
     expect(await saveNino(companyId, "CE 65 43 21 A")).toEqual({ ok: true, changed: true });
     const [company] = await db.select({ nino: companies.nino }).from(companies).where(eq(companies.id, companyId));
-    expect(company?.nino).toBe("CE654321A");
+    // Sealed in the database, never the number itself.
+    expect(company?.nino).not.toContain("CE654321A");
+    expect(openNino(company?.nino)).toBe("CE654321A");
+    expect((await getIncomeTaxSettings(companyId)).nino).toBe("CE654321A");
     expect(await getStoredItsa(companyId)).toBeNull();
     expect(await db.select().from(itsaObligations).where(eq(itsaObligations.companyId, companyId))).toEqual([]);
+  });
+
+  it("keeps the number sealed with the current key", async () => {
+    const oldKey = ENV.SECRET_BOX_KEY;
+    await connect();
+    setVar("SECRET_BOX_KEY_PREVIOUS", oldKey);
+    setVar("SECRET_BOX_KEY", Buffer.alloc(32, 9).toString("base64"));
+    try {
+      expect(await sync(hmrc({}).fetchImpl)).toMatchObject({ ok: true });
+      const [company] = await db.select({ nino: companies.nino }).from(companies).where(eq(companies.id, companyId));
+      // Readable with the new key alone, so the old one can be retired.
+      setVar("SECRET_BOX_KEY_PREVIOUS", undefined);
+      expect(openNino(company?.nino)).toBe(NINO);
+    } finally {
+      setVar("SECRET_BOX_KEY", oldKey);
+      setVar("SECRET_BOX_KEY_PREVIOUS", undefined);
+    }
   });
 
   it("forgets HMRC's data in every environment when the number changes", async () => {

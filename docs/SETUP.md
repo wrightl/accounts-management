@@ -193,8 +193,10 @@ variable below is set.
 
 To rotate `SECRET_BOX_KEY`, move the current value to `SECRET_BOX_KEY_PREVIOUS`
 and set a new `SECRET_BOX_KEY`. Tokens are re-sealed with the new key as they
-are next used; remove the previous key once every connection has been used or
-reconnected.
+are next used, and sole traders' National Insurance numbers at their next
+Income Tax sync; remove the previous key once every connection has been used or
+reconnected. A number sealed with a key that is gone reads as not added, and
+the owner enters it again.
 
 In the sandbox, sign in on HMRC's site with a test user made with HMRC's Create
 Test User API, not a real Government Gateway account.

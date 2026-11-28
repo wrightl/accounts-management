@@ -288,7 +288,9 @@ export const companies = pgTable("companies", {
   tradingStartedOn: date("trading_started_on"),
   /**
    * Sole trader only: the owner's National Insurance number, which HMRC's
-   * Income Tax APIs take (roadmap item 19). Stored as "AB123456C".
+   * Income Tax APIs take (roadmap item 19). Sealed with
+   * src/lib/crypto/secret-box.ts like the HMRC tokens, never stored in the
+   * clear: read and write it through src/lib/income-tax/settings.ts.
    */
   nino: text("nino"),
   /**

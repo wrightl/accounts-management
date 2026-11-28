@@ -8,6 +8,7 @@ import { HmrcApiError, hmrcFetch } from "@/lib/hmrc/client";
 import { HMRC_ITSA_SCOPES, hmrcEnvironment, hmrcItsaEnabled, type HmrcEnvironment } from "@/lib/hmrc/config";
 import type { HmrcFraudContext } from "@/lib/hmrc/fraud-headers";
 import { BUSINESS_ID_PATTERN, isValidNino, normaliseNino } from "@/lib/income-tax/mtd";
+import { ninoNeedsReseal, openNino, sealNino } from "@/lib/income-tax/settings";
 import { addDays } from "@/lib/ledger/corporation-tax";
 
 /**
@@ -232,7 +233,8 @@ export async function syncItsaFromHmrc(params: SyncParams): Promise<ItsaSyncResu
     .where(eq(companies.id, companyId))
     .limit(1);
   if (company?.entityType !== "sole_trader") return { ok: false, reason: "not_sole_trader" };
-  if (!company.nino || !isValidNino(company.nino)) return { ok: false, reason: "no_nino" };
+  const nino = openNino(company.nino);
+  if (!nino || !isValidNino(nino)) return { ok: false, reason: "no_nino" };
   const [connection] = await db
     .select({ scopes: hmrcConnections.scopes })
     .from(hmrcConnections)
@@ -249,7 +251,7 @@ export async function syncItsaFromHmrc(params: SyncParams): Promise<ItsaSyncResu
   if (!HMRC_ITSA_SCOPES.every((s) => granted.includes(s))) return { ok: false, reason: "missing_scopes" };
 
   const call: CallParams = {
-    nino: normaliseNino(company.nino),
+    nino: normaliseNino(nino),
     fraud: params.fraud,
     actorUserId: params.actorUserId,
     testScenario: params.testScenario,
@@ -293,7 +295,12 @@ export async function syncItsaFromHmrc(params: SyncParams): Promise<ItsaSyncResu
       .where(eq(companies.id, companyId))
       .limit(1)
       .for("update");
-    if (!current?.nino || normaliseNino(current.nino) !== call.nino) return false;
+    const currentNino = openNino(current?.nino);
+    if (!currentNino || normaliseNino(currentNino) !== call.nino) return false;
+    // Keep the number sealed with the current key, so an old key can be retired.
+    if (current?.nino && ninoNeedsReseal(current.nino)) {
+      await tx.update(companies).set({ nino: sealNino(currentNino) }).where(eq(companies.id, companyId));
+    }
     await tx
       .delete(itsaBusinesses)
       .where(and(eq(itsaBusinesses.companyId, companyId), eq(itsaBusinesses.environment, environment)));
