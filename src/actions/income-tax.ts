@@ -7,6 +7,7 @@ import { ITSA_SKIP_MESSAGES, itsaErrorMessage, linkItsaBusiness, syncItsaFromHmr
 import { hmrcClientContext } from "@/lib/hmrc/request-context";
 import { saveCategoryMappings, type MappingInput } from "@/lib/income-tax/period-summary";
 import { saveNino, saveQualifyingIncome } from "@/lib/income-tax/settings";
+import { submitQuarterlyUpdate } from "@/lib/income-tax/submit";
 
 const PATHS = ["/income-tax", "/deadlines", "/settings/hmrc"];
 const NOT_SOLE_TRADER = { ok: false as const, error: ITSA_SKIP_MESSAGES.not_sole_trader };
@@ -102,5 +103,24 @@ export async function saveItsaCategoryMappingsAction(entries: MappingInput[]) {
       paths: ["/income-tax", "/income-tax/categories"],
       audit: { action: "income_tax.categories_saved", entityType: "company", meta: { entries } },
     },
+  );
+}
+
+/** Send a quarterly update to HMRC. Admins only, as with VAT returns. */
+export async function submitQuarterlyUpdateAction(slug: string, expectedBody: unknown) {
+  return mutate(
+    "tax:submit",
+    async ({ companyId, localUserId, entityType }) => {
+      if (entityType !== "sole_trader") return NOT_SOLE_TRADER;
+      const result = await submitQuarterlyUpdate({
+        companyId,
+        userId: localUserId,
+        slug,
+        expectedBody,
+        fraud: await hmrcClientContext(localUserId),
+      });
+      return result.ok ? { ok: true, id: result.submissionId } : { ok: false, error: result.error };
+    },
+    { paths: [...PATHS, `/income-tax/${slug}`] },
   );
 }

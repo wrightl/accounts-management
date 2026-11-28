@@ -78,8 +78,12 @@ export async function listItsaPeriods(
   return { periods: periods.reverse(), source: "calculated", mtdFrom };
 }
 
-export async function getItsaPeriod(companyId: string, slug: string): Promise<ItsaPeriod | null> {
+export async function getItsaPeriod(
+  companyId: string,
+  slug: string,
+  today: string = todayIsoDate(),
+): Promise<ItsaPeriod | null> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(slug)) return null;
-  const { periods } = await listItsaPeriods(companyId);
+  const { periods } = await listItsaPeriods(companyId, today);
   return periods.find((p) => p.slug === slug) ?? null;
 }
