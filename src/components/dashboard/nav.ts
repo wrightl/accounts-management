@@ -56,6 +56,8 @@ export interface NavItem {
     feature?: MenuFeature;
     /** Only shown when the deployment can call the AI Gateway. */
     requiresAi?: true;
+    /** Only shown to VAT registered companies. */
+    requiresVat?: true;
     /** Other paths that highlight this item (e.g. pages under the Settings hub). */
     activePrefixes?: string[];
     /** Phase the section is planned for (shown as a badge in stubs). */
@@ -415,6 +417,13 @@ export const NAV_GROUPS: NavGroup[] = [
                 feature: 'forecast',
             },
             {
+                href: '/vat-returns',
+                label: 'VAT returns',
+                icon: 'hmrc',
+                permission: 'filing:read',
+                requiresVat: true,
+            },
+            {
                 href: '/deadlines',
                 label: 'Deadlines',
                 icon: 'deadlines',
@@ -448,12 +457,15 @@ export interface NavFilter {
     aiAvailable: boolean;
     /** Optional items this person shows. Null or omitted shows every item. */
     enabledFeatures?: readonly MenuFeature[] | null;
+    /** Whether the company is VAT registered; VAT-only items are hidden when false. */
+    vatRegistered?: boolean;
 }
 
 /** Whether the item exists for this role and entity type, shown or not. */
 function isAvailable(item: NavItem, filter: NavFilter): boolean {
     if (!filter.permissionCheck(item.permission)) return false;
     if (item.requiresAi && !filter.aiAvailable) return false;
+    if (item.requiresVat && filter.vatRegistered === false) return false;
     if (item.feature && !featureAppliesTo(item.feature, filter.entityType)) {
         return false;
     }
