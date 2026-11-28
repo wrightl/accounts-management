@@ -185,7 +185,7 @@ export async function stageInvoiceImport(
           clientCompany: clients.companyName,
         })
         .from(invoices)
-        .innerJoin(clients, eq(invoices.clientId, clients.id))
+        .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
         .where(eq(invoices.companyId, companyId)),
       db
         .select({

@@ -124,23 +124,27 @@ describe("the HMRC callback", () => {
     expect(await db.select().from(hmrcConnections)).toHaveLength(1);
   });
 
-  it("fetches the VAT periods straight after connecting a VAT registered company", async () => {
+  it("fetches the VAT periods, and what's owed and paid, straight after connecting a VAT registered company", async () => {
     await db.update(companies).set({ vatRegistered: true, vatNumber: "GB123456789" }).where(eq(companies.id, companyId));
     const url = new URL(await startHmrcConnect({ companyId, userId: adminId }));
     const fetchImpl = vi.fn(async (input: URL | string) =>
       String(input).includes("/oauth/token")
         ? new Response(JSON.stringify({ access_token: "a", refresh_token: "r", expires_in: 14400 }), { status: 200 })
-        : new Response(
-            JSON.stringify({
-              obligations: [{ periodKey: "26A4", start: "2026-10-01", end: "2026-12-31", due: "2027-02-07", status: "O" }],
-            }),
-            { status: 200 },
-          ),
+        : String(input).includes("/obligations")
+          ? new Response(
+              JSON.stringify({
+                obligations: [{ periodKey: "26A4", start: "2026-10-01", end: "2026-12-31", due: "2027-02-07", status: "O" }],
+              }),
+              { status: 200 },
+            )
+          : new Response(JSON.stringify({ code: "NOT_FOUND", message: "None" }), { status: 404 }),
     );
     vi.stubGlobal("fetch", fetchImpl);
     const result = await callback(`code=c&state=${encodeURIComponent(url.searchParams.get("state")!)}`);
     expect(result.location).toBe("https://alfa.example/settings/hmrc?hmrc=connected");
     expect(String(fetchImpl.mock.calls[1]![0])).toContain("/organisations/vat/123456789/obligations");
+    expect(String(fetchImpl.mock.calls[2]![0])).toContain("/organisations/vat/123456789/liabilities");
+    expect(String(fetchImpl.mock.calls[3]![0])).toContain("/organisations/vat/123456789/payments");
     const rows = await db.select().from(vatObligations);
     expect(rows.map((r) => [r.periodKey, r.status])).toEqual([["26A4", "open"]]);
     expect(reported.errors).toEqual([]);

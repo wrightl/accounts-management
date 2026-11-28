@@ -71,7 +71,7 @@ export async function generateRecurringInvoices(
     })
     .from(recurringInvoices)
     .innerJoin(companies, eq(companies.id, recurringInvoices.companyId))
-    .innerJoin(clients, eq(clients.id, recurringInvoices.clientId))
+    .innerJoin(clients, and(eq(clients.id, recurringInvoices.clientId), eq(clients.companyId, recurringInvoices.companyId)))
     .where(
       and(
         eq(recurringInvoices.enabled, true),
@@ -160,7 +160,7 @@ export async function generateRecurringInvoiceForTemplate(
     })
     .from(recurringInvoices)
     .innerJoin(companies, eq(companies.id, recurringInvoices.companyId))
-    .innerJoin(clients, eq(clients.id, recurringInvoices.clientId))
+    .innerJoin(clients, and(eq(clients.id, recurringInvoices.clientId), eq(clients.companyId, recurringInvoices.companyId)))
     .where(eq(recurringInvoices.id, templateId))
     .limit(1);
 

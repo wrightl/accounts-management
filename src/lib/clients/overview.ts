@@ -164,7 +164,7 @@ export async function getClientOverview(
   const [paidRow] = await db
     .select({ total: sum(payments.amountPence).mapWith(Number) })
     .from(payments)
-    .innerJoin(invoices, eq(payments.invoiceId, invoices.id))
+    .innerJoin(invoices, and(eq(payments.invoiceId, invoices.id), eq(invoices.companyId, companyId)))
     .where(
       and(
         eq(invoices.clientId, clientId),

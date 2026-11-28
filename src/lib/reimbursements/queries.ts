@@ -193,7 +193,7 @@ export async function getReimbursementDetail(
       expense: expenses,
     })
     .from(reimbursementItems)
-    .innerJoin(expenses, eq(reimbursementItems.expenseId, expenses.id))
+    .innerJoin(expenses, and(eq(reimbursementItems.expenseId, expenses.id), eq(expenses.companyId, companyId)))
     .where(
       and(
         eq(reimbursementItems.reimbursementId, id),

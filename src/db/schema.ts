@@ -2336,6 +2336,8 @@ export const hmrcConnections = pgTable(
     revokedByUserId: uuid("revoked_by_user_id").references(() => users.id, { onDelete: "set null" }),
     /** When VAT obligations were last fetched over this connection; null until the first sync. */
     vatObligationsSyncedAt: timestamp("vat_obligations_synced_at", { withTimezone: true }),
+    /** When VAT liabilities and payments were last fetched over this connection; null until the first sync. */
+    vatAccountSyncedAt: timestamp("vat_account_synced_at", { withTimezone: true }),
   },
   (t) => [
     index("idx_hmrc_connections_company").on(t.companyId),
@@ -2475,6 +2477,49 @@ export const vatObligations = pgTable(
     uniqueIndex("uniq_vat_obligations_period").on(t.companyId, t.environment, t.periodKey),
     index("idx_vat_obligations_due").on(t.companyId, t.environment, t.dueDate),
   ],
+);
+
+/**
+ * What HMRC says the company owes for VAT (roadmap item 18, PR 5), as its
+ * liabilities API last reported it. HMRC gives these no id, so each sync
+ * replaces the company's rows for the environment.
+ */
+export const vatLiabilities = pgTable(
+  "vat_liabilities",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    /** HMRC's charge type, such as "VAT Return Debit Charge". */
+    type: text("type").notNull(),
+    periodStart: date("period_start", { mode: "string" }),
+    periodEnd: date("period_end", { mode: "string" }),
+    originalAmountPence: integer("original_amount_pence").notNull(),
+    /** Still to pay; null when HMRC doesn't say, which it does once a charge is cleared. */
+    outstandingAmountPence: integer("outstanding_amount_pence"),
+    dueDate: date("due_date", { mode: "string" }),
+    syncedAt: timestamp("synced_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("idx_vat_liabilities_company").on(t.companyId, t.environment)],
+);
+
+/** VAT payments HMRC has received from the company, as its payments API last reported them. */
+export const vatPayments = pgTable(
+  "vat_payments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    amountPence: integer("amount_pence").notNull(),
+    /** When HMRC received it; HMRC leaves this out for some payment types. */
+    receivedOn: date("received_on", { mode: "string" }),
+    syncedAt: timestamp("synced_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("idx_vat_payments_company").on(t.companyId, t.environment)],
 );
 
 export type TaxSubmission = typeof taxSubmissions.$inferSelect;

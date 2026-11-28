@@ -3,13 +3,18 @@ import tsParser from "@typescript-eslint/parser";
 import { describe, expect, it } from "vitest";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@/db/schema";
-import tenantScope, { CHILD_TABLES, NOT_COMPANY_OWNED } from "../../eslint-rules/tenant-scope.mjs";
+import tenantScope, {
+  CHILD_TABLES,
+  COMPANY_TABLES,
+  NOT_COMPANY_OWNED,
+} from "../../eslint-rules/tenant-scope.mjs";
 
 const rule = tenantScope.rules["require-company-scope"];
 const tester = new RuleTester({
   languageOptions: { parser: tsParser, ecmaVersion: 2022, sourceType: "module" },
 });
 const error = (table: string) => ({ messageId: "unscoped", data: { table } });
+const joinError = (table: string) => ({ messageId: "unscopedJoin", data: { table } });
 
 describe("tenant-scope/require-company-scope", () => {
   tester.run("require-company-scope", rule, {
@@ -19,6 +24,32 @@ describe("tenant-scope/require-company-scope", () => {
         await db.select().from(payments)
           .innerJoin(invoices, eq(invoices.id, payments.invoiceId))
           .where(and(eq(payments.invoiceId, id), eq(invoices.companyId, companyId)));
+      }`,
+      // A joined company table limited to the company in its join condition.
+      `async function f(db, companyId) {
+        await db.select().from(invoices)
+          .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
+          .where(eq(invoices.companyId, companyId));
+      }`,
+      `async function f(db, companyId) {
+        await db.select().from(expenses)
+          .leftJoin(clients, and(eq(expenses.clientId, clients.id), eq(clients.companyId, companyId)))
+          .where(eq(expenses.companyId, companyId));
+      }`,
+      // ...or in the statement's filter.
+      `async function f(db, companyId) {
+        await db.select().from(invoices)
+          .innerJoin(clients, eq(invoices.clientId, clients.id))
+          .where(and(eq(invoices.companyId, companyId), eq(clients.companyId, companyId)));
+      }`,
+      // Tied to the tenant row itself.
+      `async function f(db) {
+        await db.select().from(companies).leftJoin(companyBilling, eq(companyBilling.companyId, companies.id));
+      }`,
+      // users.companyId is only the company open now, so joins to users aren't checked.
+      `async function f(db, companyId) {
+        await db.select().from(auditLog).leftJoin(users, eq(auditLog.actorUserId, users.id))
+          .where(eq(auditLog.companyId, companyId));
       }`,
       // A scope helper.
       `async function f(tx, companyId, id) {
@@ -129,7 +160,7 @@ describe("tenant-scope/require-company-scope", () => {
           await db.select().from(payments).innerJoin(invoices, eq(invoices.id, payments.invoiceId))
             .where(or(eq(invoices.companyId, companyId), eq(payments.id, x)));
         }`,
-        errors: [error("payments")],
+        errors: [error("payments"), joinError("invoices")],
       },
       {
         code: `async function f(db, companyId) {
@@ -200,7 +231,7 @@ describe("tenant-scope/require-company-scope", () => {
           await db.select().from(payments).innerJoin(invoices, eq(invoices.id, payments.invoiceId))
             .where(eq(invoices.companyId, someOtherId));
         }`,
-        errors: [error("payments")],
+        errors: [error("payments"), joinError("invoices")],
       },
       {
         code: `async function f(db, companyId) {
@@ -291,6 +322,39 @@ describe("tenant-scope/require-company-scope", () => {
         }`,
         errors: [error("payments")],
       },
+      // A joined company table needs its own company filter: scoping the main
+      // table doesn't stop a foreign key pulling in another company's row.
+      {
+        code: `async function f(db, companyId) {
+          await db.select().from(invoices).innerJoin(clients, eq(invoices.clientId, clients.id))
+            .where(eq(invoices.companyId, companyId));
+        }`,
+        errors: [joinError("clients")],
+      },
+      {
+        code: `async function f(db, companyId) {
+          await db.select().from(expenses).leftJoin(orders, eq(expenses.orderId, orders.id))
+            .where(eq(expenses.companyId, companyId));
+        }`,
+        errors: [joinError("orders")],
+      },
+      // Not in an or(…), and not against an unrelated value.
+      {
+        code: `async function f(db, companyId) {
+          await db.select().from(invoices)
+            .innerJoin(clients, or(eq(invoices.clientId, clients.id), eq(clients.companyId, companyId)))
+            .where(eq(invoices.companyId, companyId));
+        }`,
+        errors: [joinError("clients")],
+      },
+      {
+        code: `async function f(db, companyId, otherId) {
+          await db.select().from(invoices)
+            .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, otherId)))
+            .where(eq(invoices.companyId, companyId));
+        }`,
+        errors: [joinError("clients")],
+      },
       // Relational queries can't be checked, so they're reported.
       {
         code: `async function f(db) { await db.query.payments.findMany(); }`,
@@ -312,5 +376,15 @@ describe("tenant-scope table lists", () => {
     // A new table without company_id must be added to CHILD_TABLES (and scoped
     // through its parent) or, if no company owns it, to NOT_COMPANY_OWNED.
     expect([...CHILD_TABLES, ...NOT_COMPANY_OWNED].sort()).toEqual(withoutCompany);
+  });
+
+  it("lists every schema table with a company_id column", () => {
+    const withCompany = Object.entries(schema)
+      .filter(([, value]) => value instanceof PgTable)
+      .filter(([, table]) => getTableConfig(table as PgTable).columns.some((c) => c.name === "company_id"))
+      .map(([name]) => name)
+      .sort();
+    // A new table with company_id goes in COMPANY_TABLES, so joins to it are checked.
+    expect([...COMPANY_TABLES].sort()).toEqual(withCompany);
   });
 });

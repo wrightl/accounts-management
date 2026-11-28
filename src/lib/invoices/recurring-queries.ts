@@ -97,7 +97,7 @@ export async function getRecurringInvoiceDetail(
       client: clients,
     })
     .from(recurringInvoices)
-    .innerJoin(clients, eq(recurringInvoices.clientId, clients.id))
+    .innerJoin(clients, and(eq(recurringInvoices.clientId, clients.id), eq(clients.companyId, recurringInvoices.companyId)))
     .where(
       and(
         eq(recurringInvoices.id, id),

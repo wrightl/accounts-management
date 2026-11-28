@@ -292,7 +292,12 @@ describe("marking HMRC's VAT returns", () => {
 describe("Check with HMRC now", () => {
   it("syncs as the person who asked", async () => {
     await connect();
-    vi.stubGlobal("fetch", vi.fn(async () => json({ obligations: [Q4] })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: URL | string) =>
+        String(url).includes("/obligations") ? json({ obligations: [Q4] }) : json({ code: "NOT_FOUND" }, 404),
+      ),
+    );
     try {
       expect(await syncVatObligationsAction()).toEqual({ ok: true });
     } finally {

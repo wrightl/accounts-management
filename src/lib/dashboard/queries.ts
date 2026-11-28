@@ -327,7 +327,7 @@ export async function getTopClientsByRevenue(
       total: sum(invoices.netPence).mapWith(Number),
     })
     .from(invoices)
-    .innerJoin(clients, eq(invoices.clientId, clients.id))
+    .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
     .where(
       and(
         eq(invoices.companyId, companyId),
@@ -433,7 +433,7 @@ async function getUnbilledOnActiveOrders(companyId: string): Promise<number> {
       total: sum(creditNotes.grossPence).mapWith(Number),
     })
     .from(creditNotes)
-    .innerJoin(invoices, eq(creditNotes.invoiceId, invoices.id))
+    .innerJoin(invoices, and(eq(creditNotes.invoiceId, invoices.id), eq(invoices.companyId, creditNotes.companyId)))
     .where(
       and(
         eq(creditNotes.companyId, companyId),

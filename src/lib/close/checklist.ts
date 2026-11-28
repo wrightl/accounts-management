@@ -107,6 +107,7 @@ export async function listMilestonesReadyToBill(
       invoices,
       and(
         eq(invoices.paymentMilestoneId, orderPaymentMilestones.id),
+        eq(invoices.companyId, orders.companyId),
         ne(invoices.status, "void"),
       ),
     )

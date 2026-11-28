@@ -143,6 +143,12 @@ export default async function SafeToPayPage() {
             {data.vatRegistered ? (
               <Row label="VAT owed" pence={result.vatOwedPence} sign="−">
                 <Parts parts={data.vatParts} />
+                {data.vatCheckedWithHmrcAt ? (
+                  <span className="block text-xs">
+                    What&apos;s owed for filed returns is HMRC&apos;s figure, checked{" "}
+                    <DisplayDate value={data.vatCheckedWithHmrcAt.toISOString().slice(0, 10)} />
+                  </span>
+                ) : null}
               </Row>
             ) : null}
             <Row label="Corporation tax" pence={result.corporationTaxPence} sign="−">

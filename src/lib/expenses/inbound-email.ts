@@ -1194,7 +1194,7 @@ export async function getExpenseEmailBody(companyId: string, expenseId: string) 
   const [row] = await getDb()
     .select({ html: inboundEmailJobs.bodyHtml, text: inboundEmailJobs.bodyText })
     .from(expenses)
-    .innerJoin(inboundEmailJobs, eq(expenses.inboundEmailJobId, inboundEmailJobs.id))
+    .innerJoin(inboundEmailJobs, and(eq(expenses.inboundEmailJobId, inboundEmailJobs.id), eq(inboundEmailJobs.companyId, expenses.companyId)))
     .where(and(eq(expenses.id, expenseId), eq(expenses.companyId, companyId)))
     .limit(1);
   return row ?? null;

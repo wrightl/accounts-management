@@ -4,6 +4,8 @@ import { guardTenantPage } from "@/lib/auth";
 import { getCompanySettings } from "@/lib/settings/queries";
 import { listPreparedPeriodSlugs, listVatReturnPeriods } from "@/lib/vat-return/periods";
 import { getVatReturn } from "@/lib/vat-return/queries";
+import { getStoredVatAccount } from "@/lib/hmrc/vat-account";
+import { todayIsoDate } from "@/lib/dates";
 import { formatGBP } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { DisplayDate } from "@/components/date-format-provider";
@@ -11,6 +13,7 @@ import { Callout } from "@/components/ui/callout";
 import { PageHeader } from "@/components/ui/page-header";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { PERIOD_STATUS_LABEL, PERIOD_STATUS_STYLE } from "@/components/vat-returns/format";
+import { HmrcVatAccount } from "@/components/vat-returns/hmrc-account";
 
 export const metadata: Metadata = { title: "VAT returns" };
 
@@ -29,8 +32,11 @@ export default async function VatReturnsPage() {
     );
   }
 
-  const { periods, source } = await listVatReturnPeriods(companyId);
-  const preparedSlugs = await listPreparedPeriodSlugs(companyId);
+  const [{ periods, source }, preparedSlugs, account] = await Promise.all([
+    listVatReturnPeriods(companyId),
+    listPreparedPeriodSlugs(companyId),
+    getStoredVatAccount(companyId),
+  ]);
 
   // The amount due is worked out for returns still to file; filed ones are HMRC's record.
   const netVat = new Map<string, number>();
@@ -109,6 +115,8 @@ export default async function VatReturnsPage() {
           </Table>
         </div>
       )}
+
+      {account ? <HmrcVatAccount account={account} today={todayIsoDate()} /> : null}
     </div>
   );
 }
