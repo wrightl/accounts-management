@@ -179,6 +179,16 @@ describe("sending a quarterly update", () => {
     expect(again).not.toHaveBeenCalled();
   });
 
+  it("emails the receipt even if the sender has another company open", async () => {
+    const { users } = await import("@/db/schema");
+    const { seedCompany } = await import("@/lib/test/seed-company");
+    const other = await seedCompany(db, { name: "Other Ltd", slug: "other-ltd" });
+    await db.update(users).set({ companyId: other!.id }).where(eq(users.id, ownerId));
+    const fetchImpl = vi.fn(async () => json(null, 204, { "X-CorrelationId": "corr-5" }));
+    expect(await send(fetchImpl as unknown as typeof fetch, await body())).toMatchObject({ ok: true });
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses when the figures changed since they were checked", async () => {
     const fetchImpl = vi.fn();
     const result = await send(fetchImpl as unknown as typeof fetch, { ...(await body()), periodIncome: { turnover: 1 } });

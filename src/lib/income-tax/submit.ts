@@ -271,7 +271,8 @@ async function emailReceipt(p: {
   const [user] = await getDb()
     .select({ email: users.email })
     .from(users)
-    .where(and(eq(users.id, p.userId), eq(users.companyId, p.companyId), isNotNull(users.email)))
+    // Not filtered on users.company_id, which is only the company the person has open now: p.userId comes from the session.
+    .where(and(eq(users.id, p.userId), isNotNull(users.email)))
     .limit(1);
   if (!user?.email) return;
   const periodText = `${formatIsoDateLong(p.period.periodStart)} to ${formatIsoDateLong(p.period.periodEnd)}`;
