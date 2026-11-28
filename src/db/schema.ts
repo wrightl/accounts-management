@@ -2394,7 +2394,7 @@ export const hmrcOauthStates = pgTable(
 );
 
 /** What was sent to HMRC. VAT returns first (roadmap item 18); more kinds later. */
-export const taxSubmissionKindEnum = pgEnum("tax_submission_kind", ["vat_return", "itsa_quarterly"]);
+export const taxSubmissionKindEnum = pgEnum("tax_submission_kind", ["vat_return", "itsa_quarterly", "itsa_final_declaration"]);
 
 /**
  * Every submission Alfa makes to HMRC for a company, accepted or not: what
@@ -2807,6 +2807,58 @@ export const itsaCalculations = pgTable(
   (t) => [
     uniqueIndex("uniq_itsa_calculations_calculation").on(t.companyId, t.environment, t.calculationId),
     index("idx_itsa_calculations_year").on(t.companyId, t.environment, t.taxYear, t.triggeredAt),
+  ],
+);
+
+/**
+ * The year-end adjustments and capital allowances for one tax year (roadmap
+ * item 19, PR 5), entered by hand and sent to HMRC as the annual submission.
+ * One row per company, environment and year; sending again replaces HMRC's
+ * copy. `nothingToAdd` records that the owner confirmed there are none.
+ */
+export const itsaAnnualSubmissions = pgTable(
+  "itsa_annual_submissions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    taxYear: text("tax_year").notNull(),
+    /** Pence by HMRC field name, e.g. { annualInvestmentAllowance: 120000 }. */
+    figures: jsonb("figures").$type<Record<string, number>>().notNull(),
+    nothingToAdd: boolean("nothing_to_add").notNull().default(false),
+    updatedByUserId: uuid("updated_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    /** When these figures were last accepted by HMRC; null until then, and again after a change. */
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    sentCorrelationId: text("sent_correlation_id"),
+  },
+  (t) => [uniqueIndex("uniq_itsa_annual_submissions_year").on(t.companyId, t.environment, t.taxYear)],
+);
+
+/**
+ * A self-employment loss from an earlier year recorded with HMRC to carry
+ * forward (roadmap item 19, PR 5). HMRC gives each one an id.
+ */
+export const itsaLosses = pgTable(
+  "itsa_losses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    businessId: text("business_id").notNull(),
+    /** The tax year the loss is brought forward from, as HMRC names it. */
+    taxYearBroughtForwardFrom: text("tax_year_brought_forward_from").notNull(),
+    lossPence: integer("loss_pence").notNull(),
+    hmrcLossId: text("hmrc_loss_id").notNull(),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("uniq_itsa_losses_year").on(t.companyId, t.environment, t.businessId, t.taxYearBroughtForwardFrom),
   ],
 );
 

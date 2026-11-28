@@ -11,6 +11,10 @@ const lib = vi.hoisted(() => ({
   submitQuarterlyUpdate: vi.fn(async () => ({ ok: true as const, submissionId: "sub-1", receiptId: "r-1" })),
   triggerItsaCalculation: vi.fn(async () => ({ ok: true as const, calculationId: "calc-1" })),
   refreshItsaCalculation: vi.fn(async () => ({ status: "pending" as const })),
+  saveAnnualFigures: vi.fn(async () => ({ ok: true as const })),
+  sendAnnualSummary: vi.fn(async () => ({ ok: true as const })),
+  addBroughtForwardLoss: vi.fn(async () => ({ ok: true as const })),
+  makeFinalDeclaration: vi.fn(async () => ({ ok: true as const, submissionId: "fd-1", receiptId: "r" })),
 }));
 
 vi.mock("server-only", () => ({}));
@@ -23,6 +27,12 @@ vi.mock("@/lib/mutate", () => ({
   ),
 }));
 vi.mock("@/lib/income-tax/settings", () => ({ saveNino: lib.saveNino, saveQualifyingIncome: lib.saveQualifyingIncome }));
+vi.mock("@/lib/income-tax/year-end", () => ({
+  saveAnnualFigures: lib.saveAnnualFigures,
+  sendAnnualSummary: lib.sendAnnualSummary,
+  addBroughtForwardLoss: lib.addBroughtForwardLoss,
+  makeFinalDeclaration: lib.makeFinalDeclaration,
+}));
 vi.mock("@/lib/income-tax/calculations", () => ({
   triggerItsaCalculation: lib.triggerItsaCalculation,
   refreshItsaCalculation: lib.refreshItsaCalculation,
@@ -43,8 +53,12 @@ vi.mock("@/lib/hmrc/connections", () => ({
 }));
 
 const {
+  addBroughtForwardLossAction,
   linkItsaBusinessAction,
+  makeFinalDeclarationAction,
+  saveAnnualFiguresAction,
   saveItsaCategoryMappingsAction,
+  sendAnnualSummaryAction,
   saveNinoAction,
   saveQualifyingIncomeAction,
   refreshItsaCalculationAction,
@@ -115,6 +129,21 @@ describe("Income Tax actions", () => {
     expect(await triggerItsaCalculationAction("2026-27")).toEqual({ ok: true, id: "calc-1" });
     expect(await triggerItsaCalculationAction("26-27")).toMatchObject({ ok: false });
     expect(await refreshItsaCalculationAction("calc-1")).toEqual({ ok: true, id: "pending" });
+  });
+
+  it("lets anyone who prepares returns enter year-end figures, but only admins send them or declare", async () => {
+    state.role = "accountant";
+    expect(await saveAnnualFiguresAction("2025-26", {}, true)).toEqual({ ok: true });
+    expect(await sendAnnualSummaryAction("2025-26")).toMatchObject({ ok: false });
+    expect(await addBroughtForwardLossAction("2024-25", "100", "2025-26")).toMatchObject({ ok: false });
+    expect(await makeFinalDeclarationAction("2025-26", "calc", true, true)).toMatchObject({ ok: false });
+    expect(lib.makeFinalDeclaration).not.toHaveBeenCalled();
+    state.role = "admin";
+    expect(await makeFinalDeclarationAction("2025-26", "calc", true, true)).toEqual({ ok: true, id: "fd-1" });
+    expect(lib.makeFinalDeclaration).toHaveBeenCalledWith(
+      expect.objectContaining({ taxYear: "2025-26", calculationId: "calc", declared: true, otherIncomeConfirmed: true }),
+    );
+    expect(await makeFinalDeclarationAction("25-26", "calc", true, true)).toMatchObject({ ok: false });
   });
 
   it("refuses a limited company", async () => {

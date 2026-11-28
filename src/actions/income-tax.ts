@@ -9,6 +9,7 @@ import { saveCategoryMappings, type MappingInput } from "@/lib/income-tax/period
 import { saveNino, saveQualifyingIncome } from "@/lib/income-tax/settings";
 import { submitQuarterlyUpdate } from "@/lib/income-tax/submit";
 import { refreshItsaCalculation, triggerItsaCalculation } from "@/lib/income-tax/calculations";
+import { addBroughtForwardLoss, makeFinalDeclaration, saveAnnualFigures, sendAnnualSummary } from "@/lib/income-tax/year-end";
 
 const PATHS = ["/income-tax", "/deadlines", "/settings/hmrc"];
 const NOT_SOLE_TRADER = { ok: false as const, error: ITSA_SKIP_MESSAGES.not_sole_trader };
@@ -172,5 +173,117 @@ export async function refreshItsaCalculationAction(calculationId: string) {
       }
     },
     { paths: PATHS },
+  );
+}
+
+const yearPaths = (taxYear: string) => [...PATHS, `/income-tax/year/${taxYear}`];
+const validYear = (taxYear: string) => /^\d{4}-\d{2}$/.test(taxYear);
+
+/** Save the year-end adjustments and allowances, or confirm there are none. */
+export async function saveAnnualFiguresAction(taxYear: string, values: Record<string, string>, nothingToAdd: boolean) {
+  return mutate(
+    "tax:prepare",
+    async ({ companyId, localUserId, entityType }) => {
+      if (entityType !== "sole_trader") return NOT_SOLE_TRADER;
+      return saveAnnualFigures(companyId, localUserId, taxYear, values, nothingToAdd);
+    },
+    { paths: yearPaths(taxYear), audit: { action: "income_tax.annual_saved", entityType: "company", meta: { taxYear } } },
+  );
+}
+
+/** Send the year-end adjustments and allowances to HMRC. Admins only. */
+export async function sendAnnualSummaryAction(taxYear: string) {
+  return mutate(
+    "tax:submit",
+    async ({ companyId, localUserId, entityType }) => {
+      if (entityType !== "sole_trader") return NOT_SOLE_TRADER;
+      if (!validYear(taxYear)) return { ok: false, error: "That tax year isn't valid." };
+      try {
+        return await sendAnnualSummary({ companyId, userId: localUserId, taxYear, fraud: await hmrcClientContext(localUserId) });
+      } catch (e) {
+        if (e instanceof HmrcNotConnectedError) return { ok: false, error: e.message };
+        throw e;
+      }
+    },
+    { paths: yearPaths(taxYear), audit: { action: "income_tax.annual_sent", entityType: "company", meta: { taxYear } } },
+  );
+}
+
+/** Tell HMRC about a loss from an earlier year to carry forward. Admins only. */
+export async function addBroughtForwardLossAction(taxYearBroughtForwardFrom: string, amount: string, returnTo: string) {
+  return mutate(
+    "tax:submit",
+    async ({ companyId, localUserId, entityType }) => {
+      if (entityType !== "sole_trader") return NOT_SOLE_TRADER;
+      try {
+        return await addBroughtForwardLoss({
+          companyId,
+          userId: localUserId,
+          taxYearBroughtForwardFrom,
+          amount,
+          fraud: await hmrcClientContext(localUserId),
+        });
+      } catch (e) {
+        if (e instanceof HmrcNotConnectedError) return { ok: false, error: e.message };
+        throw e;
+      }
+    },
+    {
+      paths: validYear(returnTo) ? yearPaths(returnTo) : PATHS,
+      audit: { action: "income_tax.loss_added", entityType: "company", meta: { taxYearBroughtForwardFrom } },
+    },
+  );
+}
+
+/** Ask HMRC for the calculation to agree to in the final declaration. */
+export async function triggerFinalCalculationAction(taxYear: string) {
+  return mutate(
+    "tax:connect",
+    async ({ companyId, localUserId, entityType }) => {
+      if (entityType !== "sole_trader") return NOT_SOLE_TRADER;
+      if (!validYear(taxYear)) return { ok: false, error: "That tax year isn't valid." };
+      try {
+        const result = await triggerItsaCalculation({
+          companyId,
+          userId: localUserId,
+          taxYear,
+          type: "intent-to-finalise",
+          fraud: await hmrcClientContext(localUserId),
+        });
+        return result.ok ? { ok: true, id: result.calculationId } : { ok: false, error: result.error };
+      } catch (e) {
+        if (e instanceof HmrcNotConnectedError) return { ok: false, error: e.message };
+        if (e instanceof HmrcApiError) return { ok: false, error: itsaErrorMessage(e) };
+        throw e;
+      }
+    },
+    { paths: yearPaths(taxYear) },
+  );
+}
+
+/** Make the final declaration for a tax year. Admins only: it is a legal declaration. */
+export async function makeFinalDeclarationAction(
+  taxYear: string,
+  calculationId: string,
+  declared: boolean,
+  otherIncomeConfirmed: boolean,
+) {
+  return mutate(
+    "tax:submit",
+    async ({ companyId, localUserId, entityType }) => {
+      if (entityType !== "sole_trader") return NOT_SOLE_TRADER;
+      if (!validYear(taxYear)) return { ok: false, error: "That tax year isn't valid." };
+      const result = await makeFinalDeclaration({
+        companyId,
+        userId: localUserId,
+        taxYear,
+        calculationId,
+        declared,
+        otherIncomeConfirmed,
+        fraud: await hmrcClientContext(localUserId),
+      });
+      return result.ok ? { ok: true, id: result.submissionId } : { ok: false, error: result.error };
+    },
+    { paths: [...yearPaths(taxYear), "/deadlines", "/settings/business"] },
   );
 }

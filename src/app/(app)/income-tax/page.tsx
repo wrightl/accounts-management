@@ -414,6 +414,15 @@ export default async function IncomeTaxPage() {
             <div className="space-y-2">
               <h2 className="font-display text-lg font-semibold">Final declarations</h2>
               <ObligationRows rows={finals} today={today} />
+              <ul className="text-sm">
+                {[...new Set(finals.map((f) => taxYearOf(f.periodEnd)))].map((y) => (
+                  <li key={y}>
+                    <Link href={`/income-tax/year/${y}`} className="underline">
+                      End of the {taxYearWords(y)} tax year
+                    </Link>
+                  </li>
+                ))}
+              </ul>
             </div>
           ) : null}
         </section>
