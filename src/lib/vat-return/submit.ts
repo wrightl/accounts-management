@@ -11,7 +11,10 @@ import type { HmrcFraudContext } from "@/lib/hmrc/fraud-headers";
 import { syncVatObligations, vrnFromVatNumber } from "@/lib/hmrc/vat-obligations";
 import { fetchSubmittedVatReturn, submitErrorMessage, submitVatReturnToHmrc } from "@/lib/hmrc/vat-returns";
 import { formatGBP } from "@/lib/money";
-import { beginTaxSubmission, recordTaxSubmission } from "@/lib/tax/submissions";
+import { beginTaxSubmission, recordTaxSubmission, releaseTaxSubmission } from "@/lib/tax/submissions";
+import { getHmrcAccessToken, HmrcNotConnectedError } from "@/lib/hmrc/connections";
+import { HmrcNotConfiguredError } from "@/lib/hmrc/config";
+import { HmrcOAuthError } from "@/lib/hmrc/oauth";
 import { hmrcVatReturnBody, type VatBoxes } from "@/lib/vat-return/calc";
 import { findVatReturnPeriod } from "@/lib/vat-return/periods";
 import { getVatReturn } from "@/lib/vat-return/queries";
@@ -100,6 +103,16 @@ export async function submitVatReturn(params: {
     lockThrough: period.periodEnd,
   };
 
+  // Make sure Alfa can call HMRC at all before claiming the period, so a
+  // missing connection is reported as such, not as an unanswered attempt.
+  try {
+    await getHmrcAccessToken(companyId, { now, fetchImpl: params.fetchImpl });
+  } catch (e) {
+    const reason = notSentReason(e);
+    if (reason) return { ok: false, error: reason };
+    throw e;
+  }
+
   // Claim the period before sending, so a double click, a second admin or a
   // crash after sending can't lead to a second send.
   const claim = await beginTaxSubmission({ ...record, now });
@@ -138,6 +151,12 @@ export async function submitVatReturn(params: {
     }
     outcome = await submitVatReturnToHmrc(companyId, { ...call, body }, opts);
   } catch (e) {
+    // Failed before any request was made: nothing reached HMRC, so let the claim go.
+    const reason = notSentReason(e);
+    if (reason) {
+      await releaseTaxSubmission(companyId, submissionId);
+      return { ok: false, error: reason };
+    }
     // Something broke on the way (maybe after HMRC got it): keep the attempt
     // as unanswered, so the next one asks HMRC first.
     await recordTaxSubmission({
@@ -190,6 +209,18 @@ export async function submitVatReturn(params: {
     receiptId: outcome.receipt.formBundleNumber,
     processingDate: outcome.receipt.processingDate,
   };
+}
+
+/**
+ * Why nothing could be sent, for errors raised before any request is made
+ * (getHmrcAccessToken runs first in every HMRC call); null for anything else.
+ */
+function notSentReason(e: unknown): string | null {
+  if (e instanceof HmrcNotConnectedError || e instanceof HmrcNotConfiguredError) return e.message;
+  if (e instanceof HmrcOAuthError) {
+    return "HMRC didn't renew Alfa's access, so nothing was sent. Try again, or connect to HMRC again in Settings.";
+  }
+  return null;
 }
 
 /**

@@ -412,6 +412,18 @@ describe("submitting a VAT return", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  it("says the company isn't connected, records nothing and sends nothing", async () => {
+    // HMRC's 18 month grant has run out: the periods are still on file, but
+    // Alfa can't get an access token, so nothing can be sent.
+    await db.update(hmrcConnections).set({ grantExpiresAt: new Date(NOW.getTime() - 60_000) });
+    const fetchImpl = vi.fn();
+    const result = await submit(fetchImpl as unknown as typeof fetch);
+    expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/connect/i) });
+    expect(result).not.toMatchObject({ error: expect.stringContaining("couldn't confirm") });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(await db.select().from(taxSubmissions)).toEqual([]);
+  });
+
   it("uses HMRC's declaration wording", () => {
     expect(VAT_DECLARATION).toContain("legal declaration that the information is true and complete");
   });

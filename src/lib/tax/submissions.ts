@@ -1,5 +1,5 @@
 import "server-only";
-import { and, desc, eq, isNotNull, ne } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, ne } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   auditLog,
@@ -168,6 +168,23 @@ export async function recordTaxSubmission(input: RecordTaxSubmissionInput): Prom
   });
 }
 
+
+/**
+ * Drop a claim that never reached HMRC: something failed before the request
+ * was made (no connection, no access token), so there is nothing to check.
+ */
+export async function releaseTaxSubmission(companyId: string, submissionId: string): Promise<void> {
+  await getDb()
+    .delete(taxSubmissions)
+    .where(
+      and(
+        eq(taxSubmissions.id, submissionId),
+        eq(taxSubmissions.companyId, companyId),
+        isNull(taxSubmissions.httpStatus),
+        isNull(taxSubmissions.response),
+      ),
+    );
+}
 
 /** A pending submission younger than this is taken to be still on its way to HMRC. */
 export const IN_FLIGHT_MS = 2 * 60_000;
