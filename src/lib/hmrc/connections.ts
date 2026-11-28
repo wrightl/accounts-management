@@ -7,6 +7,7 @@ import { writeAudit } from "@/lib/audit";
 import { needsReseal, open, seal } from "@/lib/crypto/secret-box";
 import {
   HMRC_GRANT_MONTHS,
+  HMRC_VAT_SCOPES,
   hmrcConfig,
   hmrcEnvironment,
   hmrcScopesFor,
@@ -154,7 +155,9 @@ export async function completeHmrcConnect(params: {
   }
 
   const tokens = await exchangeHmrcCode(config, params.code, params.fetchImpl);
-  const requestedScopes = (await scopesForCompany(params.companyId)).join(" ");
+  // Only what HMRC says it granted counts. Without that, assume VAT, which every
+  // connection has always had; a missing Income Tax scope then asks for a reconnect.
+  const grantedScopes = tokens.scopes ?? HMRC_VAT_SCOPES.join(" ");
   const connectionId = await db.transaction(async (tx) => {
     await tx
       .update(hmrcConnections)
@@ -171,7 +174,7 @@ export async function completeHmrcConnect(params: {
       .values({
         companyId: params.companyId,
         environment: config.environment,
-        scopes: tokens.scopes ?? requestedScopes,
+        scopes: grantedScopes,
         accessTokenSealed: seal(tokens.accessToken),
         refreshTokenSealed: seal(tokens.refreshToken),
         accessTokenExpiresAt: new Date(now.getTime() + tokens.expiresIn * 1000),
@@ -189,7 +192,7 @@ export async function completeHmrcConnect(params: {
     action: "hmrc.connect",
     entityType: "hmrc_connection",
     entityId: connectionId,
-    meta: { environment: config.environment, scopes: tokens.scopes ?? requestedScopes },
+    meta: { environment: config.environment, scopes: grantedScopes },
   });
 }
 

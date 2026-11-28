@@ -178,12 +178,19 @@ export type ItsaSyncResult =
     }
   | { ok: false; reason: ItsaSyncSkip };
 
-export type ItsaSyncSkip = "itsa_disabled" | "not_sole_trader" | "no_nino" | "missing_scopes" | "not_connected";
+export type ItsaSyncSkip =
+  | "itsa_disabled"
+  | "not_sole_trader"
+  | "no_nino"
+  | "nino_changed"
+  | "missing_scopes"
+  | "not_connected";
 
 export const ITSA_SKIP_MESSAGES: Record<ItsaSyncSkip, string> = {
   itsa_disabled: "Income Tax through HMRC isn't switched on in Alfa yet.",
   not_sole_trader: "Making Tax Digital for Income Tax is for sole traders.",
   no_nino: "Add your National Insurance number on the Income Tax page first.",
+  nino_changed: "The National Insurance number changed while Alfa was checking. Check with HMRC again.",
   missing_scopes: "Connect to HMRC again so Alfa can see your Income Tax.",
   not_connected: "Connect this business to HMRC first.",
 };
@@ -277,7 +284,16 @@ export async function syncItsaFromHmrc(params: SyncParams): Promise<ItsaSyncResu
     : [];
   const finalDeclarations = await fetchItsaFinalDeclarationObligations(companyId, call, options);
 
-  await db.transaction(async (tx) => {
+  const written = await db.transaction(async (tx) => {
+    // The number may have changed while HMRC answered: what came back is for
+    // the old one, so it mustn't be stored against the new one.
+    const [current] = await tx
+      .select({ nino: companies.nino })
+      .from(companies)
+      .where(eq(companies.id, companyId))
+      .limit(1)
+      .for("update");
+    if (!current?.nino || normaliseNino(current.nino) !== call.nino) return false;
     await tx
       .delete(itsaBusinesses)
       .where(and(eq(itsaBusinesses.companyId, companyId), eq(itsaBusinesses.environment, environment)));
@@ -328,7 +344,9 @@ export async function syncItsaFromHmrc(params: SyncParams): Promise<ItsaSyncResu
           isNull(hmrcConnections.revokedAt),
         ),
       );
+    return true;
   });
+  if (!written) return { ok: false, reason: "nino_changed" };
 
   return {
     ok: true,

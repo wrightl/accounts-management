@@ -171,6 +171,24 @@ describe("connecting for Income Tax", () => {
     expect(url.searchParams.get("scope")).toBe("read:vat write:vat");
   });
 
+  it("counts only the scopes HMRC says it granted, taking VAT when it doesn't say", async () => {
+    const url = new URL(await startHmrcConnect({ companyId, userId: adminId, now: NOW }));
+    await completeHmrcConnect({
+      companyId,
+      userId: adminId,
+      state: url.searchParams.get("state")!,
+      code: "code-1",
+      now: NOW,
+      fetchImpl: vi.fn(async () => json({ access_token: "access-1", refresh_token: "refresh-1", expires_in: 14400 })),
+    });
+    const [row] = await db
+      .select({ scopes: hmrcConnections.scopes })
+      .from(hmrcConnections)
+      .where(eq(hmrcConnections.companyId, companyId));
+    expect(row?.scopes).toBe("read:vat write:vat");
+    expect(await sync(hmrc({}).fetchImpl)).toEqual({ ok: false, reason: "missing_scopes" });
+  });
+
   it("asks for VAT only until Income Tax is switched on", async () => {
     setVar("HMRC_ITSA_ENABLED", "false");
     try {
@@ -269,6 +287,26 @@ describe("syncing Income Tax from HMRC", () => {
       .from(itsaBusinesses)
       .where(and(eq(itsaBusinesses.companyId, companyId), eq(itsaBusinesses.linked, true)));
     expect(linked).toEqual([{ businessId: SE2 }]);
+  });
+
+  it("stores nothing when the National Insurance number changes while HMRC answers", async () => {
+    await connect();
+    const changed = hmrc({
+      final: () => {
+        // An admin saves a new number between the fetches and the write.
+        void saveNino(companyId, "CE 65 43 21 A");
+        return json({ obligations: [FINAL] });
+      },
+    });
+    const fetchImpl = (async (input: URL | RequestInfo, init?: RequestInit) => {
+      const response = await changed.fetchImpl(input, init);
+      // Let the save finish before the sync writes.
+      await new Promise((r) => setTimeout(r, 50));
+      return response;
+    }) as typeof fetch;
+    expect(await sync(fetchImpl)).toEqual({ ok: false, reason: "nino_changed" });
+    expect(await getStoredItsa(companyId)).toBeNull();
+    expect(await db.select().from(itsaBusinesses).where(eq(itsaBusinesses.companyId, companyId))).toEqual([]);
   });
 
   it("treats HMRC's not found as nothing to list", async () => {
