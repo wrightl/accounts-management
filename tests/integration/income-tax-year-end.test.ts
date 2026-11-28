@@ -224,6 +224,115 @@ describe("year-end adjustments and allowances", () => {
   });
 });
 
+describe("keeping HMRC's year-end figures in step", () => {
+  const send = (fetchImpl: unknown) =>
+    sendAnnualSummary({ companyId, userId: ownerId, taxYear: YEAR, fraud: FRAUD, now: NOW, fetchImpl: fetchImpl as typeof fetch });
+
+  it("clears figures already sent when the owner then says there are none", async () => {
+    await saveAnnualFigures(companyId, ownerId, YEAR, { annualInvestmentAllowance: "1,200" }, false);
+    await send(vi.fn(async () => json(null, 204)));
+    await saveAnnualFigures(companyId, ownerId, YEAR, {}, true);
+    const readiness = await getFinalDeclarationReadiness(companyId, YEAR, "2026-05-20");
+    expect(readiness.annual).toBe("needs_clearing");
+    expect(finalDeclarationBlockers(readiness)).toContainEqual(expect.stringContaining("still has the year-end figures"));
+
+    const clear = vi.fn(async () => json(null, 204));
+    expect(await send(clear)).toEqual({ ok: true });
+    const [url, init] = clear.mock.calls[0] as unknown as [URL, RequestInit];
+    expect(init.method).toBe("DELETE");
+    expect(url.pathname).toBe(`/individuals/business/self-employment/${NINO}/${SE}/annual/${YEAR}`);
+    expect((await getFinalDeclarationReadiness(companyId, YEAR, "2026-05-20")).annual).toBe("nothing_to_add");
+  });
+
+  it("doesn't mark figures saved during the send as sent", async () => {
+    await saveAnnualFigures(companyId, ownerId, YEAR, { annualInvestmentAllowance: "1,200" }, false);
+    const racing = vi.fn(async () => {
+      // Someone saves new figures while HMRC is answering.
+      await new Promise((r) => setTimeout(r, 5));
+      await saveAnnualFigures(companyId, ownerId, YEAR, { annualInvestmentAllowance: "9,999" }, false);
+      return json(null, 204);
+    });
+    expect(await send(racing)).toMatchObject({ ok: false, error: expect.stringContaining("changed while") });
+    expect(await getAnnualSubmission(companyId, YEAR)).toMatchObject({
+      figures: { annualInvestmentAllowance: 999_900 },
+      sentAt: null,
+      hmrcHasFigures: true,
+    });
+    expect((await getFinalDeclarationReadiness(companyId, YEAR, "2026-05-20")).annual).toBe("changed");
+  });
+
+  it("asks for a new final calculation when year-end figures go to HMRC after it", async () => {
+    await db.insert(itsaCalculations).values({
+      companyId,
+      environment: "sandbox",
+      taxYear: YEAR,
+      calculationId: "calc-early",
+      calculationType: "intent-to-finalise",
+      triggeredAt: new Date(NOW.getTime() - 60 * 60_000),
+      retrievedAt: NOW,
+      summary: { calculationId: "calc-early", taxYear: YEAR, errors: [], warnings: [] },
+    });
+    await saveAnnualFigures(companyId, ownerId, YEAR, { annualInvestmentAllowance: "1,200" }, false);
+    await send(vi.fn(async () => json(null, 204)));
+    const readiness = await getFinalDeclarationReadiness(companyId, YEAR, "2026-05-20");
+    expect(readiness.calculationOutOfDate).toBe(true);
+    expect(finalDeclarationBlockers(readiness)).toContainEqual(expect.stringContaining("Ask HMRC for a new final calculation"));
+    expect(await declare(vi.fn(), { calculationId: "calc-early" })).toMatchObject({ ok: false });
+  });
+});
+
+describe("losses from earlier years, sent safely", () => {
+  const add = (fetchImpl: unknown, now = NOW) =>
+    addBroughtForwardLoss({
+      companyId,
+      userId: ownerId,
+      taxYearBroughtForwardFrom: "2024-25",
+      amount: "4,500",
+      fraud: FRAUD,
+      now,
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+  const later = new Date(NOW.getTime() + 3 * 60_000);
+
+  it("sends once when two attempts arrive together", async () => {
+    let posts = 0;
+    const fetchImpl = vi.fn(async () => {
+      posts++;
+      await new Promise((r) => setTimeout(r, 20));
+      return json({ lossId: "AAZZ1234567890a" }, 201);
+    });
+    const results = await Promise.all([add(fetchImpl), add(fetchImpl)]);
+    expect(posts).toBe(1);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.find((r) => !r.ok)).toMatchObject({ error: expect.stringContaining("on its way") });
+    expect(await db.select({ id: itsaLosses.hmrcLossId }).from(itsaLosses)).toEqual([{ id: "AAZZ1234567890a" }]);
+  });
+
+  it("asks HMRC first after an unanswered attempt", async () => {
+    expect(await add(vi.fn(async () => json({ code: "SERVER_ERROR", message: "down" }, 503)))).toMatchObject({ ok: false });
+    expect(await db.select({ id: itsaLosses.hmrcLossId }).from(itsaLosses)).toEqual([{ id: null }]);
+
+    const methods: string[] = [];
+    const check = vi.fn(async (_url: URL, init?: RequestInit) => {
+      methods.push(init?.method ?? "GET");
+      return json({
+        losses: [{ lossId: "HELD0000000001a", businessId: SE, typeOfLoss: "self-employment", taxYearBroughtForwardFrom: "2024-25" }],
+      });
+    });
+    // Straight away it's still taken to be on its way; a few minutes on, Alfa asks HMRC.
+    expect(await add(vi.fn())).toMatchObject({ ok: false, error: expect.stringContaining("on its way") });
+    expect(await add(check, later)).toMatchObject({ ok: false, error: expect.stringContaining("wasn't sent again") });
+    expect(methods).toEqual(["GET"]);
+    expect(await db.select({ id: itsaLosses.hmrcLossId }).from(itsaLosses)).toEqual([{ id: "HELD0000000001a" }]);
+  });
+
+  it("lets the claim go when HMRC refuses", async () => {
+    expect(await add(vi.fn(async () => json({ code: "RULE_TAX_YEAR_NOT_SUPPORTED", message: "no" }, 400)))).toMatchObject({ ok: false });
+    expect(await db.select().from(itsaLosses)).toEqual([]);
+    expect(await add(vi.fn(async () => json({ lossId: "AAZZ1234567890b" }, 201)))).toEqual({ ok: true });
+  });
+});
+
 describe("losses from earlier years", () => {
   it("are recorded with HMRC once per year", async () => {
     const fetchImpl = vi.fn(async () => json({ lossId: "AAZZ1234567890a" }, 201));

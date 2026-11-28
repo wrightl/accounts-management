@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, isNotNull } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, isNull } from "drizzle-orm";
 import { getDb } from "@/db";
 import { companies, itsaAnnualSubmissions, itsaLosses, itsaObligations, taxSubmissions, users } from "@/db/schema";
 import { formatIsoDateLong, todayIsoDate } from "@/lib/dates";
@@ -12,6 +12,8 @@ import type { HmrcFraudContext } from "@/lib/hmrc/fraud-headers";
 import { fetchItsaFinalDeclarationObligations, getStoredItsa } from "@/lib/hmrc/itsa";
 import {
   createBroughtForwardLoss,
+  deleteAnnualSummary,
+  listBroughtForwardLosses,
   submitAnnualSummary,
   submitFinalDeclaration,
   yearEndErrorMessage,
@@ -21,7 +23,7 @@ import { getLatestCalculation, type StoredCalculation } from "@/lib/income-tax/c
 import { poundsInputToPence, taxYearEnd, taxYearOf, taxYearStartYear } from "@/lib/income-tax/mtd";
 import { getIncomeTaxSettings } from "@/lib/income-tax/settings";
 import { formatGBP } from "@/lib/money";
-import { beginTaxSubmission, recordTaxSubmission, releaseTaxSubmission } from "@/lib/tax/submissions";
+import { beginTaxSubmission, IN_FLIGHT_MS, recordTaxSubmission, releaseTaxSubmission } from "@/lib/tax/submissions";
 
 /**
  * The end of a tax year for Making Tax Digital for Income Tax (roadmap item
@@ -110,6 +112,9 @@ export interface AnnualSubmission {
   nothingToAdd: boolean;
   sentAt: Date | null;
   sentCorrelationId: string | null;
+  /** HMRC holds figures Alfa sent, which may not be the ones saved now. */
+  hmrcHasFigures: boolean;
+  updatedAt: Date;
 }
 
 export async function getAnnualSubmission(companyId: string, taxYear: string): Promise<AnnualSubmission | null> {
@@ -119,6 +124,8 @@ export async function getAnnualSubmission(companyId: string, taxYear: string): P
       nothingToAdd: itsaAnnualSubmissions.nothingToAdd,
       sentAt: itsaAnnualSubmissions.sentAt,
       sentCorrelationId: itsaAnnualSubmissions.sentCorrelationId,
+      hmrcHasFigures: itsaAnnualSubmissions.hmrcHasFigures,
+      updatedAt: itsaAnnualSubmissions.updatedAt,
     })
     .from(itsaAnnualSubmissions)
     .where(
@@ -136,7 +143,7 @@ export type SaveResult = { ok: true } | { ok: false; error: string; fieldErrors?
 
 /**
  * Save the year-end figures as typed. A change means HMRC's copy is out of
- * date, so it has to be sent again.
+ * date, so it has to be sent (or, for "nothing to add", cleared) again.
  */
 export async function saveAnnualFigures(
   companyId: string,
@@ -164,6 +171,7 @@ export async function saveAnnualFigures(
     .values({ companyId, environment, taxYear, figures, nothingToAdd, updatedByUserId: userId })
     .onConflictDoUpdate({
       target: [itsaAnnualSubmissions.companyId, itsaAnnualSubmissions.environment, itsaAnnualSubmissions.taxYear],
+      // hmrcHasFigures is left alone: HMRC still has whatever was sent last.
       set: { figures, nothingToAdd, updatedByUserId: userId, updatedAt: new Date(), sentAt: null, sentCorrelationId: null },
     });
   return { ok: true };
@@ -177,7 +185,11 @@ async function linkedBusinessAndNino(companyId: string): Promise<{ businessId: s
   return { businessId, nino: settings.nino };
 }
 
-/** Send the saved year-end figures to HMRC. Sending again replaces HMRC's copy. */
+/**
+ * Send the saved year-end figures to HMRC, replacing HMRC's copy. With
+ * "nothing to add" after figures were sent, HMRC's copy is cleared instead.
+ * The saved row is only marked sent if it still holds what was sent.
+ */
 export async function sendAnnualSummary(params: {
   companyId: string;
   userId: string;
@@ -187,45 +199,50 @@ export async function sendAnnualSummary(params: {
   fetchImpl?: typeof fetch;
   testScenario?: string;
 }): Promise<SaveResult> {
-  const { companyId } = params;
+  const { companyId, taxYear } = params;
   const now = params.now ?? new Date();
-  const saved = await getAnnualSubmission(companyId, params.taxYear);
+  const saved = await getAnnualSubmission(companyId, taxYear);
   if (!saved || (!saved.nothingToAdd && Object.keys(saved.figures).length === 0)) {
     return { ok: false, error: "Enter the year-end figures, or confirm there's nothing to add, first." };
   }
-  if (saved.nothingToAdd) return { ok: false, error: "There's nothing to send: you confirmed there are no year-end figures." };
+  if (saved.nothingToAdd && !saved.hmrcHasFigures) {
+    return { ok: false, error: "There's nothing to send: you confirmed there are no year-end figures." };
+  }
   const who = await linkedBusinessAndNino(companyId);
   if (typeof who === "string") return { ok: false, error: who };
-  const outcome = await submitAnnualSummary(
-    companyId,
-    {
-      ...who,
-      taxYear: params.taxYear,
-      body: annualSummaryBody(saved.figures),
-      fraud: params.fraud,
-      actorUserId: params.userId,
-      testScenario: params.testScenario,
-    },
-    { fetchImpl: params.fetchImpl, now },
+  const base = { ...who, taxYear, fraud: params.fraud, actorUserId: params.userId, testScenario: params.testScenario };
+  const opts = { fetchImpl: params.fetchImpl, now };
+  const outcome = saved.nothingToAdd
+    ? await deleteAnnualSummary(companyId, base, opts)
+    : await submitAnnualSummary(companyId, { ...base, body: annualSummaryBody(saved.figures) }, opts);
+  // Clearing something HMRC no longer has leaves it cleared all the same.
+  const accepted = outcome.ok || (saved.nothingToAdd && outcome.status === 404);
+  if (!accepted) return { ok: false, error: yearEndErrorMessage(outcome) };
+
+  const db = getDb();
+  const thisYear = and(
+    eq(itsaAnnualSubmissions.companyId, companyId),
+    eq(itsaAnnualSubmissions.environment, hmrcEnvironment()),
+    eq(itsaAnnualSubmissions.taxYear, taxYear),
   );
-  if (!outcome.ok) return { ok: false, error: yearEndErrorMessage(outcome) };
-  await getDb()
+  // What HMRC holds now, whatever has been saved since.
+  await db.update(itsaAnnualSubmissions).set({ hmrcHasFigures: !saved.nothingToAdd }).where(thisYear);
+  const marked = await db
     .update(itsaAnnualSubmissions)
     .set({ sentAt: now, sentCorrelationId: outcome.correlationId })
-    .where(
-      and(
-        eq(itsaAnnualSubmissions.companyId, companyId),
-        eq(itsaAnnualSubmissions.environment, hmrcEnvironment()),
-        eq(itsaAnnualSubmissions.taxYear, params.taxYear),
-      ),
-    );
+    .where(and(thisYear, eq(itsaAnnualSubmissions.updatedAt, saved.updatedAt)))
+    .returning({ id: itsaAnnualSubmissions.id });
+  if (marked.length === 0) {
+    return { ok: false, error: "The figures were changed while Alfa was sending them. Send them again." };
+  }
   return { ok: true };
 }
 
 export interface StoredLoss {
   taxYearBroughtForwardFrom: string;
   lossPence: number;
-  hmrcLossId: string;
+  /** Null while Alfa is waiting for HMRC to confirm it has the loss. */
+  hmrcLossId: string | null;
   createdAt: Date;
 }
 
@@ -242,7 +259,13 @@ export async function listLosses(companyId: string): Promise<StoredLoss[]> {
     .orderBy(asc(itsaLosses.taxYearBroughtForwardFrom));
 }
 
-/** Tell HMRC about a self-employment loss from an earlier year, to set against later profits. */
+/**
+ * Tell HMRC about a self-employment loss from an earlier year, to set against
+ * later profits. The year is claimed here first (a row without HMRC's id,
+ * under the unique index), so two attempts at once can't both send. After an
+ * attempt HMRC didn't answer, Alfa asks HMRC whether it has the loss before
+ * sending again.
+ */
 export async function addBroughtForwardLoss(params: {
   companyId: string;
   userId: string;
@@ -269,33 +292,25 @@ export async function addBroughtForwardLoss(params: {
   const who = await linkedBusinessAndNino(companyId);
   if (typeof who === "string") return { ok: false, error: who };
   const environment = hmrcEnvironment();
-  const [existing] = await getDb()
-    .select({ id: itsaLosses.id })
-    .from(itsaLosses)
-    .where(
-      and(
-        eq(itsaLosses.companyId, companyId),
-        eq(itsaLosses.environment, environment),
-        eq(itsaLosses.businessId, who.businessId),
-        eq(itsaLosses.taxYearBroughtForwardFrom, year),
-      ),
-    )
-    .limit(1);
-  if (existing) return { ok: false, error: "Alfa has already told HMRC about a loss from that year." };
-  const outcome = await createBroughtForwardLoss(
-    companyId,
-    {
-      ...who,
-      taxYearBroughtForwardFrom: year,
-      lossPence,
-      fraud: params.fraud,
-      actorUserId: params.userId,
-      testScenario: params.testScenario,
-    },
-    { fetchImpl: params.fetchImpl, now: params.now },
+  const db = getDb();
+  const thisLoss = and(
+    eq(itsaLosses.companyId, companyId),
+    eq(itsaLosses.environment, environment),
+    eq(itsaLosses.businessId, who.businessId),
+    eq(itsaLosses.taxYearBroughtForwardFrom, year),
   );
-  if (!outcome.ok) return { ok: false, error: yearEndErrorMessage(outcome) };
-  await getDb()
+  const call = {
+    ...who,
+    taxYearBroughtForwardFrom: year,
+    fraud: params.fraud,
+    actorUserId: params.userId,
+    testScenario: params.testScenario,
+  };
+  const now = params.now ?? new Date();
+  const opts = { fetchImpl: params.fetchImpl, now };
+
+  // Claim the year: only the attempt that inserts the row, or finds its own unanswered one, goes on.
+  const claimed = await db
     .insert(itsaLosses)
     .values({
       companyId,
@@ -303,10 +318,51 @@ export async function addBroughtForwardLoss(params: {
       businessId: who.businessId,
       taxYearBroughtForwardFrom: year,
       lossPence,
-      hmrcLossId: outcome.value,
       createdByUserId: params.userId,
+      createdAt: now,
     })
-    .onConflictDoNothing();
+    .onConflictDoNothing()
+    .returning({ id: itsaLosses.id });
+  if (claimed.length === 0) {
+    const [existing] = await db
+      .select({ hmrcLossId: itsaLosses.hmrcLossId, createdAt: itsaLosses.createdAt })
+      .from(itsaLosses)
+      .where(thisLoss)
+      .limit(1);
+    if (existing?.hmrcLossId) return { ok: false, error: "Alfa has already told HMRC about a loss from that year." };
+    // Claimed moments ago: another attempt is still waiting for HMRC.
+    if (existing && now.getTime() - existing.createdAt.getTime() < IN_FLIGHT_MS) {
+      return { ok: false, error: "This loss is already on its way to HMRC. Wait a minute, then refresh the page." };
+    }
+    // An earlier attempt went unanswered: HMRC may have it already.
+    const held = await listBroughtForwardLosses(companyId, call, opts);
+    if (held[0]) {
+      await db.update(itsaLosses).set({ hmrcLossId: held[0].lossId }).where(thisLoss);
+      return { ok: false, error: "HMRC already has this loss from the earlier attempt, so it wasn't sent again." };
+    }
+    await db.update(itsaLosses).set({ lossPence, createdAt: now }).where(thisLoss);
+  }
+
+  let outcome: Awaited<ReturnType<typeof createBroughtForwardLoss>>;
+  try {
+    outcome = await createBroughtForwardLoss(companyId, { ...call, lossPence }, opts);
+  } catch (e) {
+    // Never sent (no connection or access): let the claim go.
+    if (e instanceof HmrcNotConnectedError || e instanceof HmrcNotConfiguredError || e instanceof HmrcOAuthError) {
+      await db.delete(itsaLosses).where(and(thisLoss, isNull(itsaLosses.hmrcLossId)));
+      return { ok: false, error: e.message };
+    }
+    // Maybe sent: keep the claim, so the next attempt asks HMRC first.
+    return { ok: false, error: yearEndErrorMessage({ status: null, code: null, message: "" }) };
+  }
+  if (!outcome.ok) {
+    if (outcome.status !== null && outcome.status < 500) {
+      // HMRC refused it, so nothing is held there: let the claim go.
+      await db.delete(itsaLosses).where(and(thisLoss, isNull(itsaLosses.hmrcLossId)));
+    }
+    return { ok: false, error: yearEndErrorMessage(outcome) };
+  }
+  await db.update(itsaLosses).set({ hmrcLossId: outcome.value }).where(thisLoss);
   return { ok: true };
 }
 
@@ -319,11 +375,14 @@ export interface FinalDeclarationReadiness {
   taxYearEnded: boolean;
   /** Quarterly updates HMRC expects for the year, and how many it has. */
   quarterly: { expected: number; received: number };
-  annual: "sent" | "nothing_to_add" | "changed" | "missing";
+  /** needs_clearing: there are none now, but HMRC still has figures sent earlier. */
+  annual: "sent" | "nothing_to_add" | "needs_clearing" | "changed" | "missing";
   /** HMRC's final declaration obligation for the year, when Alfa has it. */
   filed: boolean;
   /** The latest calculation Alfa asked HMRC for with a view to finalising. */
   calculation: StoredCalculation | null;
+  /** Year-end figures or losses went to HMRC after that calculation was asked for, so it doesn't include them. */
+  calculationOutOfDate: boolean;
 }
 
 export async function getFinalDeclarationReadiness(
@@ -331,11 +390,16 @@ export async function getFinalDeclarationReadiness(
   taxYear: string,
   today: string = todayIsoDate(),
 ): Promise<FinalDeclarationReadiness> {
-  const [stored, annual, calculation] = await Promise.all([
+  const [stored, annual, calculation, losses] = await Promise.all([
     getStoredItsa(companyId),
     getAnnualSubmission(companyId, taxYear),
     getLatestCalculation(companyId, { taxYear, type: "intent-to-finalise" }),
+    listLosses(companyId),
   ]);
+  const askedAt = calculation?.triggeredAt.getTime() ?? Infinity;
+  const changedSince =
+    (annual?.sentAt != null && annual.sentAt.getTime() > askedAt) ||
+    losses.some((l) => l.hmrcLossId && l.createdAt.getTime() > askedAt);
   const ofYear = (stored?.obligations ?? []).filter((o) => taxYearOf(o.periodEnd) === taxYear);
   const quarterly = ofYear.filter((o) => o.kind === "quarterly");
   return {
@@ -345,7 +409,9 @@ export async function getFinalDeclarationReadiness(
     annual: !annual
       ? "missing"
       : annual.nothingToAdd
-        ? "nothing_to_add"
+        ? annual.hmrcHasFigures
+          ? "needs_clearing"
+          : "nothing_to_add"
         : annual.sentAt
           ? "sent"
           : Object.keys(annual.figures).length
@@ -353,6 +419,7 @@ export async function getFinalDeclarationReadiness(
             : "missing",
     filed: ofYear.some((o) => o.kind === "final_declaration" && o.status === "fulfilled"),
     calculation,
+    calculationOutOfDate: Boolean(calculation) && changedSince,
   };
 }
 
@@ -367,9 +434,15 @@ export function finalDeclarationBlockers(r: FinalDeclarationReadiness): string[]
   }
   if (r.annual === "missing") out.push("Enter the year-end adjustments and allowances, or confirm there are none.");
   if (r.annual === "changed") out.push("Send the year-end adjustments and allowances to HMRC.");
+  if (r.annual === "needs_clearing") {
+    out.push("HMRC still has the year-end figures sent earlier. Send to HMRC to clear them, as you've said there are none.");
+  }
   if (!r.calculation) out.push("Ask HMRC for the final calculation.");
   else if (!r.calculation.summary) out.push("HMRC is still working out the final calculation.");
   else if (r.calculation.summary.errors.length) out.push("HMRC's final calculation has errors to fix first.");
+  if (r.calculationOutOfDate) {
+    out.push("Your year-end figures or losses went to HMRC after the final calculation. Ask HMRC for a new final calculation.");
+  }
   return out;
 }
 

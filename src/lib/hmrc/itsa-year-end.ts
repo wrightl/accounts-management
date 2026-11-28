@@ -147,3 +147,70 @@ export function yearEndErrorMessage(o: { status: number | null; code: string | n
   }
   return `HMRC refused it: ${o.message}`;
 }
+
+/** Clear the year's adjustments and allowances at HMRC, when the owner now says there are none. */
+export function deleteAnnualSummary(
+  companyId: string,
+  p: Base & { businessId: string; taxYear: string },
+  options: Options = {},
+) {
+  return call(
+    companyId,
+    {
+      method: "DELETE",
+      path: `/individuals/business/self-employment/${p.nino}/${p.businessId}/annual/${p.taxYear}`,
+      auditPath: `/individuals/business/self-employment/{nino}/${p.businessId}/annual/${p.taxYear}`,
+      apiVersion: "5.0",
+      fraud: p.fraud,
+      actorUserId: p.actorUserId,
+      testScenario: p.testScenario,
+    },
+    () => null,
+    options,
+  );
+}
+
+const lossList = z.object({
+  losses: z.array(
+    z.object({
+      lossId: z.string(),
+      businessId: z.string(),
+      typeOfLoss: z.string(),
+      taxYearBroughtForwardFrom: z.string(),
+    }),
+  ),
+});
+
+/**
+ * HMRC's self-employment losses for a business brought forward from a year,
+ * to check whether an unanswered attempt arrived. Empty when HMRC has none.
+ */
+export async function listBroughtForwardLosses(
+  companyId: string,
+  p: Base & { businessId: string; taxYearBroughtForwardFrom: string },
+  options: Options = {},
+): Promise<Array<{ lossId: string }>> {
+  const outcome = await call(
+    companyId,
+    {
+      path: `/individuals/losses/${p.nino}/brought-forward-losses/tax-year/${p.taxYearBroughtForwardFrom}`,
+      auditPath: `/individuals/losses/{nino}/brought-forward-losses/tax-year/${p.taxYearBroughtForwardFrom}`,
+      query: { businessId: p.businessId, typeOfLoss: "self-employment" },
+      apiVersion: "6.0",
+      fraud: p.fraud,
+      actorUserId: p.actorUserId,
+      testScenario: p.testScenario,
+    },
+    (body) => {
+      const parsed = lossList.safeParse(body);
+      if (!parsed.success) throw new HmrcApiError("HMRC sent a list of losses Alfa couldn't read.", null, "UNREADABLE_RESPONSE");
+      return parsed.data.losses;
+    },
+    options,
+  );
+  if (outcome.ok) {
+    return outcome.value.filter((l) => l.businessId === p.businessId && l.typeOfLoss === "self-employment");
+  }
+  if (outcome.status === 404) return [];
+  throw new HmrcApiError(outcome.message, outcome.status, outcome.code, outcome.correlationId, outcome.body);
+}

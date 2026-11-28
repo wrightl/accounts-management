@@ -2833,6 +2833,12 @@ export const itsaAnnualSubmissions = pgTable(
     /** When these figures were last accepted by HMRC; null until then, and again after a change. */
     sentAt: timestamp("sent_at", { withTimezone: true }),
     sentCorrelationId: text("sent_correlation_id"),
+    /**
+     * HMRC holds figures Alfa sent for this year. Stays true after a change or
+     * a "nothing to add" until HMRC's copy is replaced or cleared, so the
+     * final declaration can't go ahead on figures HMRC shouldn't have.
+     */
+    hmrcHasFigures: boolean("hmrc_has_figures").notNull().default(false),
   },
   (t) => [uniqueIndex("uniq_itsa_annual_submissions_year").on(t.companyId, t.environment, t.taxYear)],
 );
@@ -2853,7 +2859,8 @@ export const itsaLosses = pgTable(
     /** The tax year the loss is brought forward from, as HMRC names it. */
     taxYearBroughtForwardFrom: text("tax_year_brought_forward_from").notNull(),
     lossPence: integer("loss_pence").notNull(),
-    hmrcLossId: text("hmrc_loss_id").notNull(),
+    /** HMRC's id; null while the loss is claimed here but HMRC hasn't confirmed it. */
+    hmrcLossId: text("hmrc_loss_id"),
     createdByUserId: uuid("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },

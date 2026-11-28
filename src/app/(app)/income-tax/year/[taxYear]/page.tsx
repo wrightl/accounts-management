@@ -110,11 +110,11 @@ export default async function TaxYearPage({ params }: { params: Promise<{ taxYea
           nothingToAdd={annual?.nothingToAdd ?? false}
           canEdit={canPrepare && !readiness.filed}
           canSend={canSubmit && !readiness.filed}
-          needsSending={readiness.annual === "changed"}
+          needsSending={readiness.annual === "changed" || readiness.annual === "needs_clearing"}
         />
       </Step>
 
-      <Step done={losses.length > 0} title="Losses from earlier years (if any)">
+      <Step done={losses.some((l) => l.hmrcLossId)} title="Losses from earlier years (if any)">
         <p className="text-sm text-muted">
           If the business made a loss in an earlier year that hasn&apos;t been used, tell HMRC so it can be set against
           later profits. Leave this if there isn&apos;t one.
@@ -122,8 +122,9 @@ export default async function TaxYearPage({ params }: { params: Promise<{ taxYea
         {losses.length ? (
           <ul className="text-sm">
             {losses.map((l) => (
-              <li key={l.hmrcLossId}>
-                {formatGBP(l.lossPence)} from {taxYearWords(l.taxYearBroughtForwardFrom)}, HMRC reference {l.hmrcLossId}
+              <li key={l.taxYearBroughtForwardFrom}>
+                {formatGBP(l.lossPence)} from {taxYearWords(l.taxYearBroughtForwardFrom)},{" "}
+                {l.hmrcLossId ? `HMRC reference ${l.hmrcLossId}` : "waiting for HMRC to confirm it. Try again to check."}
               </li>
             ))}
           </ul>
