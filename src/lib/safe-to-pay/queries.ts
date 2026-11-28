@@ -31,6 +31,8 @@ import {
   vatQuarterFor,
 } from "@/lib/safe-to-pay/calc";
 import { getActiveShareholdersForSplit } from "@/lib/shareholders/queries";
+import { getStoredVatAccount } from "@/lib/hmrc/vat-account";
+import { hmrcChargesPeriod, liabilityLabel, outstandingLiabilities } from "@/lib/vat-return/hmrc-account";
 
 export type CashAtBank =
   | { known: true; cashPence: number; asOf: string; source: "statement" | "opening" }
@@ -103,7 +105,11 @@ export async function getCashAtBank(companyId: string): Promise<CashAtBank> {
   };
 }
 
-/** VAT for the quarter so far, plus last quarter's until its payment deadline. */
+/**
+ * VAT for the quarter so far, plus last quarter's until its payment deadline.
+ * Once Alfa has checked with HMRC, what HMRC says is still owed replaces the
+ * estimate for any quarter HMRC has charged, and older unpaid VAT counts too.
+ */
 async function getVatOwed(
   companyId: string,
   firstQuarterEndMonth: number,
@@ -113,17 +119,31 @@ async function getVatOwed(
   const current = vatQuarterFor(today, firstQuarterEndMonth);
   const previous = vatQuarterFor(addDays(current.start, -1), firstQuarterEndMonth);
   const previousDue = vatDueDate(previous.end);
+  const account = await getStoredVatAccount(companyId);
+  const estimateLast = today <= previousDue && !(account && hmrcChargesPeriod(account.liabilities, previous));
   const [now, last] = await Promise.all([
     getVatSummary(companyId, current.start, today),
-    today <= previousDue
-      ? getVatSummary(companyId, previous.start, previous.end)
-      : Promise.resolve(null),
+    estimateLast ? getVatSummary(companyId, previous.start, previous.end) : Promise.resolve(null),
   ]);
-  const parts = [
-    { label: `This quarter to date (ends ${formatIsoDate(current.end, dateFormat)})`, pence: now.netVatPence },
-    ...(last ? [{ label: `Last quarter, due ${formatIsoDate(previousDue, dateFormat)}`, pence: last.netVatPence }] : []),
+  const fmt = (iso: string) => formatIsoDate(iso, dateFormat);
+  const parts: Array<{ label: string; pence: number; source?: "hmrc" }> = [
+    { label: `This quarter to date (ends ${fmt(current.end)})`, pence: now.netVatPence },
+    ...(last ? [{ label: `Last quarter, due ${fmt(previousDue)}`, pence: last.netVatPence }] : []),
+    ...(account
+      ? outstandingLiabilities(account.liabilities).map((l) => ({
+          label: `${liabilityLabel(l, fmt)}, owed to HMRC${
+            l.dueDate ? `${l.dueDate < today ? ", overdue since" : ", due"} ${fmt(l.dueDate)}` : ""
+          }`,
+          pence: l.outstandingAmountPence!,
+          source: "hmrc" as const,
+        }))
+      : []),
   ];
-  return { pence: Math.max(0, parts.reduce((t, p) => t + p.pence, 0)), parts };
+  return {
+    pence: Math.max(0, parts.reduce((t, p) => t + p.pence, 0)),
+    parts,
+    checkedWithHmrcAt: account?.syncedAt ?? null,
+  };
 }
 
 /** Average monthly spending (gross) over the last three months. */
@@ -246,7 +266,7 @@ export async function getSafeToPay(
       getCashAtBank(companyId),
       company.vatRegistered
         ? getVatOwed(companyId, company.vatQuarterEndMonth, today, dateFormat)
-        : Promise.resolve({ pence: 0, parts: [] }),
+        : Promise.resolve({ pence: 0, parts: [], checkedWithHmrcAt: null }),
       getReservesPosition(companyId, today),
       getReimbursementBalances(companyId),
       averageMonthlySpendPence(companyId, today),
@@ -301,6 +321,7 @@ export async function getSafeToPay(
     cash,
     result,
     vatParts: vat.parts,
+    vatCheckedWithHmrcAt: vat.checkedWithHmrcAt,
     vatRegistered: company.vatRegistered,
     vatQuarterEndMonth: company.vatQuarterEndMonth,
     taxParts,

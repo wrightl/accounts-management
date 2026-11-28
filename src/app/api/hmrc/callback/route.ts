@@ -6,7 +6,7 @@ import { hmrcConnectEnabled } from "@/lib/hmrc/config";
 import { completeHmrcConnect, HmrcConnectError } from "@/lib/hmrc/connections";
 import { HmrcOAuthError } from "@/lib/hmrc/oauth";
 import { hmrcClientContext } from "@/lib/hmrc/request-context";
-import { syncVatObligations } from "@/lib/hmrc/vat-obligations";
+import { syncVatFromHmrc } from "@/lib/hmrc/vat-account";
 import { can } from "@/lib/roles";
 
 export const dynamic = "force-dynamic";
@@ -53,7 +53,7 @@ export async function GET(request: NextRequest) {
   // Fetch the VAT periods straight away so Deadlines shows HMRC's dates. The
   // connection already worked, so a failure here is reported but not shown.
   try {
-    await syncVatObligations({
+    await syncVatFromHmrc({
       companyId: user.companyId,
       fraud: await hmrcClientContext(user.localUserId),
       actorUserId: user.localUserId,

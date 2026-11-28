@@ -1,7 +1,8 @@
 import "server-only";
 import { hmrcConnectEnabled } from "@/lib/hmrc/config";
 import { hmrcBatchContext } from "@/lib/hmrc/request-context";
-import { companiesToSyncVatObligations, syncVatObligations } from "@/lib/hmrc/vat-obligations";
+import { syncVatFromHmrc } from "@/lib/hmrc/vat-account";
+import { companiesToSyncVatObligations } from "@/lib/hmrc/vat-obligations";
 
 /** How many companies are synced at once. */
 export const SYNC_CONCURRENCY = 4;
@@ -13,7 +14,7 @@ export const SYNC_CONCURRENCY = 4;
 export const SYNC_BUDGET_MS = 60_000;
 
 /**
- * The daily cron's VAT obligations sync: every VAT registered company with an
+ * The daily cron's VAT sync (periods, then what's owed and paid): every VAT registered company with an
  * active HMRC connection, as scheduled work (BATCH_PROCESS_DIRECT). One
  * company's failure is logged and doesn't stop the others.
  */
@@ -25,14 +26,14 @@ export async function syncAllVatObligations(
     /** For tests: the clock the budget is measured on. */
     clock?: () => number;
     /** For tests: replaces the HMRC call for one company. */
-    syncOne?: typeof syncVatObligations;
+    syncOne?: typeof syncVatFromHmrc;
   } = {},
 ) {
   if (!hmrcConnectEnabled()) return { skipped: "hmrc not configured" };
   const now = options.now ?? new Date();
   const clock = options.clock ?? Date.now;
   const budgetMs = options.budgetMs ?? SYNC_BUDGET_MS;
-  const syncOne = options.syncOne ?? syncVatObligations;
+  const syncOne = options.syncOne ?? syncVatFromHmrc;
   const companyIds = await companiesToSyncVatObligations();
   const started = clock();
   let next = 0;

@@ -5,7 +5,7 @@ import { hmrcConnectEnabled, HmrcNotConfiguredError } from "@/lib/hmrc/config";
 import { HmrcApiError } from "@/lib/hmrc/client";
 import { disconnectHmrc, HmrcNotConnectedError, startHmrcConnect } from "@/lib/hmrc/connections";
 import { hmrcClientContext } from "@/lib/hmrc/request-context";
-import { syncVatObligations } from "@/lib/hmrc/vat-obligations";
+import { syncVatFromHmrc } from "@/lib/hmrc/vat-account";
 
 /**
  * Begin connecting the company to HMRC. Returns the HMRC address to send the
@@ -32,13 +32,13 @@ export async function disconnectHmrcAction() {
   );
 }
 
-/** Fetch the company's VAT periods from HMRC now, rather than waiting for the daily check. */
+/** Fetch the company's VAT periods, and what it owes and has paid, from HMRC now, rather than waiting for the daily check. */
 export async function syncVatObligationsAction() {
   return mutate(
     "tax:connect",
     async ({ companyId, localUserId }) => {
       try {
-        const result = await syncVatObligations({
+        const result = await syncVatFromHmrc({
           companyId,
           fraud: await hmrcClientContext(localUserId),
           actorUserId: localUserId,
@@ -59,6 +59,6 @@ export async function syncVatObligationsAction() {
         throw e;
       }
     },
-    { paths: ["/settings/hmrc", "/deadlines"] },
+    { paths: ["/settings/hmrc", "/deadlines", "/vat-returns", "/safe-to-pay", "/forecast"] },
   );
 }

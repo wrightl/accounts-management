@@ -757,6 +757,13 @@
       "when": 1795878117646,
       "tag": "0107_vat_return_preparations",
       "breakpoints": true
+    },
+    {
+      "idx": 108,
+      "version": "7",
+      "when": 1795884288310,
+      "tag": "0108_vat_liabilities_payments",
+      "breakpoints": true
     }
   ]
 }
