@@ -293,7 +293,7 @@ describe("submitting a VAT return", () => {
     const [company] = await db.select().from(companies).where(eq(companies.id, companyId));
     expect(company!.booksLockedThrough).toBe("2026-09-30");
     const history = await listVatReturnSubmissions(companyId, "26A3");
-    expect(history.map((h) => h.outcome)).toEqual(["already_filed", "failed"]);
+    expect(history.map((h) => h.outcome).sort()).toEqual(["already_filed", "failed"]);
     const [obligation] = await db.select().from(vatObligations);
     expect(obligation!.status).toBe("fulfilled");
   });
@@ -321,6 +321,95 @@ describe("submitting a VAT return", () => {
       error: "This return has already been submitted from Alfa.",
     });
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("asks HMRC first when an earlier attempt was left pending, as after a crash mid-send", async () => {
+    // A process that died after sending leaves the claim with no answer recorded.
+    await db.insert(taxSubmissions).values({
+      companyId,
+      kind: "vat_return",
+      environment: "sandbox",
+      periodKey: "26A3",
+      ...PERIOD,
+      request: {},
+      response: null,
+      httpStatus: null,
+      submittedByUserId: adminId,
+      submittedAt: new Date(NOW.getTime() - 10 * 60_000),
+    });
+    const fetchImpl = vi.fn(async (_url: URL | string, init?: RequestInit) =>
+      init?.method === "POST" ? json(RECEIPT, 201) : json({ code: "NOT_FOUND", message: "Not found" }, 404),
+    );
+    expect(await submit(fetchImpl as unknown as typeof fetch)).toMatchObject({ ok: true });
+    expect(fetchImpl.mock.calls.map((c) => (c[1] as RequestInit | undefined)?.method ?? "GET")).toEqual(["GET", "POST"]);
+  });
+
+  it("refuses while another attempt is still on its way, and sends nothing", async () => {
+    await db.insert(taxSubmissions).values({
+      companyId,
+      kind: "vat_return",
+      environment: "sandbox",
+      periodKey: "26A3",
+      ...PERIOD,
+      request: {},
+      response: null,
+      httpStatus: null,
+      submittedByUserId: adminId,
+      submittedAt: new Date(NOW.getTime() - 20_000),
+    });
+    const fetchImpl = vi.fn();
+    expect(await submit(fetchImpl as unknown as typeof fetch)).toEqual({
+      ok: false,
+      error: "This return is already on its way to HMRC. Wait a minute, then refresh the page.",
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(await db.select().from(taxSubmissions)).toHaveLength(1);
+  });
+
+  it("keeps one row per attempt, written before sending and filled in afterwards", async () => {
+    let rowsWhenSent = -1;
+    const fetchImpl = vi.fn(async () => {
+      rowsWhenSent = (await db.select().from(taxSubmissions)).length;
+      return json(RECEIPT, 201);
+    });
+    await submit(fetchImpl as unknown as typeof fetch);
+    expect(rowsWhenSent).toBe(1);
+    const rows = await db.select().from(taxSubmissions);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ receiptId: "123456789012", httpStatus: 201 });
+  });
+
+  it("treats a failure after HMRC answered as no answer, so the retry asks HMRC first", async () => {
+    // HMRC took it, but reading its answer failed.
+    const broken = vi.fn(async () => ({
+      ok: true,
+      status: 201,
+      headers: new Headers(),
+      text: async () => {
+        throw new Error("connection reset");
+      },
+    }));
+    const first = await submit(broken as unknown as typeof fetch);
+    expect(first).toMatchObject({ ok: false, error: expect.stringContaining("couldn't confirm") });
+    const [pending] = await db.select().from(taxSubmissions);
+    expect(pending).toMatchObject({ httpStatus: null, response: { code: "NO_ANSWER", message: "connection reset" } });
+
+    const fetchImpl = vi.fn(async () =>
+      json({
+        periodKey: "26A3",
+        vatDueSales: 0,
+        vatDueAcquisitions: 0,
+        totalVatDue: 0,
+        vatReclaimedCurrPeriod: 200,
+        netVatDue: 200,
+        totalValueSalesExVAT: 0,
+        totalValuePurchasesExVAT: 1000,
+        totalValueGoodsSuppliedExVAT: 0,
+        totalAcquisitionsExVAT: 0,
+      }),
+    );
+    expect(await submit(fetchImpl as unknown as typeof fetch)).toMatchObject({ ok: false, error: expect.stringContaining("HMRC already has") });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it("uses HMRC's declaration wording", () => {

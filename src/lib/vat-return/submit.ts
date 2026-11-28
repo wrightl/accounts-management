@@ -1,7 +1,7 @@
 import "server-only";
-import { and, desc, eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { getDb } from "@/db";
-import { companies, taxSubmissions, users, vatObligations } from "@/db/schema";
+import { companies, users, vatObligations } from "@/db/schema";
 import { formatIsoDateLong, todayIsoDate } from "@/lib/dates";
 import { sendEmail } from "@/lib/email";
 import { reportError } from "@/lib/errors/report";
@@ -11,7 +11,7 @@ import type { HmrcFraudContext } from "@/lib/hmrc/fraud-headers";
 import { syncVatObligations, vrnFromVatNumber } from "@/lib/hmrc/vat-obligations";
 import { fetchSubmittedVatReturn, submitErrorMessage, submitVatReturnToHmrc } from "@/lib/hmrc/vat-returns";
 import { formatGBP } from "@/lib/money";
-import { recordTaxSubmission } from "@/lib/tax/submissions";
+import { beginTaxSubmission, recordTaxSubmission } from "@/lib/tax/submissions";
 import { hmrcVatReturnBody, type VatBoxes } from "@/lib/vat-return/calc";
 import { findVatReturnPeriod } from "@/lib/vat-return/periods";
 import { getVatReturn } from "@/lib/vat-return/queries";
@@ -23,9 +23,11 @@ import { changedBoxes, vatReturnBlockers } from "@/lib/vat-return/review";
  * declaration. Every attempt is recorded; an accepted one locks the books to
  * the period end in the same transaction (recordTaxSubmission).
  *
- * If an earlier attempt got no answer from HMRC, HMRC is asked whether it
- * already has the return before anything is sent again, so a return is never
- * filed twice.
+ * The period is claimed with a pending submission row before anything is
+ * sent (beginTaxSubmission), so a double click or a second admin is refused
+ * while one is on its way. If an attempt got no answer, or the process died
+ * after sending, the next attempt asks HMRC whether it already has the return
+ * before sending anything.
  */
 
 export type SubmitVatReturnResult =
@@ -71,20 +73,6 @@ export async function submitVatReturn(params: {
   if (!vrn) return { ok: false, error: "Add the company's VAT number in Settings first." };
   const environment = hmrcEnvironment();
 
-  const attempts = await db
-    .select({ id: taxSubmissions.id, receiptId: taxSubmissions.receiptId, httpStatus: taxSubmissions.httpStatus })
-    .from(taxSubmissions)
-    .where(
-      and(
-        eq(taxSubmissions.companyId, companyId),
-        eq(taxSubmissions.environment, environment),
-        eq(taxSubmissions.kind, "vat_return"),
-        eq(taxSubmissions.periodKey, periodKey),
-      ),
-    )
-    .orderBy(desc(taxSubmissions.submittedAt));
-  if (attempts.some((a) => a.receiptId)) return { ok: false, error: "This return has already been submitted from Alfa." };
-
   const result = await getVatReturn(companyId, period);
   if (!result.ok) return { ok: false, error: "Alfa can't work out this return for your VAT scheme yet." };
   const blockers = vatReturnBlockers(result);
@@ -112,31 +100,65 @@ export async function submitVatReturn(params: {
     lockThrough: period.periodEnd,
   };
 
-  // An earlier attempt went unanswered: HMRC may have it already.
-  if (attempts[0] && attempts[0].httpStatus === null) {
-    const held = await fetchSubmittedVatReturn(companyId, { ...call, periodKey }, opts);
-    if (held) {
-      const row = await recordTaxSubmission({
-        ...record,
-        response: { confirmedByRetrieval: true, ...held },
-        httpStatus: 200,
-        receiptId: null,
-        confirmedFiled: true,
-      });
-      await markObligationFiled(companyId, environment, periodKey, todayIsoDate(now));
-      return {
-        ok: false,
-        submissionId: row.id,
-        error: "HMRC already has this return from the earlier attempt, so it wasn't sent again. The books are locked to the period end.",
-      };
+  // Claim the period before sending, so a double click, a second admin or a
+  // crash after sending can't lead to a second send.
+  const claim = await beginTaxSubmission({ ...record, now });
+  if (!claim.ok) {
+    return {
+      ok: false,
+      error:
+        claim.reason === "in_flight"
+          ? "This return is already on its way to HMRC. Wait a minute, then refresh the page."
+          : "This return has already been submitted from Alfa.",
+    };
+  }
+  const submissionId = claim.submissionId;
+
+  let outcome: Awaited<ReturnType<typeof submitVatReturnToHmrc>>;
+  try {
+    // An earlier attempt went unanswered: HMRC may have it already.
+    if (claim.earlierUnanswered) {
+      const held = await fetchSubmittedVatReturn(companyId, { ...call, periodKey }, opts);
+      if (held) {
+        await recordTaxSubmission({
+          ...record,
+          submissionId,
+          response: { confirmedByRetrieval: true, ...held },
+          httpStatus: 200,
+          receiptId: null,
+          confirmedFiled: true,
+        });
+        await markObligationFiled(companyId, environment, periodKey, todayIsoDate(now));
+        return {
+          ok: false,
+          submissionId,
+          error: "HMRC already has this return from the earlier attempt, so it wasn't sent again. The books are locked to the period end.",
+        };
+      }
     }
+    outcome = await submitVatReturnToHmrc(companyId, { ...call, body }, opts);
+  } catch (e) {
+    // Something broke on the way (maybe after HMRC got it): keep the attempt
+    // as unanswered, so the next one asks HMRC first.
+    await recordTaxSubmission({
+      ...record,
+      submissionId,
+      response: { code: "NO_ANSWER", message: e instanceof Error ? e.message : String(e) },
+      httpStatus: null,
+      receiptId: null,
+    });
+    await reportError({ source: "vat_return.submit", error: e, companyId, actorUserId: userId });
+    return { ok: false, submissionId, error: submitErrorMessage({ status: null, code: null, message: "" }) };
   }
 
-  const outcome = await submitVatReturnToHmrc(companyId, { ...call, body }, opts);
   if (!outcome.ok) {
-    const row = await recordTaxSubmission({
+    await recordTaxSubmission({
       ...record,
-      response: outcome.body && typeof outcome.body === "object" ? (outcome.body as Record<string, unknown>) : { code: outcome.code, message: outcome.message },
+      submissionId,
+      response:
+        outcome.body && typeof outcome.body === "object"
+          ? (outcome.body as Record<string, unknown>)
+          : { code: outcome.code ?? "NO_ANSWER", message: outcome.message },
       httpStatus: outcome.status,
       receiptId: null,
       correlationId: outcome.correlationId,
@@ -147,11 +169,12 @@ export async function submitVatReturn(params: {
         () => undefined,
       );
     }
-    return { ok: false, submissionId: row.id, error: submitErrorMessage(outcome) };
+    return { ok: false, submissionId, error: submitErrorMessage(outcome) };
   }
 
-  const row = await recordTaxSubmission({
+  await recordTaxSubmission({
     ...record,
+    submissionId,
     response: outcome.receipt,
     httpStatus: outcome.status,
     receiptId: outcome.receipt.formBundleNumber,
@@ -163,7 +186,7 @@ export async function submitVatReturn(params: {
   );
   return {
     ok: true,
-    submissionId: row.id,
+    submissionId,
     receiptId: outcome.receipt.formBundleNumber,
     processingDate: outcome.receipt.processingDate,
   };
