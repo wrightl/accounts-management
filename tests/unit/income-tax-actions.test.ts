@@ -15,13 +15,14 @@ const lib = vi.hoisted(() => ({
 
 vi.mock("server-only", () => ({}));
 // Runs the action as `state.role`, refusing it as mutate does when the role lacks the permission.
-vi.mock("@/lib/mutate", () => ({
-  mutate: vi.fn(async (permission: Permission, fn: (ctx: object) => unknown) =>
+vi.mock("@/lib/mutate", () => {
+  const run = vi.fn(async (permission: Permission, fn: (ctx: object) => unknown) =>
     can(state.role as Role, permission)
       ? fn({ companyId: "company-1", localUserId: "user-1", entityType: state.entityType })
       : { ok: false, error: "You do not have permission to do that." },
-  ),
-}));
+  );
+  return { mutate: run, mutateWide: run };
+});
 vi.mock("@/lib/income-tax/settings", () => ({ saveNino: lib.saveNino, saveQualifyingIncome: lib.saveQualifyingIncome }));
 vi.mock("@/lib/income-tax/calculations", () => ({
   triggerItsaCalculation: lib.triggerItsaCalculation,
@@ -114,7 +115,9 @@ describe("Income Tax actions", () => {
     state.role = "admin";
     expect(await triggerItsaCalculationAction("2026-27")).toEqual({ ok: true, id: "calc-1" });
     expect(await triggerItsaCalculationAction("26-27")).toMatchObject({ ok: false });
-    expect(await refreshItsaCalculationAction("calc-1")).toEqual({ ok: true, id: "pending" });
+    expect(await refreshItsaCalculationAction("calc-1")).toEqual({ ok: true, status: "pending" });
+    lib.refreshItsaCalculation.mockResolvedValueOnce({ status: "not_found" } as never);
+    expect(await refreshItsaCalculationAction("nope")).toMatchObject({ ok: false });
   });
 
   it("refuses a limited company", async () => {

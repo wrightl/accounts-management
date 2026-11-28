@@ -9,7 +9,8 @@ import { TAX_YEAR, seedYearEnd } from "./year-end-fixture";
 vi.mock("server-only", () => ({}));
 const sendEmail = vi.hoisted(() => vi.fn(async () => ({ id: "email_1" })));
 vi.mock("@/lib/email", () => ({ sendEmail }));
-vi.mock("@/lib/errors/report", () => ({ reportError: vi.fn(async () => undefined) }));
+const reportError = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("@/lib/errors/report", () => ({ reportError }));
 
 const ENV = {
   HMRC_CLIENT_ID: "client-id",
@@ -190,6 +191,22 @@ describe("sending a quarterly update", () => {
     const fetchImpl = vi.fn(async () => json(null, 204, { "X-CorrelationId": "corr-5" }));
     expect(await send(fetchImpl as unknown as typeof fetch, await body())).toMatchObject({ ok: true });
     expect(sendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports HMRC refusing the calculation after an update, without failing the update", async () => {
+    const fetchImpl = vi.fn(async (_url: URL, init?: RequestInit) =>
+      init?.method === "POST"
+        ? json({ code: "RULE_NO_INCOME_SUBMISSIONS_EXIST", message: "no" }, 403)
+        : json(null, 204, { "X-CorrelationId": "corr-7" }),
+    );
+    reportError.mockClear();
+    expect(await send(fetchImpl as unknown as typeof fetch, await body())).toMatchObject({ ok: true, receiptId: "corr-7" });
+    expect(reportError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: "income_tax.calculation_trigger",
+        error: expect.objectContaining({ message: expect.stringContaining("RULE_NO_INCOME_SUBMISSIONS_EXIST") }),
+      }),
+    );
   });
 
   it("refuses when the figures changed since they were checked", async () => {

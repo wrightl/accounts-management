@@ -224,6 +224,7 @@ export async function submitQuarterlyUpdate(params: {
     receivedAt: now,
   }).catch((e: unknown) => reportError({ source: "income_tax.receipt_email", error: e, companyId, actorUserId: userId }));
   // HMRC's tax calculation on the new figures, shown on the Income Tax page once HMRC has worked it out.
+  // The update is in either way, so a refusal is reported rather than shown.
   await triggerItsaCalculation({
     companyId,
     userId,
@@ -233,7 +234,18 @@ export async function submitQuarterlyUpdate(params: {
     now,
     fetchImpl: params.fetchImpl,
     testScenario: params.testScenario,
-  }).catch((e: unknown) => reportError({ source: "income_tax.calculation_trigger", error: e, companyId, actorUserId: userId }));
+  })
+    .then((r) =>
+      r.ok
+        ? undefined
+        : reportError({
+            source: "income_tax.calculation_trigger",
+            error: new Error(`HMRC refused the calculation after an update (${r.code ?? "no code"}): ${r.error}`),
+            companyId,
+            actorUserId: userId,
+          }),
+    )
+    .catch((e: unknown) => reportError({ source: "income_tax.calculation_trigger", error: e, companyId, actorUserId: userId }));
   return { ok: true, submissionId, receiptId };
 }
 
