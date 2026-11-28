@@ -467,7 +467,7 @@ export function SettingsForm({
             <span className="font-medium text-foreground">VAT registered</span>
             <span className="mt-0.5 block text-xs text-muted">
               Enables VAT rates on quotes, invoices, orders, and expenses.
-              Export only. Alfa does not submit to HMRC.
+              Connect to HMRC in Settings to submit VAT returns from Alfa.
             </span>
           </span>
         </label>

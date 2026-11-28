@@ -187,9 +187,29 @@ describe("preparing a return", () => {
     expect(await prepareVatReturn("2020-01-01_2020-03-31", "")).toEqual({ ok: false, error: "That VAT period wasn't found." });
   });
 
-  it("can be taken back", async () => {
+  it("can be taken back, once", async () => {
     await prepareVatReturn(SLUG, "");
     expect(await clearVatReturnPreparation(SLUG)).toEqual({ ok: true });
     expect(await db.select().from(vatReturnPreparations)).toEqual([]);
+    // Nothing left to take back: refused, and nothing more in the audit log.
+    expect(await clearVatReturnPreparation(SLUG)).toEqual({ ok: false, error: "This return isn't marked as prepared." });
+    expect(await db.select().from(auditLog).where(eq(auditLog.action, "vat_return.unprepared"))).toHaveLength(1);
+  });
+
+  it("won't take back a filed return", async () => {
+    await prepareVatReturn(SLUG, "");
+    await db.insert(deadlineFilings).values({ companyId, kind: "vat_return", dueDate: "2026-08-07", filedOn: "2026-08-01" });
+    expect(await clearVatReturnPreparation(SLUG)).toEqual({ ok: false, error: "This return has already been filed." });
+    expect(await db.select().from(vatReturnPreparations)).toHaveLength(1);
+  });
+
+  it("never lists or clears another company's prepared return", async () => {
+    await prepareVatReturn(SLUG, "");
+    const other = await seedCompany(db, { name: "Other Ltd", vatRegistered: true, vatQuarterEndMonth: 3 });
+    expect(await listPreparedPeriodSlugs(other!.id)).toEqual(new Set());
+    expect(await getVatReturnPreparation(other!.id, { periodStart: "2026-04-01", periodEnd: "2026-06-30" })).toBeNull();
+    session.companyId = other!.id;
+    expect(await clearVatReturnPreparation(SLUG)).toEqual({ ok: false, error: "This return isn't marked as prepared." });
+    expect(await db.select().from(vatReturnPreparations)).toHaveLength(1);
   });
 });

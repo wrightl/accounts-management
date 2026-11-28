@@ -12,6 +12,10 @@ export class HmrcApiError extends Error {
     readonly status: number | null,
     /** HMRC's error code, e.g. "INVALID_VRN" or "NOT_FOUND". */
     readonly code: string | null,
+    /** HMRC's X-CorrelationId, for support queries; null when HMRC didn't answer. */
+    readonly correlationId: string | null = null,
+    /** HMRC's error body, for the submission record. */
+    readonly body: unknown = null,
   ) {
     super(message);
     this.name = "HmrcApiError";
@@ -52,6 +56,15 @@ export async function hmrcFetch<T = unknown>(
   request: HmrcRequest,
   options: { fetchImpl?: typeof fetch; now?: Date } = {},
 ): Promise<T | null> {
+  return (await hmrcCall<T>(companyId, request, options)).body;
+}
+
+/** Like {@link hmrcFetch}, with the HTTP status and HMRC's correlation ID as well. */
+export async function hmrcCall<T = unknown>(
+  companyId: string,
+  request: HmrcRequest,
+  options: { fetchImpl?: typeof fetch; now?: Date } = {},
+): Promise<{ status: number; body: T | null; correlationId: string | null }> {
   const config = hmrcConfig();
   const fetchImpl = options.fetchImpl ?? fetch;
   const { accessToken, connectionId } = await getHmrcAccessToken(companyId, options);
@@ -106,13 +119,14 @@ export async function hmrcFetch<T = unknown>(
   }
   const text = await response.text();
   const json: unknown = text ? safeJson(text) : null;
+  const correlationId = response.headers?.get?.("X-CorrelationId") ?? null;
   if (!response.ok) {
     const body = json && typeof json === "object" ? (json as { code?: unknown; message?: unknown }) : {};
     const code = typeof body.code === "string" ? body.code : null;
     const message = typeof body.message === "string" ? body.message : `HMRC returned ${response.status}`;
-    throw new HmrcApiError(message, response.status, code);
+    throw new HmrcApiError(message, response.status, code, correlationId, json);
   }
-  return json as T | null;
+  return { status: response.status, body: json as T | null, correlationId };
 }
 
 function safeJson(text: string): unknown {

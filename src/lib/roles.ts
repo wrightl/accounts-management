@@ -57,7 +57,9 @@ export type Permission =
   /** Connect the company to HMRC, or disconnect it. Admins only: it grants Alfa authority to file. */
   | "tax:connect"
   /** Mark a VAT return as prepared, ready for an admin to check and submit. */
-  | "tax:prepare";
+  | "tax:prepare"
+  /** Submit a return to HMRC. Admins only: it is a legal declaration for the business. */
+  | "tax:submit";
 
 const PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
   admin: new Set<Permission>([
@@ -74,6 +76,7 @@ const PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     "queries:read",
     "tax:connect",
     "tax:prepare",
+    "tax:submit",
   ]),
   user: new Set<Permission>([
     "accounts:read",

@@ -74,16 +74,22 @@ function resolveFieldControl(
 }
 
 function focusControl(el: HTMLElement): void {
-  const reduceMotion =
+  // matchMedia and scrollIntoView are missing in some environments, such as
+  // jsdom in tests, where this runs two frames after the form rendered.
+  const prefersReduced =
     typeof window !== "undefined" &&
-    (document.documentElement.getAttribute("data-ui-motion") === "reduce" ||
-      (document.documentElement.getAttribute("data-ui-motion") !== "full" &&
-        window.matchMedia("(prefers-reduced-motion: reduce)").matches));
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reduceMotion =
+    document.documentElement.getAttribute("data-ui-motion") === "reduce" ||
+    (document.documentElement.getAttribute("data-ui-motion") !== "full" && prefersReduced);
 
-  el.scrollIntoView({
-    behavior: reduceMotion ? "auto" : "smooth",
-    block: "center",
-  });
+  if (typeof el.scrollIntoView === "function") {
+    el.scrollIntoView({
+      behavior: reduceMotion ? "auto" : "smooth",
+      block: "center",
+    });
+  }
   if (typeof el.focus === "function") {
     try {
       el.focus({ preventScroll: true });

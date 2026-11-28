@@ -21,6 +21,10 @@ import { HowWorkedOut } from "@/components/ui/how-worked-out";
 import { PageHeader } from "@/components/ui/page-header";
 import { formatBox, PERIOD_STATUS_LABEL } from "@/components/vat-returns/format";
 import { PreparePanel } from "@/components/vat-returns/prepare-panel";
+import { SubmitPanel } from "@/components/vat-returns/submit-panel";
+import { hmrcEnvironment } from "@/lib/hmrc/config";
+import { listVatReturnSubmissions } from "@/lib/vat-return/history";
+import { VAT_DECLARATION } from "@/lib/vat-return/submit";
 
 export const metadata: Metadata = { title: "VAT return" };
 
@@ -35,7 +39,9 @@ export default async function VatReturnPage({ params }: { params: Promise<{ peri
   const { period: slug } = await params;
   const period = await findVatReturnPeriod(companyId, slug);
   if (!period) notFound();
-  const canPrepare = await hasPermission("tax:prepare");
+  const [canPrepare, canSubmit] = await Promise.all([hasPermission("tax:prepare"), hasPermission("tax:submit")]);
+  const submissions = period.periodKey ? await listVatReturnSubmissions(companyId, period.periodKey) : [];
+  const accepted = submissions.find((s) => s.outcome === "accepted") ?? null;
 
   const title = (
     <>
@@ -81,7 +87,15 @@ export default async function VatReturnPage({ params }: { params: Promise<{ peri
       />
 
       <div className="mt-6 space-y-4">
-        {period.status === "filed" ? (
+        {accepted ? (
+          <Callout tone="success">
+            Submitted from Alfa. HMRC&apos;s receipt reference is {accepted.receiptId}.{" "}
+            <Link href={`/vat-returns/${period.slug}/receipt`} className="underline">
+              See the receipt
+            </Link>
+            .
+          </Callout>
+        ) : period.status === "filed" ? (
           <Callout tone="success">
             {period.source === "hmrc" ? "HMRC received this return" : "Marked as filed"}
             {period.filedOn ? (
@@ -226,12 +240,54 @@ export default async function VatReturnPage({ params }: { params: Promise<{ peri
             }
             changedBoxes={prepared ? changedBoxes(prepared.boxes, result.boxes) : []}
           />
-          <p className="mt-3 text-sm text-muted">
-            Submitting to HMRC from Alfa is coming next. Until then, file these figures through your current
-            software.
-          </p>
+          {canSubmit ? (
+            <div className="mt-4">
+              <SubmitPanel
+                slug={period.slug}
+                boxes={result.boxes}
+                netVatText={
+                  result.netVatPence < 0
+                    ? `${formatGBP(-result.netVatPence)} back from HMRC`
+                    : `${formatGBP(result.netVatPence)} to pay`
+                }
+                declaration={VAT_DECLARATION}
+                environment={hmrcEnvironment()}
+                blocked={
+                  period.status === "in_progress"
+                    ? "HMRC won't take the return until the period has ended."
+                    : period.source !== "hmrc"
+                      ? "Connect to HMRC in Settings and check your VAT periods to submit from Alfa."
+                      : (blockers[0] ?? null)
+                }
+              />
+            </div>
+          ) : (
+            <p className="mt-3 text-sm text-muted">An admin submits the return to HMRC.</p>
+          )}
         </section>
       )}
+
+      {submissions.some((s) => s.outcome !== "accepted") ? (
+        <section className="mt-8 max-w-3xl">
+          <h2 className="font-display text-lg font-semibold">Earlier attempts</h2>
+          <ul className="mt-2 space-y-2 text-sm">
+            {submissions
+              .filter((s) => s.outcome !== "accepted")
+              .map((s) => (
+                <li key={s.id}>
+                  <DisplayDate value={s.submittedAt} withTime />
+                  {s.submittedBy ? ` by ${s.submittedBy}` : ""}:{" "}
+                  {s.outcome === "already_filed"
+                    ? "HMRC already had the return, so it wasn't sent again."
+                    : s.httpStatus === null
+                      ? "no answer from HMRC."
+                      : `HMRC refused it${s.errorCode ? ` (${s.errorCode})` : ""}${s.errorMessage ? `: ${s.errorMessage}` : "."}`}
+                  {s.correlationId ? <span className="text-muted"> Reference {s.correlationId}.</span> : null}
+                </li>
+              ))}
+          </ul>
+        </section>
+      ) : null}
     </div>
   );
 }
