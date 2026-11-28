@@ -137,21 +137,39 @@ export function LossForm({ taxYear, years }: { taxYear: string; years: Array<{ v
 
 /** Ask HMRC for the final calculation, and fetch it once HMRC has worked it out. */
 export function FinalCalculationButton({ taxYear, pendingCalculationId }: { taxYear: string; pendingCalculationId: string | null }) {
+  const router = useRouter();
   const { pending, error, run } = useAction();
+  const [waitError, setWaitError] = useState<string | null>(null);
   useEffect(() => {
     if (!pendingCalculationId) return;
-    const timer = setTimeout(() => run(() => refreshItsaCalculationAction(pendingCalculationId)), 6_000);
-    return () => clearTimeout(timer);
-    // run is stable enough for a one-off timer.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingCalculationId]);
+    // HMRC takes a few seconds: try every six, up to five times, then leave it for the next visit.
+    let tries = 0;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const attempt = () => {
+      timer = setTimeout(async () => {
+        tries++;
+        const result = await refreshItsaCalculationAction(pendingCalculationId);
+        if (stopped) return;
+        if (!result.ok) setWaitError(result.error);
+        else if (result.status === "ready") router.refresh();
+        else if (tries < 5) attempt();
+        else setWaitError("HMRC is taking a while. Reload the page in a minute to see the calculation.");
+      }, 6_000);
+    };
+    attempt();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [pendingCalculationId, router]);
   return (
     <div className="space-y-2">
       <Button type="button" variant="ghost" disabled={pending} onClick={() => run(() => triggerFinalCalculationAction(taxYear))}>
         <Calculator className="h-4 w-4" />
         {pending ? "Asking HMRC…" : "Ask HMRC for the final calculation"}
       </Button>
-      <FieldError>{error}</FieldError>
+      <FieldError>{error ?? waitError}</FieldError>
     </div>
   );
 }
