@@ -106,6 +106,7 @@ export const COMPANY_TABLES = [
   "invoiceWriteOffs",
   "invoices",
   "itsaBusinesses",
+  "itsaCalculations",
   "itsaCategoryMappings",
   "itsaObligations",
   "labels",

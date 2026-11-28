@@ -12,6 +12,7 @@ import type { HmrcFraudContext } from "@/lib/hmrc/fraud-headers";
 import { getStoredItsa } from "@/lib/hmrc/itsa";
 import { fetchCumulativeSummary, submitCumulativeSummary, updateErrorMessage } from "@/lib/hmrc/itsa-updates";
 import { HmrcOAuthError } from "@/lib/hmrc/oauth";
+import { triggerItsaCalculation } from "@/lib/income-tax/calculations";
 import { getItsaPeriodSummary } from "@/lib/income-tax/period-summary";
 import { getItsaPeriod, type ItsaPeriod } from "@/lib/income-tax/periods";
 import { getIncomeTaxSettings } from "@/lib/income-tax/settings";
@@ -222,6 +223,17 @@ export async function submitQuarterlyUpdate(params: {
     receiptId,
     receivedAt: now,
   }).catch((e: unknown) => reportError({ source: "income_tax.receipt_email", error: e, companyId, actorUserId: userId }));
+  // HMRC's tax calculation on the new figures, shown on the Income Tax page once HMRC has worked it out.
+  await triggerItsaCalculation({
+    companyId,
+    userId,
+    taxYear: period.taxYear,
+    type: "in-year",
+    fraud: params.fraud,
+    now,
+    fetchImpl: params.fetchImpl,
+    testScenario: params.testScenario,
+  }).catch((e: unknown) => reportError({ source: "income_tax.calculation_trigger", error: e, companyId, actorUserId: userId }));
   return { ok: true, submissionId, receiptId };
 }
 

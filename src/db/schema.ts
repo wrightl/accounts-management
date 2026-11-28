@@ -2780,6 +2780,36 @@ export const itsaCategoryMappings = pgTable(
   (t) => [uniqueIndex("uniq_itsa_category_mappings_category").on(t.companyId, t.category)],
 );
 
+/**
+ * A tax calculation Alfa asked HMRC for (roadmap item 19, PR 4). HMRC works
+ * it out in the background, so it is pending until Alfa fetches the result,
+ * a few seconds later. The summary holds the figures Alfa shows, not HMRC's
+ * whole response.
+ */
+export const itsaCalculations = pgTable(
+  "itsa_calculations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    taxYear: text("tax_year").notNull(),
+    calculationId: text("calculation_id").notNull(),
+    /** "in-year", or "intent-to-finalise" before a final declaration. */
+    calculationType: text("calculation_type").notNull(),
+    triggeredAt: timestamp("triggered_at", { withTimezone: true }).notNull(),
+    triggeredByUserId: uuid("triggered_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    /** Null while HMRC is still working it out. */
+    retrievedAt: timestamp("retrieved_at", { withTimezone: true }),
+    summary: jsonb("summary").$type<Record<string, unknown>>(),
+  },
+  (t) => [
+    uniqueIndex("uniq_itsa_calculations_calculation").on(t.companyId, t.environment, t.calculationId),
+    index("idx_itsa_calculations_year").on(t.companyId, t.environment, t.taxYear, t.triggeredAt),
+  ],
+);
+
 /** A quarterly update for one income source, or the year's final declaration. */
 export const itsaObligationKindEnum = pgEnum("itsa_obligation_kind", ["quarterly", "final_declaration"]);
 

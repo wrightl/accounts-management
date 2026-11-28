@@ -27,6 +27,9 @@ const { sealNino } = await import("@/lib/income-tax/settings");
 const { saveCategoryMappings, getItsaPeriodSummary } = await import("@/lib/income-tax/period-summary");
 const { toHmrcCumulativeBody } = await import("@/lib/income-tax/summary");
 const { listQuarterlySubmissions, quarterlyPeriodKey, submitQuarterlyUpdate } = await import("@/lib/income-tax/submit");
+const { getLatestCalculation, refreshItsaCalculation, triggerItsaCalculation } = await import(
+  "@/lib/income-tax/calculations"
+);
 
 let ctx: Awaited<ReturnType<typeof createTestDb>>;
 let db: TestDatabase;
@@ -235,17 +238,87 @@ describe("sending a quarterly update", () => {
     const methods: string[] = [];
     const fetchImpl = vi.fn(async (_url: URL, init?: RequestInit) => {
       methods.push(init?.method ?? "GET");
-      return init?.method === "PUT"
-        ? json(null, 204, { "X-CorrelationId": "corr-2" })
-        : json({ code: "MATCHING_RESOURCE_NOT_FOUND", message: "none" }, 404);
+      if (init?.method === "PUT") return json(null, 204, { "X-CorrelationId": "corr-2" });
+      if (init?.method === "POST") return json({ calculationId: "calc-1" }, 202);
+      return json({ code: "MATCHING_RESOURCE_NOT_FOUND", message: "none" }, 404);
     });
     expect(await send(fetchImpl as unknown as typeof fetch, expected)).toMatchObject({ ok: true, receiptId: "corr-2" });
-    expect(methods).toEqual(["GET", "PUT"]);
+    // Asked HMRC first, sent, then asked for a tax calculation on the new figures.
+    expect(methods).toEqual(["GET", "PUT", "POST"]);
+    expect(await getLatestCalculation(companyId)).toMatchObject({ calculationId: "calc-1", taxYear: "2025-26", summary: null });
   });
 
   it("needs HMRC's periods for the business", async () => {
     await db.delete(itsaObligations).where(eq(itsaObligations.companyId, companyId));
     const result = await send(vi.fn() as unknown as typeof fetch, await body());
     expect(result).toMatchObject({ ok: false });
+  });
+});
+
+describe("HMRC's tax calculation", () => {
+  const CALC = {
+    metadata: { calculationId: "calc-9", taxYear: "2025-26", calculationType: "in-year", calculationTimestamp: "2026-04-20T10:00:06Z" },
+    calculation: {
+      businessProfitAndLoss: [{ incomeSourceType: "self-employment", taxableProfit: 513.0 }],
+      taxCalculation: { incomeTax: { totalIncomeTaxDue: 0 }, nics: {}, totalIncomeTaxAndNicsDue: 0 },
+    },
+    messages: {},
+  };
+
+  it("asks HMRC, waits, then fetches and keeps the figures", async () => {
+    const trigger = vi.fn(async () => json({ calculationId: "calc-9" }, 202));
+    expect(
+      await triggerItsaCalculation({
+        companyId,
+        userId: ownerId,
+        taxYear: "2025-26",
+        type: "in-year",
+        fraud: FRAUD,
+        now: NOW,
+        fetchImpl: trigger as unknown as typeof fetch,
+      }),
+    ).toEqual({ ok: true, calculationId: "calc-9" });
+    const [url, init] = trigger.mock.calls[0] as unknown as [URL, RequestInit];
+    expect(url.toString()).toBe(
+      `https://test-api.service.hmrc.gov.uk/individuals/calculations/${NINO}/self-assessment/2025-26/trigger/in-year`,
+    );
+    expect((init.headers as Record<string, string>).Accept).toBe("application/vnd.hmrc.8.0+json");
+
+    // Within HMRC's five seconds nothing is asked.
+    const early = vi.fn();
+    const refresh = (fetchImpl: unknown, now: Date) =>
+      refreshItsaCalculation({ companyId, userId: ownerId, calculationId: "calc-9", fraud: FRAUD, now, fetchImpl: fetchImpl as typeof fetch });
+    expect(await refresh(early, new Date(NOW.getTime() + 2_000))).toEqual({ status: "pending" });
+    expect(early).not.toHaveBeenCalled();
+
+    // Not ready yet: HMRC answers not found.
+    const later = new Date(NOW.getTime() + 6_000);
+    expect(await refresh(vi.fn(async () => json({ code: "MATCHING_RESOURCE_NOT_FOUND", message: "no" }, 404)), later)).toEqual({
+      status: "pending",
+    });
+
+    const ready = vi.fn(async () => json(CALC));
+    expect(await refresh(ready, later)).toMatchObject({ status: "ready", summary: { taxableProfitPence: 51_300 } });
+    expect(await getLatestCalculation(companyId)).toMatchObject({ calculationId: "calc-9", summary: { totalDuePence: 0 } });
+    // Kept: asking again doesn't call HMRC.
+    const again = vi.fn();
+    expect(await refresh(again, later)).toMatchObject({ status: "ready" });
+    expect(again).not.toHaveBeenCalled();
+  });
+
+  it("explains why HMRC won't work one out", async () => {
+    const refused = vi.fn(async () => json({ code: "RULE_NO_INCOME_SUBMISSIONS_EXIST", message: "no" }, 403));
+    expect(
+      await triggerItsaCalculation({
+        companyId,
+        userId: ownerId,
+        taxYear: "2025-26",
+        type: "in-year",
+        fraud: FRAUD,
+        now: NOW,
+        fetchImpl: refused as unknown as typeof fetch,
+      }),
+    ).toMatchObject({ ok: false, error: expect.stringContaining("Send a quarterly update first") });
+    expect(await getLatestCalculation(companyId)).toBeNull();
   });
 });
