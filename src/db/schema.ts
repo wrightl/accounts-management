@@ -2522,6 +2522,66 @@ export const vatPayments = pgTable(
   (t) => [index("idx_vat_payments_company").on(t.companyId, t.environment)],
 );
 
+/**
+ * The VAT returns HMRC holds for filed periods (roadmap item 18, PR 6), read
+ * back once each, so a filed period can show HMRC's figures beside what Alfa
+ * sent and what the books say now. A filed return doesn't change at HMRC:
+ * errors are corrected on a later return.
+ */
+export const vatFiledReturns = pgTable(
+  "vat_filed_returns",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    periodKey: text("period_key").notNull(),
+    /**
+     * The nine boxes as HMRC holds them, in Alfa's units (pence for 1 to 5,
+     * whole pounds for 6 to 9). Null when HMRC has no copy to give, as for
+     * returns filed before Making Tax Digital.
+     */
+    boxes: jsonb("boxes").$type<Record<string, number>>(),
+    fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [uniqueIndex("uniq_vat_filed_returns_period").on(t.companyId, t.environment, t.periodKey)],
+);
+
+/**
+ * A correction of earlier VAT return errors carried into a later return
+ * (roadmap item 18, PR 6; HMRC VAT Notice 700/45). Only errors under the
+ * threshold can be corrected this way. The amount is fixed when the
+ * correction is added, so later changes to the earlier period show as a new
+ * error rather than moving a correction already made.
+ */
+export const vatReturnCorrections = pgTable(
+  "vat_return_corrections",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    /** The filed return the error was on. */
+    sourcePeriodKey: text("source_period_key").notNull(),
+    sourcePeriodStart: date("source_period_start", { mode: "string" }).notNull(),
+    sourcePeriodEnd: date("source_period_end", { mode: "string" }).notNull(),
+    /** The return the correction goes on. */
+    periodKey: text("period_key").notNull(),
+    /** Signed: positive when more VAT is owed to HMRC, negative when HMRC owes the company. */
+    netErrorPence: integer("net_error_pence").notNull(),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    /** Set when HMRC accepts the return carrying it; until then it can be taken out again. */
+    filedAt: timestamp("filed_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("uniq_vat_return_corrections").on(t.companyId, t.environment, t.sourcePeriodKey, t.periodKey),
+    index("idx_vat_return_corrections_period").on(t.companyId, t.environment, t.periodKey),
+  ],
+);
+
 export type TaxSubmission = typeof taxSubmissions.$inferSelect;
 
 export type BillingAccess = (typeof billingAccessEnum.enumValues)[number];

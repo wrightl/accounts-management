@@ -17,7 +17,7 @@ import { HmrcNotConfiguredError } from "@/lib/hmrc/config";
 import { HmrcOAuthError } from "@/lib/hmrc/oauth";
 import { hmrcVatReturnBody, type VatBoxes } from "@/lib/vat-return/calc";
 import { findVatReturnPeriod } from "@/lib/vat-return/periods";
-import { getVatReturn } from "@/lib/vat-return/queries";
+import { getVatReturnForFiling, markCorrectionsFiled } from "@/lib/vat-return/filing";
 import { changedBoxes, vatReturnBlockers } from "@/lib/vat-return/review";
 
 /**
@@ -76,7 +76,7 @@ export async function submitVatReturn(params: {
   if (!vrn) return { ok: false, error: "Add the company's VAT number in Settings first." };
   const environment = hmrcEnvironment();
 
-  const result = await getVatReturn(companyId, period);
+  const result = await getVatReturnForFiling(companyId, period);
   if (!result.ok) return { ok: false, error: "Alfa can't work out this return for your VAT scheme yet." };
   const blockers = vatReturnBlockers(result);
   if (blockers.length) return { ok: false, error: blockers[0]! };
@@ -142,6 +142,7 @@ export async function submitVatReturn(params: {
           confirmedFiled: true,
         });
         await markObligationFiled(companyId, environment, periodKey, todayIsoDate(now), userId);
+        await fileCorrections(companyId, periodKey, now, userId);
         return {
           ok: false,
           submissionId,
@@ -200,6 +201,7 @@ export async function submitVatReturn(params: {
     correlationId: outcome.correlationId,
   });
   await markObligationFiled(companyId, environment, periodKey, outcome.receipt.processingDate.slice(0, 10), userId);
+  await fileCorrections(companyId, periodKey, now, userId);
   await emailReceipt({ companyId, userId, companyName: company?.name ?? "", period, boxes: result.boxes, netVatPence: result.netVatPence, receipt: outcome.receipt }).catch(
     (e: unknown) => reportError({ source: "vat_return.receipt_email", error: e, companyId, actorUserId: userId }),
   );
@@ -221,6 +223,19 @@ function notSentReason(e: unknown): string | null {
     return "HMRC didn't renew Alfa's access, so nothing was sent. Try again, or connect to HMRC again in Settings.";
   }
   return null;
+}
+
+/**
+ * The corrections HMRC now has on this return can't be taken out again. Runs
+ * after HMRC has it, so a failure is reported, not shown; the remove action
+ * also refuses once the return is filed.
+ */
+async function fileCorrections(companyId: string, periodKey: string, now: Date, userId: string) {
+  try {
+    await markCorrectionsFiled(companyId, periodKey, now);
+  } catch (e) {
+    await reportError({ source: "vat_return.corrections_filed", error: e, companyId, actorUserId: userId });
+  }
 }
 
 /**

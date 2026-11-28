@@ -5,7 +5,8 @@ import { guardTenantPage, hasPermission } from "@/lib/auth";
 import { formatGBP } from "@/lib/money";
 import { taxCodeDisplay } from "@/lib/tax-codes";
 import { findVatReturnPeriod, getVatReturnPreparation } from "@/lib/vat-return/periods";
-import { getVatReturn } from "@/lib/vat-return/queries";
+import { getFiledFigures, getVatReturnForFiling, listFiledPeriodErrors } from "@/lib/vat-return/filing";
+import { errorThresholdPence, VAT652_URL } from "@/lib/vat-return/corrections";
 import {
   boxItems,
   boxRows,
@@ -22,6 +23,8 @@ import { PageHeader } from "@/components/ui/page-header";
 import { formatBox, PERIOD_STATUS_LABEL } from "@/components/vat-returns/format";
 import { PreparePanel } from "@/components/vat-returns/prepare-panel";
 import { SubmitPanel } from "@/components/vat-returns/submit-panel";
+import { CorrectionsPanel } from "@/components/vat-returns/corrections-panel";
+import { FiledComparison } from "@/components/vat-returns/filed-comparison";
 import { hmrcEnvironment } from "@/lib/hmrc/config";
 import { listVatReturnSubmissions } from "@/lib/vat-return/history";
 import { VAT_DECLARATION } from "@/lib/vat-return/submit";
@@ -48,7 +51,7 @@ export default async function VatReturnPage({ params }: { params: Promise<{ peri
       VAT return: <DisplayDate value={period.periodStart} /> to <DisplayDate value={period.periodEnd} />
     </>
   );
-  const result = await getVatReturn(companyId, period);
+  const result = await getVatReturnForFiling(companyId, period);
   if (!result.ok) {
     return (
       <div>
@@ -67,6 +70,12 @@ export default async function VatReturnPage({ params }: { params: Promise<{ peri
   const blockers = vatReturnBlockers(result);
   const prepared = period.status === "filed" ? null : await getVatReturnPreparation(companyId, period);
   const selfAccounted = result.contributions.filter((c) => c.selfAccountedVatPence !== 0);
+  const filedFigures =
+    period.status === "filed" && period.periodKey ? await getFiledFigures(companyId, period.periodKey) : null;
+  const earlierErrors =
+    period.status !== "filed" && period.source === "hmrc"
+      ? (await listFiledPeriodErrors(companyId, period)).errors
+      : [];
   const prepareBlocked =
     period.status === "in_progress"
       ? "The period hasn't ended yet, so the return can't be prepared."
@@ -143,6 +152,47 @@ export default async function VatReturnPage({ params }: { params: Promise<{ peri
           </Callout>
         ) : null}
       </div>
+
+      {filedFigures ? (
+        <section className="mt-8 max-w-3xl">
+          <h2 className="font-display text-lg font-semibold">What was filed</h2>
+          {filedFigures.filed ? (
+            <div className="mt-3">
+              <FiledComparison hmrc={filedFigures.hmrc ?? null} sent={filedFigures.sent} current={result.boxes} />
+            </div>
+          ) : (
+            <p className="mt-2 text-sm text-muted">
+              {filedFigures.hmrc === undefined
+                ? "Alfa hasn't had HMRC's copy of this return yet. It asks for it on the next check with HMRC."
+                : "HMRC has no copy of this return to give back, which happens for returns filed before Making Tax Digital. Alfa can't check it for errors."}
+            </p>
+          )}
+        </section>
+      ) : null}
+
+      {period.status !== "filed" && (earlierErrors.length > 0 || result.corrections.length > 0) ? (
+        <section className="mt-8 max-w-3xl">
+          <CorrectionsPanel
+            slug={period.slug}
+            canPrepare={canPrepare}
+            canInclude={period.status === "open"}
+            errors={earlierErrors.map((e) => ({
+              periodKey: e.periodKey,
+              periodStart: e.periodStart,
+              periodEnd: e.periodEnd,
+              pence: e.errorPence,
+            }))}
+            included={result.corrections.map((c) => ({
+              periodKey: c.sourcePeriodKey,
+              periodStart: c.sourcePeriodStart,
+              periodEnd: c.sourcePeriodEnd,
+              pence: c.netErrorPence,
+            }))}
+            thresholdPence={errorThresholdPence(result.boxes.totalValueSalesExVAT)}
+            vat652Url={VAT652_URL}
+          />
+        </section>
+      ) : null}
 
       <section className="mt-8 max-w-3xl">
         <div className="flex items-center gap-2">
@@ -225,6 +275,12 @@ export default async function VatReturnPage({ params }: { params: Promise<{ peri
             );
           })}
         </ul>
+        {result.correctionPence !== 0 ? (
+          <p className="mt-2 text-sm text-muted">
+            Box {result.correctionPence < 0 ? 4 : 1} includes {formatGBP(Math.abs(result.correctionPence))} correcting
+            earlier returns. The documents listed are this period&apos;s own.
+          </p>
+        ) : null}
       </section>
 
       {period.status === "filed" ? null : (

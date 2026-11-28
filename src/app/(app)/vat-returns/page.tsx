@@ -3,7 +3,7 @@ import Link from "next/link";
 import { guardTenantPage } from "@/lib/auth";
 import { getCompanySettings } from "@/lib/settings/queries";
 import { listPreparedPeriodSlugs, listVatReturnPeriods } from "@/lib/vat-return/periods";
-import { getVatReturn } from "@/lib/vat-return/queries";
+import { getVatReturnForFiling, listFiledPeriodErrors } from "@/lib/vat-return/filing";
 import { getStoredVatAccount } from "@/lib/hmrc/vat-account";
 import { todayIsoDate } from "@/lib/dates";
 import { formatGBP } from "@/lib/money";
@@ -32,17 +32,19 @@ export default async function VatReturnsPage() {
     );
   }
 
-  const [{ periods, source }, preparedSlugs, account] = await Promise.all([
+  const [{ periods, source }, preparedSlugs, account, filedErrors] = await Promise.all([
     listVatReturnPeriods(companyId),
     listPreparedPeriodSlugs(companyId),
     getStoredVatAccount(companyId),
+    listFiledPeriodErrors(companyId),
   ]);
+  const nextToFile = periods.filter((p) => p.status === "open").at(-1) ?? null;
 
   // The amount due is worked out for returns still to file; filed ones are HMRC's record.
   const netVat = new Map<string, number>();
   if (company.vatAccountingScheme === "standard") {
     const open = periods.filter((p) => p.status !== "filed");
-    const results = await Promise.all(open.map((p) => getVatReturn(companyId, p)));
+    const results = await Promise.all(open.map((p) => getVatReturnForFiling(companyId, p)));
     results.forEach((r, i) => {
       if (r.ok) netVat.set(open[i]!.slug, r.netVatPence);
     });
@@ -63,6 +65,25 @@ export default async function VatReturnsPage() {
         <Callout className="mt-6">
           These quarters are worked out from your VAT quarter dates in Deadlines. Connect to HMRC in Settings to
           use HMRC&apos;s own periods, which you&apos;ll need to submit a return from Alfa.
+        </Callout>
+      ) : null}
+
+      {filedErrors.errors.length ? (
+        <Callout tone="warning" className="mt-6">
+          The books now give different VAT for{" "}
+          {filedErrors.errors.length === 1 ? "1 return already filed" : `${filedErrors.errors.length} returns already filed`}
+          .{" "}
+          {nextToFile ? (
+            <>
+              Open the{" "}
+              <Link href={`/vat-returns/${nextToFile.slug}`} className="underline">
+                next return to file
+              </Link>{" "}
+              to see the difference and correct it.
+            </>
+          ) : (
+            "Once the next period ends, you can correct it on that return."
+          )}
         </Callout>
       ) : null}
 
