@@ -216,7 +216,7 @@ export async function sendAnnualSummaryAction(taxYear: string) {
 }
 
 /** Tell HMRC about a loss from an earlier year to carry forward. Admins only. */
-export async function addBroughtForwardLossAction(taxYearBroughtForwardFrom: string, amount: string, returnTo: string) {
+export async function addBroughtForwardLossAction(taxYearBroughtForwardFrom: string, amount: string, forTaxYear: string) {
   return mutate(
     "tax:submit",
     async ({ companyId, localUserId, entityType }) => {
@@ -226,6 +226,7 @@ export async function addBroughtForwardLossAction(taxYearBroughtForwardFrom: str
           companyId,
           userId: localUserId,
           taxYearBroughtForwardFrom,
+          forTaxYear,
           amount,
           fraud: await hmrcClientContext(localUserId),
         });
@@ -235,7 +236,7 @@ export async function addBroughtForwardLossAction(taxYearBroughtForwardFrom: str
       }
     },
     {
-      paths: validYear(returnTo) ? yearPaths(returnTo) : PATHS,
+      paths: validYear(forTaxYear) ? yearPaths(forTaxYear) : PATHS,
       audit: { action: "income_tax.loss_added", entityType: "company", meta: { taxYearBroughtForwardFrom } },
     },
   );

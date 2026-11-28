@@ -142,6 +142,46 @@ export async function getAnnualSubmission(companyId: string, taxYear: string): P
 export type SaveResult = { ok: true } | { ok: false; error: string; fieldErrors?: Record<string, string> };
 
 /**
+ * Whether the final declaration for a tax year is with HMRC: HMRC's
+ * obligation says so, or Alfa has a receipt or HMRC's confirmation. After
+ * that, nothing that feeds the year's calculation may change.
+ */
+export async function isFinalDeclarationFiled(companyId: string, taxYear: string): Promise<boolean> {
+  const db = getDb();
+  const environment = hmrcEnvironment();
+  const [obligation] = await db
+    .select({ id: itsaObligations.id })
+    .from(itsaObligations)
+    .where(
+      and(
+        eq(itsaObligations.companyId, companyId),
+        eq(itsaObligations.environment, environment),
+        eq(itsaObligations.kind, "final_declaration"),
+        eq(itsaObligations.periodEnd, taxYearEnd(taxYear)),
+        eq(itsaObligations.status, "fulfilled"),
+      ),
+    )
+    .limit(1);
+  if (obligation) return true;
+  const submissions = await db
+    .select({ receiptId: taxSubmissions.receiptId, response: taxSubmissions.response })
+    .from(taxSubmissions)
+    .where(
+      and(
+        eq(taxSubmissions.companyId, companyId),
+        eq(taxSubmissions.environment, environment),
+        eq(taxSubmissions.kind, "itsa_final_declaration"),
+        eq(taxSubmissions.periodKey, taxYear),
+      ),
+    );
+  return submissions.some(
+    (s) => s.receiptId || (s.response as { confirmedByRetrieval?: unknown } | null)?.confirmedByRetrieval === true,
+  );
+}
+
+const FILED_ERROR = "The final declaration for this tax year is with HMRC, so its figures can't change in Alfa.";
+
+/**
  * Save the year-end figures as typed. A change means HMRC's copy is out of
  * date, so it has to be sent (or, for "nothing to add", cleared) again.
  */
@@ -153,6 +193,7 @@ export async function saveAnnualFigures(
   nothingToAdd: boolean,
 ): Promise<SaveResult> {
   if (!/^\d{4}-\d{2}$/.test(taxYear)) return { ok: false, error: "That tax year isn't valid." };
+  if (await isFinalDeclarationFiled(companyId, taxYear)) return { ok: false, error: FILED_ERROR };
   const figures: Record<string, number> = {};
   const fieldErrors: Record<string, string> = {};
   for (const [key, raw] of Object.entries(values)) {
@@ -201,6 +242,7 @@ export async function sendAnnualSummary(params: {
 }): Promise<SaveResult> {
   const { companyId, taxYear } = params;
   const now = params.now ?? new Date();
+  if (await isFinalDeclarationFiled(companyId, taxYear)) return { ok: false, error: FILED_ERROR };
   const saved = await getAnnualSubmission(companyId, taxYear);
   if (!saved || (!saved.nothingToAdd && Object.keys(saved.figures).length === 0)) {
     return { ok: false, error: "Enter the year-end figures, or confirm there's nothing to add, first." };
@@ -270,6 +312,8 @@ export async function addBroughtForwardLoss(params: {
   companyId: string;
   userId: string;
   taxYearBroughtForwardFrom: string;
+  /** The tax year being finalised, whose calculation the loss feeds. */
+  forTaxYear: string;
   amount: string;
   fraud: HmrcFraudContext;
   now?: Date;
@@ -284,6 +328,10 @@ export async function addBroughtForwardLoss(params: {
   if (taxYearStartYear(year) >= taxYearStartYear(taxYearOf(todayIsoDate(params.now)))) {
     return { ok: false, error: "A loss to carry forward comes from a tax year that has ended." };
   }
+  if (!/^\d{4}-\d{2}$/.test(params.forTaxYear) || taxYearStartYear(year) >= taxYearStartYear(params.forTaxYear)) {
+    return { ok: false, error: "A loss to carry forward comes from a year before the one being finalised." };
+  }
+  if (await isFinalDeclarationFiled(companyId, params.forTaxYear)) return { ok: false, error: FILED_ERROR };
   const lossPence = poundsInputToPence(params.amount);
   if (!lossPence) {
     const error = "Enter the loss in pounds, like 4,500.";
@@ -334,13 +382,22 @@ export async function addBroughtForwardLoss(params: {
     if (existing && now.getTime() - existing.createdAt.getTime() < IN_FLIGHT_MS) {
       return { ok: false, error: "This loss is already on its way to HMRC. Wait a minute, then refresh the page." };
     }
-    // An earlier attempt went unanswered: HMRC may have it already.
+    // An earlier attempt went unanswered. Take the claim over, which only one
+    // retry can do: the update matches the claim time this one read.
+    const retaken = await db
+      .update(itsaLosses)
+      .set({ createdAt: now, lossPence })
+      .where(and(thisLoss, isNull(itsaLosses.hmrcLossId), eq(itsaLosses.createdAt, existing!.createdAt)))
+      .returning({ id: itsaLosses.id });
+    if (retaken.length === 0) {
+      return { ok: false, error: "This loss is already on its way to HMRC. Wait a minute, then refresh the page." };
+    }
+    // HMRC may have it already.
     const held = await listBroughtForwardLosses(companyId, call, opts);
     if (held[0]) {
       await db.update(itsaLosses).set({ hmrcLossId: held[0].lossId }).where(thisLoss);
       return { ok: false, error: "HMRC already has this loss from the earlier attempt, so it wasn't sent again." };
     }
-    await db.update(itsaLosses).set({ lossPence, createdAt: now }).where(thisLoss);
   }
 
   let outcome: Awaited<ReturnType<typeof createBroughtForwardLoss>>;

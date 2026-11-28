@@ -287,6 +287,7 @@ describe("losses from earlier years, sent safely", () => {
       companyId,
       userId: ownerId,
       taxYearBroughtForwardFrom: "2024-25",
+      forTaxYear: YEAR,
       amount: "4,500",
       fraud: FRAUD,
       now,
@@ -326,6 +327,22 @@ describe("losses from earlier years, sent safely", () => {
     expect(await db.select({ id: itsaLosses.hmrcLossId }).from(itsaLosses)).toEqual([{ id: "HELD0000000001a" }]);
   });
 
+  it("lets only one of two retries at once send", async () => {
+    await add(vi.fn(async () => json({ code: "SERVER_ERROR", message: "down" }, 503)));
+    let posts = 0;
+    const fetchImpl = vi.fn(async (_url: URL, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        posts++;
+        return json({ lossId: "AAZZ1234567890c" }, 201);
+      }
+      await new Promise((r) => setTimeout(r, 20));
+      return json({ code: "MATCHING_RESOURCE_NOT_FOUND", message: "none" }, 404);
+    });
+    const results = await Promise.all([add(fetchImpl, later), add(fetchImpl, later)]);
+    expect(posts).toBe(1);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+  });
+
   it("lets the claim go when HMRC refuses", async () => {
     expect(await add(vi.fn(async () => json({ code: "RULE_TAX_YEAR_NOT_SUPPORTED", message: "no" }, 400)))).toMatchObject({ ok: false });
     expect(await db.select().from(itsaLosses)).toEqual([]);
@@ -337,7 +354,7 @@ describe("losses from earlier years", () => {
   it("are recorded with HMRC once per year", async () => {
     const fetchImpl = vi.fn(async () => json({ lossId: "AAZZ1234567890a" }, 201));
     const add = (year: string, amount: string, f: unknown = fetchImpl) =>
-      addBroughtForwardLoss({ companyId, userId: ownerId, taxYearBroughtForwardFrom: year, amount, fraud: FRAUD, now: NOW, fetchImpl: f as typeof fetch });
+      addBroughtForwardLoss({ companyId, userId: ownerId, taxYearBroughtForwardFrom: year, forTaxYear: YEAR, amount, fraud: FRAUD, now: NOW, fetchImpl: f as typeof fetch });
     expect(await add("2024-25", "4,500")).toEqual({ ok: true });
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [URL, RequestInit];
     expect(url.toString()).toBe(
@@ -415,6 +432,33 @@ describe("the final declaration", () => {
     expect(methods).toEqual(["GET"]);
     const [company] = await db.select({ lock: companies.booksLockedThrough }).from(companies).where(eq(companies.id, companyId));
     expect(company?.lock).toBe("2026-04-05");
+  });
+
+  it("refuses changes to the year's figures and losses once the declaration is made", async () => {
+    await saveAnnualFigures(companyId, ownerId, YEAR, {}, true);
+    await finalCalculation();
+    await declare(vi.fn(async () => json(null, 204, { "X-CorrelationId": "final-2" })));
+    const untouched = vi.fn();
+    expect(await saveAnnualFigures(companyId, ownerId, YEAR, { annualInvestmentAllowance: "1" }, false)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("with HMRC"),
+    });
+    expect(
+      await sendAnnualSummary({ companyId, userId: ownerId, taxYear: YEAR, fraud: FRAUD, now: NOW, fetchImpl: untouched as unknown as typeof fetch }),
+    ).toMatchObject({ ok: false });
+    expect(
+      await addBroughtForwardLoss({
+        companyId,
+        userId: ownerId,
+        taxYearBroughtForwardFrom: "2024-25",
+        forTaxYear: YEAR,
+        amount: "100",
+        fraud: FRAUD,
+        now: NOW,
+        fetchImpl: untouched as unknown as typeof fetch,
+      }),
+    ).toMatchObject({ ok: false, error: expect.stringContaining("with HMRC") });
+    expect(untouched).not.toHaveBeenCalled();
   });
 
   it("isn't offered before the tax year ends, or with errors in HMRC's calculation", async () => {
