@@ -71,6 +71,14 @@ describe("Income Tax actions", () => {
     expect(lib.saveNino).not.toHaveBeenCalled();
   });
 
+  it("says when the choice was saved but HMRC's dates weren't fetched", async () => {
+    lib.syncItsaFromHmrc.mockResolvedValueOnce({ ok: false, reason: "missing_scopes" } as never);
+    expect(await linkItsaBusinessAction("XAIS12345678910")).toEqual({
+      ok: false,
+      error: "Saved, but Connect to HMRC again so Alfa can see your Income Tax.",
+    });
+  });
+
   it("keeps the chosen business when the connection has gone, and says so", async () => {
     lib.syncItsaFromHmrc.mockRejectedValueOnce(new HmrcNotConnectedError());
     expect(await linkItsaBusinessAction("XAIS12345678910")).toEqual({

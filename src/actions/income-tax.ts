@@ -67,7 +67,12 @@ export async function linkItsaBusinessAction(businessId: string) {
         return { ok: false, error: "HMRC doesn't list that as one of your self-employments." };
       }
       try {
-        await syncItsaFromHmrc({ companyId, fraud: await hmrcClientContext(localUserId), actorUserId: localUserId });
+        const result = await syncItsaFromHmrc({
+          companyId,
+          fraud: await hmrcClientContext(localUserId),
+          actorUserId: localUserId,
+        });
+        if (!result.ok) return { ok: false, error: `Saved, but ${ITSA_SKIP_MESSAGES[result.reason]}` };
       } catch (e) {
         // The choice is saved either way; say why HMRC's dates didn't follow.
         if (e instanceof HmrcNotConnectedError) return { ok: false, error: `Saved, but ${e.message}` };

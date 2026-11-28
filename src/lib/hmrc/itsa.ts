@@ -184,6 +184,7 @@ export type ItsaSyncSkip =
   | "not_sole_trader"
   | "no_nino"
   | "nino_changed"
+  | "business_changed"
   | "missing_scopes"
   | "not_connected";
 
@@ -192,6 +193,7 @@ export const ITSA_SKIP_MESSAGES: Record<ItsaSyncSkip, string> = {
   not_sole_trader: "Making Tax Digital for Income Tax is for sole traders.",
   no_nino: "Add your National Insurance number on the Income Tax page first.",
   nino_changed: "The National Insurance number changed while Alfa was checking. Check with HMRC again.",
+  business_changed: "The business for these books changed while Alfa was checking. Check with HMRC again.",
   missing_scopes: "Connect to HMRC again so Alfa can see your Income Tax.",
   not_connected: "Connect this business to HMRC first.",
 };
@@ -260,21 +262,25 @@ export async function syncItsaFromHmrc(params: SyncParams): Promise<ItsaSyncResu
   const businesses = await fetchItsaBusinesses(companyId, call, options);
 
   // Keep the owner's choice while HMRC still lists it; one self-employment links itself.
-  const [previous] = await db
-    .select({ businessId: itsaBusinesses.businessId })
-    .from(itsaBusinesses)
-    .where(
-      and(
-        eq(itsaBusinesses.companyId, companyId),
-        eq(itsaBusinesses.environment, environment),
-        eq(itsaBusinesses.linked, true),
-      ),
-    )
-    .limit(1);
   const selfEmployments = businesses.filter((b) => b.typeOfBusiness === "self-employment");
-  const linkedId =
-    selfEmployments.find((b) => b.businessId === previous?.businessId)?.businessId ??
+  const chooseLinked = (previousId: string | undefined) =>
+    selfEmployments.find((b) => b.businessId === previousId)?.businessId ??
     (selfEmployments.length === 1 ? selfEmployments[0]!.businessId : null);
+  const linkedNow = async (q: Pick<typeof db, "select">) => {
+    const [previous] = await q
+      .select({ businessId: itsaBusinesses.businessId })
+      .from(itsaBusinesses)
+      .where(
+        and(
+          eq(itsaBusinesses.companyId, companyId),
+          eq(itsaBusinesses.environment, environment),
+          eq(itsaBusinesses.linked, true),
+        ),
+      )
+      .limit(1);
+    return chooseLinked(previous?.businessId);
+  };
+  const linkedId = await linkedNow(db);
 
   const today = todayIsoDate(now);
   const quarterly = linkedId
@@ -296,7 +302,11 @@ export async function syncItsaFromHmrc(params: SyncParams): Promise<ItsaSyncResu
       .limit(1)
       .for("update");
     const currentNino = openNino(current?.nino);
-    if (!currentNino || normaliseNino(currentNino) !== call.nino) return false;
+    if (!currentNino || normaliseNino(currentNino) !== call.nino) return "nino_changed" as const;
+    // Likewise the owner may have picked another business: the quarterly
+    // updates fetched are for the one chosen before. (linkItsaBusiness takes
+    // the same lock, so the choice can't change between here and the write.)
+    if ((await linkedNow(tx)) !== linkedId) return "business_changed" as const;
     // Keep the number sealed with the current key, so an old key can be retired.
     if (current?.nino && ninoNeedsReseal(current.nino)) {
       await tx.update(companies).set({ nino: sealNino(currentNino) }).where(eq(companies.id, companyId));
@@ -351,9 +361,9 @@ export async function syncItsaFromHmrc(params: SyncParams): Promise<ItsaSyncResu
           isNull(hmrcConnections.revokedAt),
         ),
       );
-    return true;
+    return null;
   });
-  if (!written) return { ok: false, reason: "nino_changed" };
+  if (written) return { ok: false, reason: written };
 
   return {
     ok: true,
@@ -372,6 +382,9 @@ export async function syncItsaFromHmrc(params: SyncParams): Promise<ItsaSyncResu
 export async function linkItsaBusiness(companyId: string, businessId: string): Promise<boolean> {
   const environment = hmrcEnvironment();
   return getDb().transaction(async (tx) => {
+    // The same lock the sync takes before it writes, so a sync can't store the
+    // old choice over this one.
+    await tx.select({ id: companies.id }).from(companies).where(eq(companies.id, companyId)).limit(1).for("update");
     const [target] = await tx
       .select({ id: itsaBusinesses.id })
       .from(itsaBusinesses)

@@ -311,6 +311,39 @@ describe("syncing Income Tax from HMRC", () => {
     expect(await db.select().from(itsaBusinesses).where(eq(itsaBusinesses.companyId, companyId))).toEqual([]);
   });
 
+  it("stores nothing when the owner picks another business while HMRC answers", async () => {
+    await connect();
+    const list = () =>
+      json({
+        listOfBusinesses: [
+          { typeOfBusiness: "self-employment", businessId: SE, tradingName: "Plastering" },
+          { typeOfBusiness: "self-employment", businessId: SE2, tradingName: "Tiling" },
+        ],
+      });
+    await sync(hmrc({ list }).fetchImpl);
+    expect(await linkItsaBusiness(companyId, SE)).toBe(true);
+
+    const racing = hmrc({
+      list,
+      final: () => {
+        // The owner picks the other business while the daily sync waits on HMRC.
+        void linkItsaBusiness(companyId, SE2);
+        return json({ obligations: [FINAL] });
+      },
+    });
+    const fetchImpl = (async (input: URL | RequestInfo, init?: RequestInit) => {
+      const response = await racing.fetchImpl(input, init);
+      await new Promise((r) => setTimeout(r, 50));
+      return response;
+    }) as typeof fetch;
+    expect(await sync(fetchImpl)).toEqual({ ok: false, reason: "business_changed" });
+    const linked = await db
+      .select({ businessId: itsaBusinesses.businessId })
+      .from(itsaBusinesses)
+      .where(and(eq(itsaBusinesses.companyId, companyId), eq(itsaBusinesses.linked, true)));
+    expect(linked).toEqual([{ businessId: SE2 }]);
+  });
+
   it("treats HMRC's not found as nothing to list", async () => {
     await connect();
     const none = () => json({ code: "MATCHING_RESOURCE_NOT_FOUND", message: "none" }, 404);
