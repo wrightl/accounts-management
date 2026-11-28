@@ -20,7 +20,7 @@ export async function listVatReturnSubmissions(companyId: string, periodKey: str
       submittedByEmail: users.email,
     })
     .from(taxSubmissions)
-    .leftJoin(users, eq(users.id, taxSubmissions.submittedByUserId))
+    .leftJoin(users, and(eq(users.id, taxSubmissions.submittedByUserId), eq(users.companyId, companyId)))
     .where(
       and(
         eq(taxSubmissions.companyId, companyId),

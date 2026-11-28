@@ -128,7 +128,7 @@ export async function getVatReturnPreparation(companyId: string, period: { perio
       preparedByEmail: users.email,
     })
     .from(vatReturnPreparations)
-    .leftJoin(users, eq(users.id, vatReturnPreparations.preparedByUserId))
+    .leftJoin(users, and(eq(users.id, vatReturnPreparations.preparedByUserId), eq(users.companyId, companyId)))
     .where(
       and(
         eq(vatReturnPreparations.companyId, companyId),
