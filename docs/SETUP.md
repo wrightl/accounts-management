@@ -217,6 +217,13 @@ shows HMRC's periods and due dates in place of the calculated quarters, and a
 return HMRC has received shows as done. The company's VAT number in Settings
 must be set, as HMRC's API is keyed on it.
 
+**VAT returns.** The VAT returns page (Reporting) works out each period's nine
+boxes. Admins, co-founders and the accountant can mark a return as prepared,
+and only admins can submit it, after confirming HMRC's declaration. An accepted
+return stores HMRC's receipt, locks the books to the period end and emails the
+person who submitted it. In the sandbox, submit for the test organisation's
+open periods; HMRC's sandbox accepts any figures.
+
 Alfa can't send `Gov-Client-Public-Port`, because Vercel doesn't pass on the
 port the client connected from. HMRC's validator reports it as missing, and the
 CI check allows that one error. Before going live, tell HMRC why it can't be

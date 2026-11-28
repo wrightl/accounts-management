@@ -1,5 +1,5 @@
 import "server-only";
-import { eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   auditLog,
@@ -35,6 +35,12 @@ export interface RecordTaxSubmissionInput {
   httpStatus: number | null;
   /** HMRC's receipt; null when HMRC didn't accept the submission. */
   receiptId: string | null;
+  /**
+   * HMRC holds the return although this attempt has no receipt: an earlier
+   * attempt went unanswered and HMRC, asked afterwards, had it. The books are
+   * locked as for an accepted submission.
+   */
+  confirmedFiled?: boolean;
   correlationId?: string | null;
   submittedByUserId: string | null;
   /**
@@ -50,13 +56,40 @@ export interface RecordTaxSubmissionInput {
  * lock forward, in one transaction so a filed period can't be left unlocked.
  * Both changes are audited. Request and response are stored with secrets
  * removed.
+ *
+ * If HMRC accepts a second submission for a period that already has one, the
+ * new row is kept without a receipt (only one row per period may hold one)
+ * and the receipt goes in the audit log as "tax.duplicate_accepted", rather
+ * than the whole record being rolled back and HMRC's answer lost.
  */
 export async function recordTaxSubmission(input: RecordTaxSubmissionInput): Promise<TaxSubmission> {
   const db = getDb();
   const { companyId } = input;
   return db.transaction(async (tx) => {
+    // Lock the company row first, so two accepted submissions for a period are
+    // recorded one after the other and the second sees the first.
+    if (input.receiptId || input.confirmedFiled) {
+      await tx.select({ id: companies.id }).from(companies).where(eq(companies.id, companyId)).for("update");
+    }
+    const [earlier] = input.receiptId
+      ? await tx
+          .select({ id: taxSubmissions.id, receiptId: taxSubmissions.receiptId })
+          .from(taxSubmissions)
+          .where(
+            and(
+              eq(taxSubmissions.companyId, companyId),
+              eq(taxSubmissions.environment, input.environment),
+              eq(taxSubmissions.kind, input.kind),
+              eq(taxSubmissions.periodKey, input.periodKey),
+              isNotNull(taxSubmissions.receiptId),
+            ),
+          )
+          .limit(1)
+      : [];
+    const receiptId = earlier ? null : input.receiptId;
+
     let lockedThrough: string | null = null;
-    if (input.receiptId && input.lockThrough) {
+    if ((input.receiptId || input.confirmedFiled) && input.lockThrough) {
       const [company] = await tx
         .select({ lockedThrough: companies.booksLockedThrough })
         .from(companies)
@@ -93,7 +126,7 @@ export async function recordTaxSubmission(input: RecordTaxSubmissionInput): Prom
         request: redactSecrets(input.request),
         response: input.response ? redactSecrets(input.response) : null,
         httpStatus: input.httpStatus,
-        receiptId: input.receiptId,
+        receiptId,
         correlationId: input.correlationId ?? null,
         submittedByUserId: input.submittedByUserId,
         lockedThrough,
@@ -103,10 +136,22 @@ export async function recordTaxSubmission(input: RecordTaxSubmissionInput): Prom
     await tx.insert(auditLog).values({
       companyId,
       actorUserId: input.submittedByUserId,
-      action: input.receiptId ? "tax.submitted" : "tax.submission_failed",
+      action: earlier
+        ? "tax.duplicate_accepted"
+        : input.receiptId
+          ? "tax.submitted"
+          : input.confirmedFiled
+            ? "tax.confirmed_filed"
+            : "tax.submission_failed",
       entityType: "tax_submission",
       entityId: row!.id,
-      meta: { kind: input.kind, periodKey: input.periodKey, status: input.httpStatus, receiptId: input.receiptId },
+      meta: {
+        kind: input.kind,
+        periodKey: input.periodKey,
+        status: input.httpStatus,
+        receiptId: input.receiptId,
+        ...(earlier ? { earlierSubmissionId: earlier.id, earlierReceiptId: earlier.receiptId } : {}),
+      },
     });
     return row!;
   });

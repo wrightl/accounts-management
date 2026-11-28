@@ -472,7 +472,7 @@ export async function getVatSummary(
   });
 
   const note = company.vatRegistered
-    ? "Export for your accountant. Alfa does not submit to HMRC."
+    ? "Export for your accountant, or check and submit the return on the VAT returns page."
     : "Company is not marked VAT registered in Settings, but documents in this period still record VAT. Figures reflect that VAT.";
 
   return {

@@ -35,11 +35,11 @@ export default async function VatReturnsPage() {
   // The amount due is worked out for returns still to file; filed ones are HMRC's record.
   const netVat = new Map<string, number>();
   if (company.vatAccountingScheme === "standard") {
-    for (const p of periods) {
-      if (p.status === "filed") continue;
-      const r = await getVatReturn(companyId, p);
-      if (r.ok) netVat.set(p.slug, r.netVatPence);
-    }
+    const open = periods.filter((p) => p.status !== "filed");
+    const results = await Promise.all(open.map((p) => getVatReturn(companyId, p)));
+    results.forEach((r, i) => {
+      if (r.ok) netVat.set(open[i]!.slug, r.netVatPence);
+    });
   }
 
   return (

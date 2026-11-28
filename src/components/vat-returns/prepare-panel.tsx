@@ -87,7 +87,12 @@ export function PreparePanel({
           )}
           <div className="flex flex-wrap gap-2">
             {blocked ? null : (
-              <Button type="button" disabled={pending} onClick={() => run(() => prepareVatReturn(slug, note))}>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={pending}
+                onClick={() => run(() => prepareVatReturn(slug, note))}
+              >
                 {pending ? "Saving…" : prepared ? "Prepare again" : "Mark as prepared"}
               </Button>
             )}

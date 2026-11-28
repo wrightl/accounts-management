@@ -99,15 +99,34 @@ describe("recording a submission", () => {
     expect(audit!.meta).toMatchObject({ periodKey: "26A1", status: 403 });
   });
 
-  it("allows only one accepted submission per period", async () => {
-    await submission();
+  it("keeps a second accepted submission for a period in the audit log, not as a second receipt", async () => {
+    const first = await submission();
     await submission({ receiptId: null, httpStatus: 403, response: null });
-    await expect(submission()).rejects.toThrow();
+    // HMRC accepted it again (it shouldn't, but its answer must not be lost).
+    const second = await submission({
+      receiptId: "999999999999",
+      response: { formBundleNumber: "999999999999", processingDate: "2026-04-11T09:30:00Z" },
+    });
+    expect(second.receiptId).toBeNull();
+    expect(second.response).toMatchObject({ formBundleNumber: "999999999999" });
     const rows = await db.select().from(taxSubmissions).where(eq(taxSubmissions.companyId, companyId));
-    expect(rows).toHaveLength(2);
-    // The failed insert rolled back with its lock change and audit entry.
-    const submitted = await db.select().from(auditLog).where(eq(auditLog.action, "tax.submitted"));
-    expect(submitted).toHaveLength(1);
+    expect(rows).toHaveLength(3);
+    expect(rows.filter((r) => r.receiptId)).toHaveLength(1);
+    const [dup] = await db.select().from(auditLog).where(eq(auditLog.action, "tax.duplicate_accepted"));
+    expect(dup).toMatchObject({ entityId: second.id });
+    expect(dup!.meta).toMatchObject({
+      receiptId: "999999999999",
+      earlierSubmissionId: first.id,
+      earlierReceiptId: "256660290587",
+    });
+    expect(await db.select().from(auditLog).where(eq(auditLog.action, "tax.submitted"))).toHaveLength(1);
+  });
+
+  it("locks the books when HMRC already holds a return this attempt has no receipt for", async () => {
+    const row = await submission({ receiptId: null, httpStatus: 200, response: { confirmedByRetrieval: true }, confirmedFiled: true });
+    expect(row).toMatchObject({ receiptId: null, lockedThrough: "2026-03-31" });
+    expect(await lockOf(companyId)).toBe("2026-03-31");
+    expect(await db.select().from(auditLog).where(eq(auditLog.action, "tax.confirmed_filed"))).toHaveLength(1);
   });
 
   it("removes secrets from what it stores", async () => {
