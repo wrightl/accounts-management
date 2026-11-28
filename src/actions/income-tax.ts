@@ -1,0 +1,79 @@
+"use server";
+
+import { mutate } from "@/lib/mutate";
+import { HmrcApiError } from "@/lib/hmrc/client";
+import { HmrcNotConnectedError } from "@/lib/hmrc/connections";
+import { ITSA_SKIP_MESSAGES, itsaErrorMessage, linkItsaBusiness, syncItsaFromHmrc } from "@/lib/hmrc/itsa";
+import { hmrcClientContext } from "@/lib/hmrc/request-context";
+import { saveNino, saveQualifyingIncome } from "@/lib/income-tax/settings";
+
+const PATHS = ["/income-tax", "/deadlines", "/settings/hmrc"];
+const NOT_SOLE_TRADER = { ok: false as const, error: ITSA_SKIP_MESSAGES.not_sole_trader };
+
+/** Save the owner's National Insurance number (roadmap item 19). Admins only, as it decides whose tax Alfa reads. */
+export async function saveNinoAction(nino: string) {
+  return mutate(
+    "tax:connect",
+    async ({ companyId, entityType }) => {
+      if (entityType !== "sole_trader") return NOT_SOLE_TRADER;
+      const result = await saveNino(companyId, nino);
+      // The number itself stays out of the audit log.
+      return result.ok ? { ok: true } : result;
+    },
+    { paths: PATHS, audit: { action: "income_tax.nino_saved", entityType: "company" } },
+  );
+}
+
+/** Save the income given for the Making Tax Digital in-scope check. */
+export async function saveQualifyingIncomeAction(values: Record<string, string>) {
+  return mutate(
+    "tax:prepare",
+    async ({ companyId, entityType }) => {
+      if (entityType !== "sole_trader") return NOT_SOLE_TRADER;
+      return saveQualifyingIncome(companyId, values);
+    },
+    { paths: PATHS, audit: { action: "income_tax.mtd_check_saved", entityType: "company" } },
+  );
+}
+
+/** Fetch the owner's businesses and Income Tax dates from HMRC now, rather than waiting for the daily check. */
+export async function syncItsaAction() {
+  return mutate(
+    "tax:connect",
+    async ({ companyId, localUserId }) => {
+      try {
+        const result = await syncItsaFromHmrc({
+          companyId,
+          fraud: await hmrcClientContext(localUserId),
+          actorUserId: localUserId,
+        });
+        return result.ok ? { ok: true } : { ok: false, error: ITSA_SKIP_MESSAGES[result.reason] };
+      } catch (e) {
+        if (e instanceof HmrcNotConnectedError) return { ok: false, error: e.message };
+        if (e instanceof HmrcApiError) return { ok: false, error: itsaErrorMessage(e) };
+        throw e;
+      }
+    },
+    { paths: PATHS },
+  );
+}
+
+/** Choose which of the owner's self-employments these books are for, then fetch its quarterly updates. */
+export async function linkItsaBusinessAction(businessId: string) {
+  return mutate(
+    "tax:connect",
+    async ({ companyId, localUserId }) => {
+      if (!(await linkItsaBusiness(companyId, businessId))) {
+        return { ok: false, error: "HMRC doesn't list that as one of your self-employments." };
+      }
+      try {
+        await syncItsaFromHmrc({ companyId, fraud: await hmrcClientContext(localUserId), actorUserId: localUserId });
+      } catch (e) {
+        if (e instanceof HmrcApiError) return { ok: false, error: `Saved, but ${itsaErrorMessage(e)}` };
+        throw e;
+      }
+      return { ok: true };
+    },
+    { paths: PATHS, audit: { action: "income_tax.business_linked", entityType: "company", meta: { businessId } } },
+  );
+}

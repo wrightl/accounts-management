@@ -58,6 +58,8 @@ export interface NavItem {
     requiresAi?: true;
     /** Only shown to VAT registered companies. */
     requiresVat?: true;
+    /** Only shown to this kind of business. */
+    requiresEntity?: 'sole_trader' | 'limited_company';
     /** Other paths that highlight this item (e.g. pages under the Settings hub). */
     activePrefixes?: string[];
     /** Phase the section is planned for (shown as a badge in stubs). */
@@ -424,6 +426,13 @@ export const NAV_GROUPS: NavGroup[] = [
                 requiresVat: true,
             },
             {
+                href: '/income-tax',
+                label: 'Income Tax',
+                icon: 'hmrc',
+                permission: 'filing:read',
+                requiresEntity: 'sole_trader',
+            },
+            {
                 href: '/deadlines',
                 label: 'Deadlines',
                 icon: 'deadlines',
@@ -466,6 +475,7 @@ function isAvailable(item: NavItem, filter: NavFilter): boolean {
     if (!filter.permissionCheck(item.permission)) return false;
     if (item.requiresAi && !filter.aiAvailable) return false;
     if (item.requiresVat && filter.vatRegistered === false) return false;
+    if (item.requiresEntity && filter.entityType !== item.requiresEntity) return false;
     if (item.feature && !featureAppliesTo(item.feature, filter.entityType)) {
         return false;
     }

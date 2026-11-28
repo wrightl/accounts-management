@@ -20,6 +20,9 @@ import {
 } from "@/lib/onboarding/schema";
 import type { StripeCatalog } from "@/lib/billing/catalog-types";
 import { LOGO_ACCEPT } from "@/lib/company-logo-file";
+import { formatIsoDateLong, todayIsoDate } from "@/lib/dates";
+import { lastFinishedTaxYear, mtdThreshold, taxYearWords } from "@/lib/income-tax/mtd";
+import { formatGBP } from "@/lib/money";
 import {
   suggestTradingName,
   type CompaniesHouseCompany,
@@ -64,6 +67,9 @@ export function OnboardingForm({
     initialPlanChoice,
   );
   const [entityType, setEntityType] = useState<EntityChoice>(null);
+  // The Making Tax Digital check asks about the last tax year to finish.
+  const mtdYear = lastFinishedTaxYear(todayIsoDate());
+  const mtdRule = mtdThreshold(mtdYear);
   const {
     fieldErrors,
     error,
@@ -405,6 +411,28 @@ export function OnboardingForm({
             onChange={() => clearField("utr")}
           />
           <FieldError id="utr-error">{fieldErrors.utr}</FieldError>
+          <div className="mt-4">
+            <Label htmlFor="mtdIncome">
+              Income from self-employment and property in the {taxYearWords(mtdYear)} tax year, before expenses
+              (optional)
+            </Label>
+            <Input
+              id="mtdIncome"
+              name="mtdIncome"
+              inputMode="decimal"
+              placeholder="£"
+              disabled={pending}
+              aria-invalid={Boolean(fieldErrors.mtdIncome)}
+              aria-describedby={fieldErrors.mtdIncome ? "mtdIncome-error" : "mtdIncome-hint"}
+              onChange={() => clearField("mtdIncome")}
+            />
+            <p id="mtdIncome-hint" className="mt-1 text-xs text-muted">
+              {mtdRule
+                ? `Over ${formatGBP(mtdRule.thresholdPence)} means you send HMRC quarterly updates through Making Tax Digital from ${formatIsoDateLong(mtdRule.startsOn)}. Alfa adds the dates to Deadlines.`
+                : "Alfa uses this to tell you whether Making Tax Digital for Income Tax applies to you."}
+            </p>
+            <FieldError id="mtdIncome-error">{fieldErrors.mtdIncome}</FieldError>
+          </div>
         </div>
       )}
 

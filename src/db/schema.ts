@@ -286,6 +286,17 @@ export const companies = pgTable("companies", {
   accountingBasis: accountingBasisEnum("accounting_basis"),
   /** Sole trader only: the date the business started trading. */
   tradingStartedOn: date("trading_started_on"),
+  /**
+   * Sole trader only: the owner's National Insurance number, which HMRC's
+   * Income Tax APIs take (roadmap item 19). Stored as "AB123456C".
+   */
+  nino: text("nino"),
+  /**
+   * Sole trader only: income from self-employment and property, before
+   * expenses, by tax year ("2025-26" to pence), as the owner gave it for the
+   * check on when Making Tax Digital for Income Tax applies to them.
+   */
+  itsaQualifyingIncome: jsonb("itsa_qualifying_income").$type<Record<string, number>>(),
   /** Sole trader only: the member who owns the business. Null means the earliest admin. */
   ownerUserId: uuid("owner_user_id").references((): AnyPgColumn => users.id, {
     onDelete: "set null",
@@ -2338,6 +2349,8 @@ export const hmrcConnections = pgTable(
     vatObligationsSyncedAt: timestamp("vat_obligations_synced_at", { withTimezone: true }),
     /** When VAT liabilities and payments were last fetched over this connection; null until the first sync. */
     vatAccountSyncedAt: timestamp("vat_account_synced_at", { withTimezone: true }),
+    /** When Income Tax businesses and obligations were last fetched over this connection; null until the first sync. */
+    itsaSyncedAt: timestamp("itsa_synced_at", { withTimezone: true }),
   },
   (t) => [
     index("idx_hmrc_connections_company").on(t.companyId),
@@ -2701,3 +2714,73 @@ export const dataOnboarding = pgTable("data_onboarding", {
   completedAt: timestamp("completed_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+/** The kinds of income source HMRC's business details API lists. */
+export const itsaBusinessTypeEnum = pgEnum("itsa_business_type", [
+  "self-employment",
+  "uk-property",
+  "foreign-property",
+  "property-unspecified",
+]);
+
+/**
+ * The income sources HMRC holds for a sole trader (roadmap item 19, PR 1), as
+ * its business details API last listed them. Each sync replaces the company's
+ * rows for the environment. One self-employment is the business these books
+ * are for: the only one, or the one the owner picked.
+ */
+export const itsaBusinesses = pgTable(
+  "itsa_businesses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    /** HMRC's id for the income source, such as "XAIS12345678910". */
+    businessId: text("business_id").notNull(),
+    typeOfBusiness: itsaBusinessTypeEnum("type_of_business").notNull(),
+    tradingName: text("trading_name"),
+    tradingType: text("trading_type"),
+    /** This self-employment is the business these books are for. */
+    linked: boolean("linked").notNull().default(false),
+    syncedAt: timestamp("synced_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    uniqueIndex("uniq_itsa_businesses_business").on(t.companyId, t.environment, t.businessId),
+    uniqueIndex("uniq_itsa_businesses_linked")
+      .on(t.companyId, t.environment)
+      .where(sql`${t.linked}`),
+  ],
+);
+
+/** A quarterly update for one income source, or the year's final declaration. */
+export const itsaObligationKindEnum = pgEnum("itsa_obligation_kind", ["quarterly", "final_declaration"]);
+
+/**
+ * What HMRC expects from a sole trader for Income Tax (roadmap item 19, PR 1):
+ * quarterly updates for the linked self-employment, and final declarations,
+ * as HMRC's obligations API last reported them. HMRC gives these no id, so
+ * each sync replaces the company's rows for the environment.
+ */
+export const itsaObligations = pgTable(
+  "itsa_obligations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    kind: itsaObligationKindEnum("kind").notNull(),
+    /** The income source a quarterly update is for; null for a final declaration. */
+    businessId: text("business_id"),
+    periodStart: date("period_start", { mode: "string" }).notNull(),
+    periodEnd: date("period_end", { mode: "string" }).notNull(),
+    dueDate: date("due_date", { mode: "string" }).notNull(),
+    status: vatObligationStatusEnum("status").notNull(),
+    /** When HMRC received the update or declaration; null while open. */
+    receivedOn: date("received_on", { mode: "string" }),
+    syncedAt: timestamp("synced_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("idx_itsa_obligations_due").on(t.companyId, t.environment, t.dueDate)],
+);

@@ -24,6 +24,8 @@ import {
   menuAnswersFromFormData,
 } from "@/lib/menu/features";
 import { setMenuFeatures } from "@/lib/menu/queries";
+import { todayIsoDate } from "@/lib/dates";
+import { lastFinishedTaxYear } from "@/lib/income-tax/mtd";
 import type { ActionResult } from "@/actions/result";
 
 async function readSignupPlanChoice(): Promise<SignupPlanChoice | null> {
@@ -101,6 +103,11 @@ export async function completeOnboarding(
       companyNumber:
         data.entityType === "limited_company" ? data.companyNumber : null,
       utr: data.entityType === "sole_trader" ? data.utr : null,
+      // The Making Tax Digital check, against the last tax year to finish.
+      itsaQualifyingIncome:
+        data.entityType === "sole_trader" && data.mtdIncome !== null
+          ? { [lastFinishedTaxYear(todayIsoDate())]: data.mtdIncome }
+          : null,
       // A sole trader who keeps the default March year end uses the tax year, 6 April to 5 April.
       yearEndOnFifthApril:
         data.entityType === "sole_trader" && data.financialYearEndMonth === 3,

@@ -36,7 +36,7 @@ export default async function DeadlinesPage() {
     hasPermission("accounts:write"),
     hasPermission("settings:manage"),
   ]);
-  const { deadlines, settings, missingCompaniesHouse, vatObligationsSyncedAt } =
+  const { deadlines, settings, missingCompaniesHouse, vatObligationsSyncedAt, itsaSyncedAt } =
     await getDeadlines(companyId);
   const isLtd = settings.entityType === "limited_company";
   // Admins edit Companies House details; everyone else can view them.
@@ -102,10 +102,39 @@ export default async function DeadlinesPage() {
                 paying corporation tax in instalments aren&apos;t covered.
               </p>
             ) : (
-              <p>
-                Self Assessment returns and payments are due on 31 January after the tax year ends
-                on 5 April, with a second payment on account on 31 July.
-              </p>
+              <>
+                <p>
+                  Self Assessment returns and payments are due on 31 January after the tax year ends
+                  on 5 April, with a second payment on account on 31 July.
+                </p>
+                {itsaSyncedAt ? (
+                  <p>
+                    Income Tax quarterly updates and final declarations come from HMRC, last checked{" "}
+                    <DisplayDate value={itsaSyncedAt} withTime />. Each shows as done once HMRC has
+                    received it.
+                  </p>
+                ) : settings.mtdIncomeTaxFrom ? (
+                  <p>
+                    Making Tax Digital for Income Tax applies from{" "}
+                    <DisplayDate value={settings.mtdIncomeTaxFrom} />, going by the income you gave on
+                    the{" "}
+                    <Link href="/income-tax" className="underline">
+                      Income Tax
+                    </Link>{" "}
+                    page. Quarterly updates are due on 7 August, 7 November, 7 February and 7 May,
+                    and the final declaration replaces the Self Assessment return.
+                  </p>
+                ) : (
+                  <p>
+                    Check on the{" "}
+                    <Link href="/income-tax" className="underline">
+                      Income Tax
+                    </Link>{" "}
+                    page whether Making Tax Digital for Income Tax applies to you, to see its
+                    quarterly updates here.
+                  </p>
+                )}
+              </>
             )}
             {settings.vatRegistered && vatObligationsSyncedAt ? (
               <p>

@@ -3,7 +3,9 @@ import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { companies, deadlineFilings, users } from "@/db/schema";
 import { todayIsoDate } from "@/lib/dates";
+import { getStoredItsa } from "@/lib/hmrc/itsa";
 import { getStoredVatObligations } from "@/lib/hmrc/vat-obligations";
+import { checkMtdForIncomeTax } from "@/lib/income-tax/mtd";
 import { addDays } from "@/lib/ledger/corporation-tax";
 import {
   deadlineKey,
@@ -45,12 +47,14 @@ export async function getDeadlineSettings(companyId: string) {
       confirmationStatementDue: companies.confirmationStatementDue,
       companiesHouseSyncedAt: companies.companiesHouseSyncedAt,
       createdAt: companies.createdAt,
+      itsaQualifyingIncome: companies.itsaQualifyingIncome,
     })
     .from(companies)
     .where(eq(companies.id, companyId))
     .limit(1);
   if (!row) throw new Error("Company not found");
-  return row;
+  const check = row.entityType === "sole_trader" ? checkMtdForIncomeTax(row.itsaQualifyingIncome) : null;
+  return { ...row, mtdIncomeTaxFrom: check?.status === "required" ? check.startsOn : null };
 }
 
 /**
@@ -81,9 +85,12 @@ export async function getDeadlines(
     .leftJoin(users, eq(users.id, deadlineFilings.filedByUserId))
     .where(eq(deadlineFilings.companyId, companyId));
   const filed = new Map(filings.map((f) => [deadlineKey(f), f]));
-  const hmrc = settings.vatRegistered ? await getStoredVatObligations(companyId) : null;
+  const [hmrc, itsa] = await Promise.all([
+    settings.vatRegistered ? getStoredVatObligations(companyId) : null,
+    settings.entityType === "sole_trader" ? getStoredItsa(companyId) : null,
+  ]);
 
-  const deadlines: DeadlineRow[] = listDeadlines(settings, from, to, hmrc?.obligations ?? null)
+  const deadlines: DeadlineRow[] = listDeadlines(settings, from, to, hmrc?.obligations ?? null, itsa?.obligations ?? null)
     .filter((d) => d.source !== "calculated" || d.dueDate >= joined)
     .map((d) => {
       const filing = filed.get(deadlineKey(d));
@@ -111,6 +118,8 @@ export async function getDeadlines(
     deadlines,
     /** When VAT periods last came from HMRC; null when they're worked out here. */
     vatObligationsSyncedAt: hmrc?.syncedAt ?? null,
+    /** When Income Tax dates last came from HMRC; null when they're worked out here. */
+    itsaSyncedAt: itsa?.syncedAt ?? null,
     /** Ltd without any Companies House dates: the confirmation statement can't be shown. */
     missingCompaniesHouse:
       isLtd && !settings.incorporatedOn && !settings.confirmationStatementDue,
