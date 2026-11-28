@@ -20,6 +20,7 @@ import {
 import type { GenericCsvMapping } from "@/lib/bank/types";
 import type { ParsedInvoice } from "@/lib/invoices/import/parse";
 import { TAX_CODES } from "@/lib/tax-codes";
+import { VAT_ACCOUNTING_SCHEMES } from "@/lib/vat-schemes";
 
 /**
  * Currency columns shared by client documents (invoices, quotes, orders).
@@ -78,13 +79,7 @@ export const vatPenceSourceEnum = pgEnum("vat_pence_source", ["derived", "receip
 /** VAT tax codes; see src/lib/tax-codes.ts. */
 export const taxCodeEnum = pgEnum("tax_code", TAX_CODES);
 
-/**
- * How the company accounts for VAT. Alfa's VAT return (roadmap item 18)
- * supports standard accounting only; cash accounting and the Flat Rate Scheme
- * come with item 20, and until then the return refuses them.
- */
-export const VAT_ACCOUNTING_SCHEMES = ["standard", "cash", "flat_rate"] as const;
-export type VatAccountingScheme = (typeof VAT_ACCOUNTING_SCHEMES)[number];
+export { VAT_ACCOUNTING_SCHEMES, type VatAccountingScheme } from "@/lib/vat-schemes";
 export const vatAccountingSchemeEnum = pgEnum("vat_accounting_scheme", VAT_ACCOUNTING_SCHEMES);
 export const invoiceStatusEnum = pgEnum("invoice_status", [
   "draft",

@@ -558,7 +558,13 @@ export function SettingsForm({
                 name="vatAccountingScheme"
                 defaultValue={settings.vatAccountingScheme}
                 disabled={pending}
-                aria-describedby="vatAccountingScheme-hint"
+                aria-invalid={Boolean(fieldErrors.vatAccountingScheme)}
+                aria-describedby={
+                  fieldErrors.vatAccountingScheme
+                    ? "vatAccountingScheme-error vatAccountingScheme-hint"
+                    : "vatAccountingScheme-hint"
+                }
+                onChange={() => clearField("vatAccountingScheme")}
               >
                 <option value="standard">Standard accounting</option>
                 <option value="cash">Cash accounting</option>
@@ -568,6 +574,9 @@ export function SettingsForm({
                 Alfa works out VAT returns for standard accounting only, by invoice and expense
                 date. On another scheme, file your returns elsewhere for now.
               </p>
+              <FieldError id="vatAccountingScheme-error">
+                {fieldErrors.vatAccountingScheme}
+              </FieldError>
             </div>
           </div>
         ) : (
