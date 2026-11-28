@@ -140,6 +140,8 @@ export function submitErrorMessage(outcome: { status: number | null; code: strin
   if (outcome.status === null) {
     return "Alfa couldn't confirm whether HMRC received the return. Alfa will check with HMRC before it sends it again.";
   }
-  if (outcome.status >= 500) return "HMRC's service had a problem. Try again in a few minutes.";
+  if (outcome.status >= 500) {
+    return "HMRC's service had a problem, so it may or may not have the return. Try again in a few minutes: Alfa will check with HMRC before it sends it again.";
+  }
   return `HMRC refused the return: ${outcome.message}`;
 }

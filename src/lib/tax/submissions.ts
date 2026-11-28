@@ -194,7 +194,7 @@ export type BeginTaxSubmissionResult =
       ok: true;
       /** The pending row to pass to recordTaxSubmission as `submissionId`. */
       submissionId: string;
-      /** An earlier attempt got no answer, so HMRC may already have the return. */
+      /** An earlier attempt got no answer or a server error, so HMRC may already have the return. */
       earlierUnanswered: boolean;
     }
   | { ok: false; reason: "already_filed" | "in_flight" };
@@ -265,7 +265,9 @@ export async function beginTaxSubmission(input: {
         submittedAt: now,
       })
       .returning({ id: taxSubmissions.id });
-    // Any attempt HMRC never answered may have reached it.
-    return { ok: true as const, submissionId: row!.id, earlierUnanswered: attempts.some((a) => a.httpStatus === null) };
+    // An attempt HMRC never answered, or answered with a server error (5xx:
+    // HMRC may have processed it anyway), may have reached it.
+    const mayHaveReached = attempts.some((a) => a.httpStatus === null || a.httpStatus >= 500);
+    return { ok: true as const, submissionId: row!.id, earlierUnanswered: mayHaveReached };
   });
 }

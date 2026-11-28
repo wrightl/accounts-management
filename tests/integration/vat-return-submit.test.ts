@@ -298,6 +298,38 @@ describe("submitting a VAT return", () => {
     expect(obligation!.status).toBe("fulfilled");
   });
 
+  it("asks HMRC first after a server error, as HMRC may have processed the return anyway", async () => {
+    const first = await submit(vi.fn(async () => json({ code: "SERVER_ERROR", message: "Service unavailable" }, 503)) as unknown as typeof fetch);
+    expect(first).toMatchObject({ ok: false, error: expect.stringContaining("Alfa will check with HMRC") });
+    expect((await db.select().from(taxSubmissions))[0]).toMatchObject({ httpStatus: 503 });
+
+    const fetchImpl = vi.fn(async (_url: URL | string, init?: RequestInit) =>
+      init?.method === "POST"
+        ? json(RECEIPT, 201)
+        : json({
+            periodKey: "26A3",
+            vatDueSales: 0,
+            vatDueAcquisitions: 0,
+            totalVatDue: 0,
+            vatReclaimedCurrPeriod: 200,
+            netVatDue: 200,
+            totalValueSalesExVAT: 0,
+            totalValuePurchasesExVAT: 1000,
+            totalValueGoodsSuppliedExVAT: 0,
+            totalAcquisitionsExVAT: 0,
+          }),
+    );
+    expect(await submit(fetchImpl as unknown as typeof fetch)).toMatchObject({ ok: false, error: expect.stringContaining("HMRC already has") });
+    expect(fetchImpl.mock.calls.map((c) => (c[1] as RequestInit | undefined)?.method ?? "GET")).toEqual(["GET"]);
+  });
+
+  it("sends again straight away after a refusal, which HMRC didn't process", async () => {
+    await submit(vi.fn(async () => json({ code: "INVALID_REQUEST", message: "Bad" }, 400)) as unknown as typeof fetch);
+    const fetchImpl = vi.fn(async () => json(RECEIPT, 201));
+    expect(await submit(fetchImpl as unknown as typeof fetch)).toMatchObject({ ok: true });
+    expect(fetchImpl.mock.calls.map((c) => (c[1] as RequestInit | undefined)?.method)).toEqual(["POST"]);
+  });
+
   it("sends it after an unanswered attempt when HMRC doesn't have it", async () => {
     await submit(
       vi.fn(async () => {
