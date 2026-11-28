@@ -69,6 +69,8 @@ export async function linkItsaBusinessAction(businessId: string) {
       try {
         await syncItsaFromHmrc({ companyId, fraud: await hmrcClientContext(localUserId), actorUserId: localUserId });
       } catch (e) {
+        // The choice is saved either way; say why HMRC's dates didn't follow.
+        if (e instanceof HmrcNotConnectedError) return { ok: false, error: `Saved, but ${e.message}` };
         if (e instanceof HmrcApiError) return { ok: false, error: `Saved, but ${itsaErrorMessage(e)}` };
         throw e;
       }

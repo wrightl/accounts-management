@@ -453,6 +453,63 @@ describe("Income Tax in Deadlines", () => {
   });
 });
 
+describe("keeping companies apart", () => {
+  it("never reads or changes another company's Income Tax rows", async () => {
+    const other = await seedCompany(db, { name: "Bea Tiling", entityType: "sole_trader", nino: sealNino("CE654321A") });
+    const otherId = other!.id;
+    const OTHER_SE = "XBIS12345678901";
+    await db.insert(hmrcConnections).values({
+      companyId: otherId,
+      environment: "sandbox",
+      scopes: "read:vat write:vat read:self-assessment write:self-assessment",
+      accessTokenSealed: "sealed-access",
+      refreshTokenSealed: "sealed-refresh",
+      accessTokenExpiresAt: NOW,
+      grantExpiresAt: new Date("2028-06-01T00:00:00Z"),
+      itsaSyncedAt: NOW,
+    });
+    await db.insert(itsaBusinesses).values({
+      companyId: otherId,
+      environment: "sandbox",
+      businessId: OTHER_SE,
+      typeOfBusiness: "self-employment",
+      linked: true,
+      syncedAt: NOW,
+    });
+    await db.insert(itsaObligations).values({
+      companyId: otherId,
+      environment: "sandbox",
+      kind: "quarterly",
+      businessId: OTHER_SE,
+      periodStart: "2026-04-06",
+      periodEnd: "2026-10-05",
+      dueDate: "2026-11-07",
+      status: "open",
+      syncedAt: NOW,
+    });
+    const snapshot = async () => ({
+      businesses: await db.select().from(itsaBusinesses).where(eq(itsaBusinesses.companyId, otherId)),
+      obligations: await db.select().from(itsaObligations).where(eq(itsaObligations.companyId, otherId)),
+      connections: await db
+        .select({ itsaSyncedAt: hmrcConnections.itsaSyncedAt })
+        .from(hmrcConnections)
+        .where(eq(hmrcConnections.companyId, otherId)),
+    });
+    const before = await snapshot();
+
+    await connect();
+    await sync(hmrc({}).fetchImpl);
+    expect(await linkItsaBusiness(companyId, OTHER_SE)).toBe(false);
+    const stored = await getStoredItsa(companyId);
+    expect(stored?.businesses.map((b) => b.businessId)).toEqual([SE]);
+    expect(stored?.obligations.some((o) => o.businessId === OTHER_SE)).toBe(false);
+    expect(await saveNino(companyId, "JK 12 34 56 D")).toEqual({ ok: true, changed: true });
+
+    expect(await snapshot()).toEqual(before);
+    expect((await getStoredItsa(otherId))?.obligations.map((o) => o.businessId)).toEqual([OTHER_SE]);
+  });
+});
+
 describe("the daily Income Tax sync", () => {
   it("syncs sole traders whose connection covers Income Tax", async () => {
     await connect();
