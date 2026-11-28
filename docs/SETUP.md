@@ -210,6 +210,13 @@ subscribe the sandbox application to that API too and add its credentials as
 the GitHub Actions secrets `HMRC_SANDBOX_CLIENT_ID` and
 `HMRC_SANDBOX_CLIENT_SECRET`. The check is skipped when they're missing.
 
+**VAT periods.** Once a VAT registered company connects, Alfa fetches its VAT
+obligations from HMRC straight away, again every day in the daily cron, and
+when an admin clicks "Check with HMRC now" in Settings → HMRC. Deadlines then
+shows HMRC's periods and due dates in place of the calculated quarters, and a
+return HMRC has received shows as done. The company's VAT number in Settings
+must be set, as HMRC's API is keyed on it.
+
 Alfa can't send `Gov-Client-Public-Port`, because Vercel doesn't pass on the
 port the client connected from. HMRC's validator reports it as missing, and the
 CI check allows that one error. Before going live, tell HMRC why it can't be

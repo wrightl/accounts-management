@@ -36,7 +36,8 @@ export default async function DeadlinesPage() {
     hasPermission("accounts:write"),
     hasPermission("settings:manage"),
   ]);
-  const { deadlines, settings, missingCompaniesHouse } = await getDeadlines(companyId);
+  const { deadlines, settings, missingCompaniesHouse, vatObligationsSyncedAt } =
+    await getDeadlines(companyId);
   const isLtd = settings.entityType === "limited_company";
   // Admins edit Companies House details; everyone else can view them.
   const companiesHouseHref = canManage
@@ -106,9 +107,16 @@ export default async function DeadlinesPage() {
                 on 5 April, with a second payment on account on 31 July.
               </p>
             )}
-            {settings.vatRegistered ? (
+            {settings.vatRegistered && vatObligationsSyncedAt ? (
+              <p>
+                VAT return periods and due dates come from HMRC, last checked{" "}
+                <DisplayDate value={vatObligationsSyncedAt} withTime />. A return shows as done once
+                HMRC has received it.
+              </p>
+            ) : settings.vatRegistered ? (
               <p>
                 VAT returns and payments are due one month and seven days after each quarter ends.
+                Connect to HMRC in Settings to use HMRC&apos;s own periods and dates.
               </p>
             ) : null}
           </HowWorkedOut>
@@ -137,12 +145,23 @@ export default async function DeadlinesPage() {
                         {d.label}
                       </p>
                       <p className="text-sm text-muted">
-                        {[d.period, d.source === "companies_house" ? "Date from Companies House" : null]
+                        {[
+                          d.period,
+                          d.source === "companies_house"
+                            ? "Date from Companies House"
+                            : d.source === "hmrc"
+                              ? "Date from HMRC"
+                              : null,
+                        ]
                           .filter(Boolean)
                           .join(" · ")}
                       </p>
                       {d.status !== "done" ? (
                         <p className="mt-1 max-w-xl text-xs text-muted">{d.detail}</p>
+                      ) : d.filedWithHmrc && d.filedOn ? (
+                        <p className="mt-1 text-xs text-muted">
+                          HMRC received it <DisplayDate value={d.filedOn} />
+                        </p>
                       ) : d.filedOn ? (
                         <p className="mt-1 text-xs text-muted">
                           Marked done <DisplayDate value={d.filedOn} />
@@ -162,12 +181,14 @@ export default async function DeadlinesPage() {
                     </TD>
                     {canWrite ? (
                       <TD className="text-right align-top">
-                        <DeadlineDoneButton
-                          kind={d.kind}
-                          dueDate={d.dueDate}
-                          done={d.status === "done"}
-                          label={d.label}
-                        />
+                        {d.filedWithHmrc ? null : (
+                          <DeadlineDoneButton
+                            kind={d.kind}
+                            dueDate={d.dueDate}
+                            done={d.status === "done"}
+                            label={d.label}
+                          />
+                        )}
                       </TD>
                     ) : null}
                   </TR>
@@ -178,7 +199,7 @@ export default async function DeadlinesPage() {
         )}
       </section>
 
-      {settings.vatRegistered && canManage ? (
+      {settings.vatRegistered && canManage && !vatObligationsSyncedAt ? (
         <section className="mt-10 max-w-3xl">
           <h2 className="font-display text-lg font-semibold">VAT quarters</h2>
           <div className="mt-3">

@@ -2328,6 +2328,8 @@ export const hmrcConnections = pgTable(
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
     revokedByUserId: uuid("revoked_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    /** When VAT obligations were last fetched over this connection; null until the first sync. */
+    vatObligationsSyncedAt: timestamp("vat_obligations_synced_at", { withTimezone: true }),
   },
   (t) => [
     index("idx_hmrc_connections_company").on(t.companyId),
@@ -2410,6 +2412,37 @@ export const taxSubmissions = pgTable(
     uniqueIndex("uniq_tax_submissions_accepted")
       .on(t.companyId, t.environment, t.kind, t.periodKey)
       .where(sql`${t.receiptId} is not null`),
+  ],
+);
+
+export const vatObligationStatusEnum = pgEnum("vat_obligation_status", ["open", "fulfilled"]);
+
+/**
+ * The VAT return periods HMRC expects from a company (roadmap item 18), as
+ * HMRC's obligations API last reported them. Deadlines show these in place of
+ * the calculated quarters once a sync has run for the active connection.
+ */
+export const vatObligations = pgTable(
+  "vat_obligations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    /** HMRC's key for the period, sent back when the return is submitted. */
+    periodKey: text("period_key").notNull(),
+    periodStart: date("period_start", { mode: "string" }).notNull(),
+    periodEnd: date("period_end", { mode: "string" }).notNull(),
+    dueDate: date("due_date", { mode: "string" }).notNull(),
+    status: vatObligationStatusEnum("status").notNull(),
+    /** When HMRC received the return; null while open. */
+    receivedOn: date("received_on", { mode: "string" }),
+    syncedAt: timestamp("synced_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    uniqueIndex("uniq_vat_obligations_period").on(t.companyId, t.environment, t.periodKey),
+    index("idx_vat_obligations_due").on(t.companyId, t.environment, t.dueDate),
   ],
 );
 

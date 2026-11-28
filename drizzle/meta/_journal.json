@@ -736,6 +736,13 @@
       "when": 1795869278796,
       "tag": "0104_rate_limit_buckets",
       "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1795874736532,
+      "tag": "0105_vat_obligations",
+      "breakpoints": true
     }
   ]
 }
