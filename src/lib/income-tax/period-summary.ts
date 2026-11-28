@@ -136,6 +136,8 @@ export async function saveCategoryMappings(
     if (!known.has(e.category)) return { ok: false, error: `Alfa has no expense category called ${e.category}.` };
     if (!isHmrcExpenseLine(e.line)) return { ok: false, error: "Choose one of HMRC's expense lines." };
   }
+  // One row per category: if one is given twice, the last choice wins.
+  entries = [...new Map(entries.map((e) => [e.category, e])).values()];
   if (entries.length === 0) return { ok: true, count: 0 };
   await getDb().transaction(async (tx) => {
     for (const e of entries) {
