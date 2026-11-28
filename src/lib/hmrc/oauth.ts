@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import { HMRC_SCOPES, type HmrcConfig } from "@/lib/hmrc/config";
+import { HMRC_VAT_SCOPES, type HmrcConfig } from "@/lib/hmrc/config";
 
 /** What HMRC's token endpoint returns for a code exchange or a refresh. */
 export interface HmrcTokens {
@@ -8,7 +8,8 @@ export interface HmrcTokens {
   refreshToken: string;
   /** Seconds until the access token expires (HMRC issues four hours). */
   expiresIn: number;
-  scopes: string;
+  /** Space-separated scopes HMRC granted; null when the response didn't say. */
+  scopes: string | null;
 }
 
 const tokenResponse = z.object({
@@ -37,11 +38,15 @@ export class HmrcOAuthError extends Error {
 }
 
 /** The URL to send an admin to so they can grant Alfa access on HMRC's site. */
-export function hmrcAuthorizeUrl(config: HmrcConfig, state: string): string {
+export function hmrcAuthorizeUrl(
+  config: HmrcConfig,
+  state: string,
+  scopes: readonly string[] = HMRC_VAT_SCOPES,
+): string {
   const url = new URL("/oauth/authorize", config.apiBase);
   url.searchParams.set("response_type", "code");
   url.searchParams.set("client_id", config.clientId);
-  url.searchParams.set("scope", HMRC_SCOPES.join(" "));
+  url.searchParams.set("scope", scopes.join(" "));
   url.searchParams.set("state", state);
   url.searchParams.set("redirect_uri", config.redirectUri);
   return url.toString();
@@ -80,7 +85,7 @@ async function tokenRequest(
     accessToken: parsed.data.access_token,
     refreshToken: parsed.data.refresh_token,
     expiresIn: parsed.data.expires_in,
-    scopes: parsed.data.scope ?? HMRC_SCOPES.join(" "),
+    scopes: parsed.data.scope ?? null,
   };
 }
 

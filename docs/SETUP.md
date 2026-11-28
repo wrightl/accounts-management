@@ -189,14 +189,25 @@ variable below is set.
 | `HMRC_ENV` | `sandbox` until HMRC approves production access, then `production` |
 | `SECRET_BOX_KEY` | `openssl rand -base64 32`; encrypts HMRC tokens in the database. Keep it safe: tokens sealed with a lost key can't be read, and companies must connect again |
 | `HMRC_CONNECT_ENABLED` | `true` to show Settings → HMRC |
+| `HMRC_ITSA_ENABLED` | `true` once the Developer Hub application is subscribed to the Business Details (MTD) 2.0 and Obligations (MTD) 3.0 APIs, so sole traders also ask for Income Tax access. Leave it unset in production until HMRC approves Alfa for Income Tax: asking for scopes the application isn't subscribed to stops every company connecting |
 
 To rotate `SECRET_BOX_KEY`, move the current value to `SECRET_BOX_KEY_PREVIOUS`
 and set a new `SECRET_BOX_KEY`. Tokens are re-sealed with the new key as they
-are next used; remove the previous key once every connection has been used or
-reconnected.
+are next used, and sole traders' National Insurance numbers at their next
+Income Tax sync; remove the previous key once every connection has been used or
+reconnected. A number sealed with a key that is gone reads as not added, and
+the owner enters it again.
 
 In the sandbox, sign in on HMRC's site with a test user made with HMRC's Create
 Test User API, not a real Government Gateway account.
+
+For Income Tax (roadmap item 19), make an individual test user with
+`mtd-it` among its services, and enter its National Insurance number on the
+Income Tax page. In the sandbox the Business Details and Obligations APIs
+answer with HMRC's test data for any valid number; the `Gov-Test-Scenario`
+values they document (such as `OPEN` or `CUMULATIVE`) can be passed in tests.
+Companies that connected before `HMRC_ITSA_ENABLED` was set see a prompt to
+connect again, as their grant covers VAT only.
 
 **Fraud prevention headers.** Every call to HMRC carries the device and network
 details HMRC requires (`src/lib/hmrc/fraud-headers.ts`). The web app keeps them
@@ -390,6 +401,7 @@ production's. That blocks Resend and Stripe webhooks and the cron call.
 | `HMRC_CLIENT_ID`, `HMRC_CLIENT_SECRET`, `HMRC_ENV=sandbox` | the sandbox Developer Hub application (§5c) |
 | `SECRET_BOX_KEY` | its own random value, not production's (§5c) |
 | `HMRC_CONNECT_ENABLED` | `true` to try connecting on preview |
+| `HMRC_ITSA_ENABLED` | `true` to try Income Tax on preview, once the sandbox application is subscribed to the Income Tax APIs |
 
 `AI_GATEWAY_API_KEY`, `COMPANIES_HOUSE_API_KEY` and the VAPID keys can be shared
 with production. Leave `FCM_*` unset unless you test mobile push.

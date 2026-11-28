@@ -11,11 +11,27 @@ const API_BASE: Record<HmrcEnvironment, string> = {
   production: "https://api.service.hmrc.gov.uk",
 };
 
+/** Scopes for VAT, which every company asks for when it connects. */
+export const HMRC_VAT_SCOPES = ["read:vat", "write:vat"] as const;
+
+/** Scopes for Income Tax (roadmap item 19), which sole traders ask for as well. */
+export const HMRC_ITSA_SCOPES = ["read:self-assessment", "write:self-assessment"] as const;
+
 /**
- * Scopes asked for when a company connects. VAT only for now; Income Tax
- * (item 19) adds its scopes and asks the company to connect again.
+ * The scopes a company asks for when it connects. Sole traders ask for Income
+ * Tax too once it is switched on here; a company connected before then has to
+ * connect again (see {@link missingHmrcScopes}).
  */
-export const HMRC_SCOPES = ["read:vat", "write:vat"] as const;
+export function hmrcScopesFor(entityType: string | null | undefined): string[] {
+  return entityType === "sole_trader" && hmrcItsaEnabled()
+    ? [...HMRC_VAT_SCOPES, ...HMRC_ITSA_SCOPES]
+    : [...HMRC_VAT_SCOPES];
+}
+
+/** The scopes a company should have that its connection wasn't granted. */
+export function missingHmrcScopes(entityType: string | null | undefined, granted: readonly string[]): string[] {
+  return hmrcScopesFor(entityType).filter((s) => !granted.includes(s));
+}
 
 /** HMRC refresh tokens last 18 months from when the company granted access. */
 export const HMRC_GRANT_MONTHS = 18;
@@ -53,6 +69,16 @@ export function hmrcConnectEnabled(): boolean {
     Boolean(env.HMRC_CLIENT_SECRET) &&
     secretBoxConfigured()
   );
+}
+
+/**
+ * Whether Making Tax Digital for Income Tax is switched on here. It has its
+ * own switch because HMRC approves software for VAT and Income Tax separately:
+ * asking for scopes the HMRC application isn't subscribed to would stop every
+ * company connecting, VAT included.
+ */
+export function hmrcItsaEnabled(): boolean {
+  return hmrcConnectEnabled() && serverEnv().HMRC_ITSA_ENABLED === "true";
 }
 
 export class HmrcNotConfiguredError extends Error {

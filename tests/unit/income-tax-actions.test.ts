@@ -1,0 +1,90 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { can, type Permission, type Role } from "@/lib/roles";
+
+const state = vi.hoisted(() => ({ role: "admin" as string, entityType: "sole_trader" as string }));
+const lib = vi.hoisted(() => ({
+  saveNino: vi.fn(async () => ({ ok: true as const, changed: true })),
+  saveQualifyingIncome: vi.fn(async () => ({ ok: true as const })),
+  syncItsaFromHmrc: vi.fn(async () => ({ ok: true as const })),
+  linkItsaBusiness: vi.fn(async () => true),
+}));
+
+vi.mock("server-only", () => ({}));
+// Runs the action as `state.role`, refusing it as mutate does when the role lacks the permission.
+vi.mock("@/lib/mutate", () => ({
+  mutate: vi.fn(async (permission: Permission, fn: (ctx: object) => unknown) =>
+    can(state.role as Role, permission)
+      ? fn({ companyId: "company-1", localUserId: "user-1", entityType: state.entityType })
+      : { ok: false, error: "You do not have permission to do that." },
+  ),
+}));
+vi.mock("@/lib/income-tax/settings", () => ({ saveNino: lib.saveNino, saveQualifyingIncome: lib.saveQualifyingIncome }));
+vi.mock("@/lib/hmrc/request-context", () => ({ hmrcClientContext: vi.fn(async () => ({})) }));
+vi.mock("@/lib/hmrc/itsa", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/hmrc/itsa")>("@/lib/hmrc/itsa");
+  return { ...actual, syncItsaFromHmrc: lib.syncItsaFromHmrc, linkItsaBusiness: lib.linkItsaBusiness };
+});
+vi.mock("@/lib/hmrc/connections", () => ({
+  HmrcNotConnectedError: class HmrcNotConnectedError extends Error {
+    constructor() {
+      super("This company isn't connected to HMRC.");
+    }
+  },
+}));
+
+const { linkItsaBusinessAction, saveNinoAction, saveQualifyingIncomeAction, syncItsaAction } = await import(
+  "@/actions/income-tax"
+);
+const { HmrcNotConnectedError } = await import("@/lib/hmrc/connections");
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  state.role = "admin";
+  state.entityType = "sole_trader";
+});
+
+describe("Income Tax actions", () => {
+  it("only lets admins change the number, check with HMRC or choose the business", async () => {
+    for (const role of ["user", "accountant", "pending"]) {
+      state.role = role;
+      expect(await saveNinoAction("AB 12 34 56 C")).toMatchObject({ ok: false });
+      expect(await syncItsaAction()).toMatchObject({ ok: false });
+      expect(await linkItsaBusinessAction("XAIS12345678910")).toMatchObject({ ok: false });
+    }
+    expect(lib.saveNino).not.toHaveBeenCalled();
+    expect(lib.syncItsaFromHmrc).not.toHaveBeenCalled();
+    expect(lib.linkItsaBusiness).not.toHaveBeenCalled();
+  });
+
+  it("lets anyone who prepares returns fill in the in-scope check", async () => {
+    state.role = "accountant";
+    expect(await saveQualifyingIncomeAction({ "2025-26": "35,000" })).toEqual({ ok: true });
+    state.role = "pending";
+    expect(await saveQualifyingIncomeAction({ "2025-26": "35,000" })).toMatchObject({ ok: false });
+    expect(lib.saveQualifyingIncome).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a limited company", async () => {
+    state.entityType = "limited_company";
+    expect(await saveNinoAction("AB 12 34 56 C")).toMatchObject({ ok: false });
+    expect(await saveQualifyingIncomeAction({})).toMatchObject({ ok: false });
+    expect(lib.saveNino).not.toHaveBeenCalled();
+  });
+
+  it("says when the choice was saved but HMRC's dates weren't fetched", async () => {
+    lib.syncItsaFromHmrc.mockResolvedValueOnce({ ok: false, reason: "missing_scopes" } as never);
+    expect(await linkItsaBusinessAction("XAIS12345678910")).toEqual({
+      ok: false,
+      error: "Saved, but Connect to HMRC again so Alfa can see your Income Tax.",
+    });
+  });
+
+  it("keeps the chosen business when the connection has gone, and says so", async () => {
+    lib.syncItsaFromHmrc.mockRejectedValueOnce(new HmrcNotConnectedError());
+    expect(await linkItsaBusinessAction("XAIS12345678910")).toEqual({
+      ok: false,
+      error: "Saved, but This company isn't connected to HMRC.",
+    });
+    expect(lib.linkItsaBusiness).toHaveBeenCalledWith("company-1", "XAIS12345678910");
+  });
+});

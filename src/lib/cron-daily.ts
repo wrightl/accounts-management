@@ -20,6 +20,7 @@ export async function runDailyCron() {
   let notifications: Record<string, unknown> = { skipped: "no database" };
   let weeklyClose: Record<string, unknown> = { skipped: "no database" };
   let vatObligations: Record<string, unknown> = { skipped: "no database" };
+  let incomeTax: Record<string, unknown> = { skipped: "no database" };
 
   if (process.env.DATABASE_URL) {
     const queued = await enqueueOverdueReminders();
@@ -32,9 +33,10 @@ export async function runDailyCron() {
     abandonedImports = await purgeAbandonedImports();
     const { processBillingLifecycleEmails } = await import("@/lib/billing/emails");
     billingEmails = await processBillingLifecycleEmails();
-    // Before the notification scanners, so deadline reminders use HMRC's VAT periods.
-    const { syncAllVatObligations } = await import("@/lib/hmrc/vat-obligations-cron");
+    // Before the notification scanners, so deadline reminders use HMRC's VAT and Income Tax dates.
+    const { syncAllItsa, syncAllVatObligations } = await import("@/lib/hmrc/vat-obligations-cron");
     vatObligations = await syncAllVatObligations();
+    incomeTax = await syncAllItsa();
     const { runNotificationScanners } = await import("@/lib/notifications");
     notifications = await runNotificationScanners();
     const { sendWeeklyCloseDigests } = await import("@/lib/close/digest");
@@ -52,5 +54,6 @@ export async function runDailyCron() {
     notifications,
     weeklyClose,
     vatObligations,
+    incomeTax,
   };
 }

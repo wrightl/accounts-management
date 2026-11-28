@@ -32,7 +32,7 @@ const CORE_LABELS = [
 describe("flattenNavItems", () => {
   it("returns all items across groups in order", () => {
     const flat = flattenNavItems(NAV_GROUPS);
-    expect(flat).toHaveLength(25);
+    expect(flat).toHaveLength(26);
     expect(flat[0]?.label).toBe("Overview");
     expect(flat[flat.length - 1]?.label).toBe("Settings");
     expect(flat.map((item) => item.href)).toContain("/deadlines");
@@ -127,8 +127,9 @@ describe("filterNavGroups", () => {
       entityType: "sole_trader",
     });
     const labels = flattenNavItems(groups).map((i) => i.label);
-    expect(labels).toHaveLength(20);
+    expect(labels).toHaveLength(21);
     expect(labels).not.toContain("Dividends");
+    expect(labels).toContain("Income Tax");
     expect(groups.map((g) => g.id)).not.toContain("payingYourself");
   });
 

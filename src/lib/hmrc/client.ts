@@ -26,6 +26,11 @@ export interface HmrcRequest {
   method?: "GET" | "POST" | "PUT" | "DELETE";
   /** Path on HMRC's API host, e.g. "/organisations/vat/123456789/obligations". */
   path: string;
+  /**
+   * The path as the audit log records it, when `path` holds something that
+   * shouldn't be kept there, such as a National Insurance number.
+   */
+  auditPath?: string;
   query?: Record<string, string>;
   body?: unknown;
   /** API version for the Accept header; most HMRC APIs are 1.0. */
@@ -102,7 +107,7 @@ export async function hmrcCall<T = unknown>(
     entityId: connectionId,
     meta: {
       method,
-      path: request.path,
+      path: request.auditPath ?? request.path,
       status: response?.status ?? null,
       connectionMethod: request.fraud.method,
     },

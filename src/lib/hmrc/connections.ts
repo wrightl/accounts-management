@@ -2,10 +2,17 @@ import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { and, eq, gt, isNull, lt } from "drizzle-orm";
 import { getDb } from "@/db";
-import { hmrcConnections, hmrcOauthStates } from "@/db/schema";
+import { companies, hmrcConnections, hmrcOauthStates } from "@/db/schema";
 import { writeAudit } from "@/lib/audit";
 import { needsReseal, open, seal } from "@/lib/crypto/secret-box";
-import { HMRC_GRANT_MONTHS, hmrcConfig, hmrcEnvironment, type HmrcEnvironment } from "@/lib/hmrc/config";
+import {
+  HMRC_GRANT_MONTHS,
+  HMRC_VAT_SCOPES,
+  hmrcConfig,
+  hmrcEnvironment,
+  hmrcScopesFor,
+  type HmrcEnvironment,
+} from "@/lib/hmrc/config";
 import {
   exchangeHmrcCode,
   hmrcAuthorizeUrl,
@@ -27,6 +34,16 @@ function addMonths(date: Date, months: number): Date {
   const next = new Date(date);
   next.setUTCMonth(next.getUTCMonth() + months);
   return next;
+}
+
+/** The scopes this company asks HMRC for: sole traders ask for Income Tax as well as VAT. */
+async function scopesForCompany(companyId: string): Promise<string[]> {
+  const [company] = await getDb()
+    .select({ entityType: companies.entityType })
+    .from(companies)
+    .where(eq(companies.id, companyId))
+    .limit(1);
+  return hmrcScopesFor(company?.entityType);
 }
 
 /** What the settings page shows about a company's HMRC connection. */
@@ -93,7 +110,7 @@ export async function startHmrcConnect(params: { companyId: string; userId: stri
     stateHash: hashState(state),
     expiresAt: new Date(now.getTime() + STATE_TTL_MS),
   });
-  return hmrcAuthorizeUrl(config, state);
+  return hmrcAuthorizeUrl(config, state, await scopesForCompany(params.companyId));
 }
 
 export class HmrcConnectError extends Error {
@@ -138,6 +155,9 @@ export async function completeHmrcConnect(params: {
   }
 
   const tokens = await exchangeHmrcCode(config, params.code, params.fetchImpl);
+  // Only what HMRC says it granted counts. Without that, assume VAT, which every
+  // connection has always had; a missing Income Tax scope then asks for a reconnect.
+  const grantedScopes = tokens.scopes ?? HMRC_VAT_SCOPES.join(" ");
   const connectionId = await db.transaction(async (tx) => {
     await tx
       .update(hmrcConnections)
@@ -154,7 +174,7 @@ export async function completeHmrcConnect(params: {
       .values({
         companyId: params.companyId,
         environment: config.environment,
-        scopes: tokens.scopes,
+        scopes: grantedScopes,
         accessTokenSealed: seal(tokens.accessToken),
         refreshTokenSealed: seal(tokens.refreshToken),
         accessTokenExpiresAt: new Date(now.getTime() + tokens.expiresIn * 1000),
@@ -172,7 +192,7 @@ export async function completeHmrcConnect(params: {
     action: "hmrc.connect",
     entityType: "hmrc_connection",
     entityId: connectionId,
-    meta: { environment: config.environment, scopes: tokens.scopes },
+    meta: { environment: config.environment, scopes: grantedScopes },
   });
 }
 
@@ -290,7 +310,7 @@ export async function getHmrcAccessToken(
         accessTokenSealed: seal(tokens.accessToken),
         refreshTokenSealed: seal(tokens.refreshToken),
         accessTokenExpiresAt: new Date(now.getTime() + tokens.expiresIn * 1000),
-        scopes: tokens.scopes,
+        scopes: tokens.scopes ?? row.scopes,
         lastRefreshedAt: now,
         lastUsedAt: now,
       })

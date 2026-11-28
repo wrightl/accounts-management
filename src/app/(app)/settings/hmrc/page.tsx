@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { guardTenantPage } from "@/lib/auth";
-import { hmrcConnectEnabled } from "@/lib/hmrc/config";
+import { hmrcConnectEnabled, hmrcItsaEnabled, missingHmrcScopes } from "@/lib/hmrc/config";
 import { getHmrcConnectionStatus } from "@/lib/hmrc/connections";
 import { getStoredVatObligations } from "@/lib/hmrc/vat-obligations";
 import { getCompanySettings } from "@/lib/settings/queries";
@@ -44,6 +44,10 @@ export default async function HmrcSettingsPage({
         vatRegistered={company.vatRegistered}
         vatSyncedAt={stored?.syncedAt.toISOString() ?? null}
         openVatPeriods={openPeriods}
+        incomeTax={company.entityType === "sole_trader" && hmrcItsaEnabled()}
+        needsIncomeTaxReconnect={
+          status.connected && missingHmrcScopes(company.entityType, status.scopes).length > 0
+        }
       />
     </div>
   );

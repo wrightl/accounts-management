@@ -34,6 +34,8 @@ export function HmrcConnectionPanel({
   vatRegistered,
   vatSyncedAt,
   openVatPeriods,
+  incomeTax = false,
+  needsIncomeTaxReconnect = false,
 }: {
   environment: "sandbox" | "production";
   connected: boolean;
@@ -47,6 +49,10 @@ export function HmrcConnectionPanel({
   /** When VAT periods were last fetched over this connection; null if never. */
   vatSyncedAt: string | null;
   openVatPeriods: Array<{ periodStart: string; periodEnd: string; dueDate: string }>;
+  /** A sole trader here asks HMRC for Income Tax as well as VAT. */
+  incomeTax?: boolean;
+  /** Connected before Income Tax was switched on, so HMRC hasn't granted it yet. */
+  needsIncomeTaxReconnect?: boolean;
 }) {
   const router = useRouter();
   const { confirm } = useAlert();
@@ -94,6 +100,12 @@ export function HmrcConnectionPanel({
   return (
     <div className="max-w-2xl space-y-4">
       {outcome ? <Callout tone={OUTCOME_COPY[outcome].tone}>{OUTCOME_COPY[outcome].text}</Callout> : null}
+      {needsIncomeTaxReconnect ? (
+        <Callout tone="warning">
+          Alfa can now do Making Tax Digital for Income Tax. Connect again and agree to let Alfa see your Income Tax as
+          well as your VAT.
+        </Callout>
+      ) : null}
       {environment === "sandbox" ? (
         <Callout tone="info">
           This server uses HMRC&apos;s sandbox. Sign in on HMRC&apos;s site with a sandbox test user, not a real
@@ -123,7 +135,7 @@ export function HmrcConnectionPanel({
           ) : (
             <p className="mt-1 text-sm text-muted">
               You&apos;ll sign in on HMRC&apos;s site with your Government Gateway account and agree to let Alfa see and
-              file your VAT returns. Alfa never sees your HMRC password, and nothing is sent to HMRC until you choose
+              file your {incomeTax ? "VAT returns and Income Tax updates" : "VAT returns"}. Alfa never sees your HMRC password, and nothing is sent to HMRC until you choose
               to submit a return.
             </p>
           )}
