@@ -85,6 +85,21 @@ outside the repo; once done, add the listed secrets to the Cursor agent
 - `CRON_SECRET` — same value as Vercel Production
 - `APP_URL` — `https://alfa.dotanddashconsulting.com` (no trailing slash) Workflow: `.github/workflows/cron-inbound-email.yml`.
 
+## 4c. Client IP header (assistant rate limits)
+
+The AI assistant endpoint `/api/mcp` limits failed tokens per IP (see
+`src/lib/rate-limit.ts`). It takes the caller's IP from the first entry in
+`X-Forwarded-For`, then `X-Real-IP`. That's only safe when the host's proxy
+**overwrites** the header. If it adds to the end of what the client sent, a
+client can pick its own IP and get around the limit.
+
+- **Vercel:** overwrites `X-Forwarded-For`, so there's nothing to set.
+- **Any other host:** before going live, check what its proxy does.
+  - If it puts the client's IP in a header of its own, set `CLIENT_IP_HEADER`
+    to that header's name, for example `CF-Connecting-IP` on Cloudflare.
+  - If it only adds to `X-Forwarded-For`, make the outermost proxy overwrite
+    the header, or set `CLIENT_IP_HEADER` to a header the proxy sets itself.
+
 ## 5. Email — Resend **(you)**
 
 1. Create a Resend account/API key → set `RESEND_API_KEY` and `EMAIL_PROVIDER=resend`.
@@ -344,6 +359,7 @@ hand or from a GitHub Actions `preview` environment.
 - [ ] `EMAIL_PROVIDER=resend` + verified domain + `RESEND_*` (`console` is rejected in production)
 - [ ] `CRON_SECRET` set; Vercel cron firing; GH secrets `CRON_SECRET` + `APP_URL`
 - [ ] Resend webhook → production `/api/webhooks/resend`
+- [ ] Off Vercel only: the proxy overwrites `X-Forwarded-For`, or `CLIENT_IP_HEADER` is set (section 4c)
 - [ ] First Production deploy applied data migration `0001_platform_admin` (Clerk invite received)
 - [ ] Remove unused `ALLOW_PROD_SEED` from Vercel if it was set for the old CLI seed
 - [ ] `/platform` health all green
