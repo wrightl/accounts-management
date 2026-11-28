@@ -353,6 +353,39 @@ describe("the National Insurance number and the in-scope check", () => {
     expect(await db.select().from(itsaObligations).where(eq(itsaObligations.companyId, companyId))).toEqual([]);
   });
 
+  it("forgets HMRC's data in every environment when the number changes", async () => {
+    await connect();
+    await sync(hmrc({}).fetchImpl);
+    // The same company connected in production too, with its own synced data.
+    await db.insert(hmrcConnections).values({
+      companyId,
+      environment: "production",
+      scopes: "read:vat write:vat read:self-assessment write:self-assessment",
+      accessTokenSealed: "sealed-access",
+      refreshTokenSealed: "sealed-refresh",
+      accessTokenExpiresAt: NOW,
+      grantExpiresAt: new Date("2028-06-01T00:00:00Z"),
+      itsaSyncedAt: NOW,
+    });
+    await db.insert(itsaObligations).values({
+      companyId,
+      environment: "production",
+      kind: "final_declaration",
+      periodStart: "2025-04-06",
+      periodEnd: "2026-04-05",
+      dueDate: "2027-01-31",
+      status: "open",
+      syncedAt: NOW,
+    });
+    expect(await saveNino(companyId, "CE 65 43 21 A")).toEqual({ ok: true, changed: true });
+    const connections = await db
+      .select({ environment: hmrcConnections.environment, itsaSyncedAt: hmrcConnections.itsaSyncedAt })
+      .from(hmrcConnections)
+      .where(eq(hmrcConnections.companyId, companyId));
+    expect(connections.map((c) => c.itsaSyncedAt)).toEqual([null, null]);
+    expect(await db.select().from(itsaObligations).where(eq(itsaObligations.companyId, companyId))).toEqual([]);
+  });
+
   it("stores the income given and Deadlines shows the quarterly updates it implies", async () => {
     expect(await saveQualifyingIncome(companyId, { "2025-26": "abc" })).toMatchObject({ ok: false });
     expect(await saveQualifyingIncome(companyId, { "2024-25": "", "2025-26": "35,000", "2019-20": "1" })).toEqual({

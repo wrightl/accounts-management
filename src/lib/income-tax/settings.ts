@@ -2,7 +2,6 @@ import "server-only";
 import { and, eq, isNull } from "drizzle-orm";
 import { getDb } from "@/db";
 import { companies, hmrcConnections, itsaBusinesses, itsaObligations } from "@/db/schema";
-import { hmrcEnvironment } from "@/lib/hmrc/config";
 import { isValidNino, mtdThreshold, normaliseNino, poundsInputToPence } from "@/lib/income-tax/mtd";
 
 export interface IncomeTaxSettings {
@@ -50,16 +49,11 @@ export async function saveNino(companyId: string, value: string): Promise<SaveRe
     await tx.update(companies).set({ nino }).where(eq(companies.id, companyId));
     await tx.delete(itsaBusinesses).where(eq(itsaBusinesses.companyId, companyId));
     await tx.delete(itsaObligations).where(eq(itsaObligations.companyId, companyId));
+    // Every environment: the old number's data is gone from all of them.
     await tx
       .update(hmrcConnections)
       .set({ itsaSyncedAt: null })
-      .where(
-        and(
-          eq(hmrcConnections.companyId, companyId),
-          eq(hmrcConnections.environment, hmrcEnvironment()),
-          isNull(hmrcConnections.revokedAt),
-        ),
-      );
+      .where(and(eq(hmrcConnections.companyId, companyId), isNull(hmrcConnections.revokedAt)));
     return { ok: true, changed: true };
   });
 }
