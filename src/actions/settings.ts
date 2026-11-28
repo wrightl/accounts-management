@@ -42,6 +42,7 @@ export async function updateCompany(formData: FormData): Promise<ActionResult> {
         legalName: rest.legalName,
         vatRegistered: rest.vatRegistered,
         vatNumber: rest.vatRegistered ? rest.vatNumber : null,
+        vatAccountingScheme: rest.vatAccountingScheme,
         defaultVatRate: rest.defaultVatRate,
         addressLines: rest.addressLines,
         email: rest.email,

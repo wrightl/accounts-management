@@ -8,6 +8,33 @@ import { seedCompany } from "@/lib/test/seed-company";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/email", () => ({ sendEmail: vi.fn(async () => ({ id: "email_1" })) }));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+const session = vi.hoisted(() => ({ companyId: "", localUserId: "" }));
+// The action's permission and company checks are covered elsewhere; run it as the admin.
+vi.mock("@/lib/mutate", () => ({
+  mutate: vi.fn(async (_perm: string, fn: (ctx: { companyId: string; localUserId: string }) => unknown) =>
+    fn({ companyId: session.companyId, localUserId: session.localUserId }),
+  ),
+}));
+vi.mock("@/lib/hmrc/request-context", () => ({
+  hmrcClientContext: vi.fn(async () => ({ ...BATCH_FOR_MOCK, method: "WEB_APP_VIA_SERVER", web: null, publicIp: null, publicPort: null, publicIpAt: new Date(), multiFactor: [], userId: null })),
+  hmrcBatchContext: vi.fn(({ companyId }: { companyId: string }) => ({ ...BATCH_FOR_MOCK, companyId })),
+}));
+const BATCH_FOR_MOCK = vi.hoisted(() => ({
+  method: "BATCH_PROCESS_DIRECT" as const,
+  userId: null,
+  companyId: "",
+  osUser: "test",
+  deviceId: "beec798b-b366-47fa-b1f8-92cede14a1ce",
+  localIps: [],
+  localIpsAt: new Date(),
+  macAddresses: [],
+  utcOffsetMinutes: 0,
+  osFamily: "Linux",
+  osVersion: "6.1.0",
+  deviceManufacturer: null,
+  deviceModel: null,
+}));
 
 const ENV = {
   HMRC_CLIENT_ID: "client-id",
@@ -24,6 +51,9 @@ const { HmrcApiError } = await import("@/lib/hmrc/client");
 const { getStoredVatObligations, syncVatObligations, vrnFromVatNumber, companiesToSyncVatObligations } =
   await import("@/lib/hmrc/vat-obligations");
 const { getDeadlines } = await import("@/lib/deadlines/queries");
+const { setDeadlineDone } = await import("@/lib/deadlines/filings");
+const { syncAllVatObligations } = await import("@/lib/hmrc/vat-obligations-cron");
+const { syncVatObligationsAction } = await import("@/actions/hmrc");
 
 let ctx: Awaited<ReturnType<typeof createTestDb>>;
 let db: TestDatabase;
@@ -113,6 +143,8 @@ beforeEach(async () => {
     .values({ companyId, clerkUserId: "user_admin", email: "admin@example.com", name: "Ada", role: "admin" })
     .returning();
   adminId = admin!.id;
+  session.companyId = companyId;
+  session.localUserId = adminId;
 });
 
 afterEach(async () => {
@@ -239,5 +271,114 @@ describe("Deadlines with HMRC's VAT periods", () => {
     await db.update(hmrcConnections).set({ revokedAt: NOW, accessTokenSealed: null, refreshTokenSealed: null });
     const { deadlines } = await getDeadlines(companyId, "2026-12-01");
     expect(deadlines.filter((d) => d.kind === "vat_return").every((d) => d.source === "calculated")).toBe(true);
+  });
+});
+
+describe("marking HMRC's VAT returns", () => {
+  it("won't put a return HMRC has received back on the list", async () => {
+    await connect();
+    await sync(vi.fn(async () => json({ obligations: [Q3, Q4] })) as unknown as typeof fetch);
+    const ctx = { companyId, localUserId: adminId };
+    expect(await setDeadlineDone(ctx, "vat_return", "2026-11-07", false)).toEqual({
+      ok: false,
+      error: "HMRC has received this VAT return, so it stays done.",
+    });
+    // An open one can still be marked and unmarked by hand.
+    expect(await setDeadlineDone(ctx, "vat_return", "2027-02-07", true)).toEqual({ ok: true });
+    expect(await setDeadlineDone(ctx, "vat_return", "2027-02-07", false)).toEqual({ ok: true });
+  });
+});
+
+describe("Check with HMRC now", () => {
+  it("syncs as the person who asked", async () => {
+    await connect();
+    vi.stubGlobal("fetch", vi.fn(async () => json({ obligations: [Q4] })));
+    try {
+      expect(await syncVatObligationsAction()).toEqual({ ok: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect((await getStoredVatObligations(companyId))?.obligations.map((o) => o.periodKey)).toEqual(["26A4"]);
+    const [audit] = await db.select().from(auditLog).where(eq(auditLog.action, "hmrc.api"));
+    expect(audit!.actorUserId).toBe(adminId);
+  });
+
+  it("explains what is missing rather than calling HMRC", async () => {
+    await connect();
+    await db.update(companies).set({ vatNumber: null }).where(eq(companies.id, companyId));
+    expect(await syncVatObligationsAction()).toEqual({ ok: false, error: "Add the company's VAT number in Settings first." });
+  });
+
+  it("says so when the company isn't connected", async () => {
+    expect(await syncVatObligationsAction()).toMatchObject({ ok: false, error: expect.stringContaining("isn't connected to HMRC") });
+  });
+
+  it("passes on what HMRC said", async () => {
+    await connect();
+    vi.stubGlobal("fetch", vi.fn(async () => json({ code: "INVALID_VRN", message: "Invalid VRN" }, 400)));
+    try {
+      expect(await syncVatObligationsAction()).toEqual({ ok: false, error: "HMRC said: Invalid VRN" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("the daily sync", () => {
+  async function connectCompanies(n: number) {
+    const ids: string[] = [companyId];
+    await connect();
+    for (let i = 1; i < n; i++) {
+      const c = await seedCompany(db, { name: `Co ${i}`, vatRegistered: true, vatNumber: "GB123456789" });
+      await db.insert(hmrcConnections).values({
+        companyId: c!.id,
+        environment: "sandbox",
+        scopes: "read:vat write:vat",
+        accessTokenSealed: "sealed",
+        refreshTokenSealed: "sealed",
+        accessTokenExpiresAt: NOW,
+        grantExpiresAt: new Date("2028-06-01T00:00:00Z"),
+      });
+      ids.push(c!.id);
+    }
+    return ids;
+  }
+
+  it("syncs a few companies at a time as scheduled work", async () => {
+    await connectCompanies(6);
+    let running = 0;
+    let most = 0;
+    const seen: string[] = [];
+    const syncOne = vi.fn(async (p: { companyId: string; fraud: { method: string } }) => {
+      running++;
+      most = Math.max(most, running);
+      seen.push(p.fraud.method);
+      await new Promise((r) => setTimeout(r, 5));
+      running--;
+      return { ok: true as const, count: 0, from: "", to: "" };
+    });
+    const result = await syncAllVatObligations({ now: NOW, concurrency: 2, syncOne: syncOne as never });
+    expect(result).toEqual({ companies: 6, synced: 6, skipped: 0, failed: 0, deferred: 0 });
+    expect(most).toBe(2);
+    expect(new Set(seen)).toEqual(new Set(["BATCH_PROCESS_DIRECT"]));
+  });
+
+  it("stops starting companies once its time is up, and counts a failure without stopping", async () => {
+    await connectCompanies(5);
+    let t = 0;
+    let calls = 0;
+    // Each company takes 40ms on the test clock; the second one fails.
+    const syncOne = vi.fn(async () => {
+      t += 40;
+      if (++calls === 2) throw new Error("HMRC down");
+      return { ok: true as const, count: 0, from: "", to: "" };
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const result = await syncAllVatObligations({ now: NOW, concurrency: 1, budgetMs: 100, clock: () => t, syncOne: syncOne as never });
+      expect(result).toEqual({ companies: 5, synced: 2, skipped: 0, failed: 1, deferred: 2 });
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

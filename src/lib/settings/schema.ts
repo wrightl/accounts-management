@@ -43,6 +43,7 @@ export const companySettingsFieldsSchema = z
       .optional()
       .transform((v) => v === "on" || v === "true" || v === "1"),
     vatNumber: z.string().optional().or(z.literal("")),
+    vatAccountingScheme: z.enum(["standard", "cash", "flat_rate"]).catch("standard"),
     defaultVatRate: z.coerce
       .number({ error: "Enter a VAT rate between 0 and 100" })
       .int("Enter a whole-number VAT rate")
@@ -236,6 +237,7 @@ export function companySettingsRawFromFormData(formData: FormData): Record<strin
     utr: formData.get("utr") ?? "",
     vatRegistered: formData.get("vatRegistered") ?? "",
     vatNumber: formData.get("vatNumber") ?? "",
+    vatAccountingScheme: formData.get("vatAccountingScheme") ?? "standard",
     defaultVatRate: formData.get("defaultVatRate") ?? "20",
     addressLines: formData.get("addressLines") ?? "",
     email: formData.get("email") ?? "",
