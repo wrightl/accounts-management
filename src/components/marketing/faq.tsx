@@ -1,11 +1,11 @@
 const FAQS = [
   {
     q: "Is this full accounting software?",
-    a: "It replaces the spreadsheets and folders you use day to day: quotes, invoices, credit notes, expenses, bank CSV matching and reports. It also forecasts cash, shows project margins, keeps track of your filing deadlines and, for limited companies, tracks director's loans and what's safe to pay yourself. Your accountant still files returns and handles Companies House.",
+    a: "It replaces the spreadsheets and folders you use day to day: quotes, invoices, credit notes, expenses, bank CSV matching and reports. It also forecasts cash, shows project margins, keeps track of your filing deadlines and, for limited companies, tracks director's loans and what's safe to pay yourself. Alfa files VAT returns and Income Tax updates with HMRC; your accountant still files company accounts and corporation tax and handles Companies House.",
   },
   {
     q: "Do you support VAT or Making Tax Digital?",
-    a: "If you are VAT-registered you can set rates and export a period VAT CSV for your accountant. We do not submit to HMRC or claim Making Tax Digital filing.",
+    a: "Yes. Alfa works out your VAT return from the books and submits it to HMRC under Making Tax Digital, and sole traders can send their quarterly Income Tax updates and final declaration. An admin submits; your accountant can prepare. You can still export a period VAT CSV if your accountant prefers to file.",
   },
   {
     q: "Is there a live bank feed?",

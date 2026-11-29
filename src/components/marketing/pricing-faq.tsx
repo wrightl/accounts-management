@@ -12,12 +12,12 @@ export function PricingFaq({
     {
       id: "replace_accountant",
       q: "Does this replace my accountant?",
-      a: "No. We replace the spreadsheets and folders you use week to week. Your accountant still files returns and handles Companies House. Invite them read-only and hand them an accountant pack when they need the numbers.",
+      a: "No. We replace the spreadsheets and folders you use week to week. Alfa files VAT returns and Income Tax updates; your accountant still files company accounts and corporation tax and handles Companies House. Invite them read-only and hand them an accountant pack when they need the numbers.",
     },
     {
       id: "vat_mtd",
       q: "Is VAT / Making Tax Digital included?",
-      a: "You can set VAT rates and export a period VAT CSV for your accountant on paid plans. We do not submit to HMRC or claim Making Tax Digital filing.",
+      a: "Yes, on every plan. Alfa submits VAT returns and, for sole traders, Income Tax quarterly updates and the final declaration to HMRC under Making Tax Digital. Exporting a period VAT CSV for your accountant needs a paid plan.",
     },
     {
       id: "live_bank_feed",

@@ -73,7 +73,7 @@ describe("comparisons", () => {
 
   it("matches Alfa's stated limitations", () => {
     expect(ALFA_SUPPORT.bankFeed).toBe("no");
-    expect(ALFA_SUPPORT.mtdFiling).toBe("no");
+    expect(ALFA_SUPPORT.mtdFiling).toBe("yes");
   });
 });
 

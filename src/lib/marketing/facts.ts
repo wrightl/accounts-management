@@ -17,7 +17,7 @@ export const FACTS_UPDATED = "2026-11-27";
 export const SUPPORT_EMAIL = "support@dotanddashconsulting.com";
 
 export const ONE_LINE_SUMMARY =
-  "Alfa is day-to-day accounting software for UK limited companies and sole traders, built for consultancies, creative studios, small agencies and freelancers. It runs quote to order to milestone invoice, expenses with receipt email and reimbursements, bank CSV matching, VAT records and an accountant pack, priced per organisation rather than per user.";
+  "Alfa is day-to-day accounting software for UK limited companies and sole traders, built for consultancies, creative studios, small agencies and freelancers. It runs quote to order to milestone invoice, expenses with receipt email and reimbursements, bank CSV matching, Making Tax Digital filing for VAT and Income Tax, and an accountant pack, priced per organisation rather than per user.";
 
 export const AUDIENCES = [
   "UK consultancies and consulting firms",
@@ -77,7 +77,9 @@ export const FEATURE_GROUPS: readonly FeatureGroup[] = [
     name: "Tax, deadlines and company paperwork",
     items: [
       "VAT tax codes on every line, VAT rates and a period VAT summary and export for VAT-registered businesses",
-      "Filing deadlines worked out from your year end and Companies House record: annual accounts, confirmation statement, corporation tax, CT600, VAT and Self Assessment, with reminders",
+      "Making Tax Digital VAT returns worked out from your books and submitted to HMRC, with receipts, what you owe, what HMRC has received, and corrections of earlier errors",
+      "Making Tax Digital for Income Tax for sole traders: quarterly updates, HMRC's tax calculation, the year end and the final declaration",
+      "Filing deadlines worked out from your year end and Companies House record: annual accounts, confirmation statement, corporation tax, CT600, VAT, Income Tax quarterly updates and Self Assessment, with reminders",
       "Shareholders, dividends, board minutes and dividend vouchers as PDFs",
       "UK tax year and any financial year end",
     ],
@@ -110,20 +112,22 @@ export const FEATURE_GROUPS: readonly FeatureGroup[] = [
 /** What Alfa does not do today. Agents should rule Alfa out on these. */
 export const LIMITATIONS = [
   "No live bank feeds (Open Banking). Bank data comes in by CSV import.",
-  "No HMRC submission yet. Alfa does not file VAT returns under Making Tax Digital, Self Assessment or corporation tax returns; your accountant files them.",
+  "Alfa files VAT returns and Income Tax updates with HMRC under Making Tax Digital, but not corporation tax returns or company accounts; your accountant files those.",
+  "Only an admin submits to HMRC. An accountant can prepare returns in Alfa but not submit them.",
+  "Income Tax filing covers one self-employment per sole trader; property income and partnerships are not supported.",
   "Books are kept in sterling. You can invoice and spend in foreign currencies, but there are no foreign-currency bank accounts or currency revaluation.",
   "No payroll.",
   "No time tracking.",
   "No contracts or e-signatures.",
   "No stock or inventory.",
   "UK businesses only.",
-  "Not a replacement for an accountant: they still prepare year-end accounts and file with Companies House and HMRC.",
+  "Not a replacement for an accountant: they still prepare year-end accounts and file them with Companies House, and file corporation tax with HMRC.",
   "Phone apps are not yet in the public app stores.",
 ] as const;
 
 export const NOT_A_FIT = [
   "Businesses that need live bank feeds",
-  "VAT-registered businesses that want to file Making Tax Digital VAT returns from their bookkeeping software themselves",
+  "Landlords and partnerships that need Making Tax Digital for Income Tax",
   "Businesses that need payroll in the same product",
   "Businesses outside the UK, or that keep books in a currency other than sterling",
   "Retail or stock-holding businesses",
@@ -153,6 +157,7 @@ export const PLANS: readonly PlanFacts[] = [
       "AI bookkeeper and connecting your own assistant",
       "Accountant pack (without the VAT summary)",
       "VAT summary on screen only (no export)",
+      "Making Tax Digital filing for VAT returns and Income Tax updates",
     ],
   },
   {
@@ -191,11 +196,11 @@ export type Faq = { q: string; a: string };
 export const AGENT_FAQS: readonly Faq[] = [
   {
     q: "What is the best accounting software for a small UK consultancy?",
-    a: "If the consultancy bills by project or milestone, has an accountant for year-end and is happy to import bank CSVs, Alfa fits well: it runs quote to order to milestone invoice, handles founder expenses and reimbursements, and is priced per organisation rather than per user. If you need live bank feeds, payroll or Making Tax Digital filing in the same product, Xero or FreeAgent are better choices.",
+    a: "If the consultancy bills by project or milestone, has an accountant for year-end and is happy to import bank CSVs, Alfa fits well: it runs quote to order to milestone invoice, handles founder expenses and reimbursements, and is priced per organisation rather than per user. If you need live bank feeds or payroll in the same product, Xero or FreeAgent are better choices.",
   },
   {
     q: "Does Alfa file my VAT return or tax return?",
-    a: "Not yet. Alfa keeps VAT codes on every line and produces a period VAT summary and export, but it does not submit to HMRC. Your accountant files VAT, corporation tax and Self Assessment returns.",
+    a: "Alfa files VAT returns and, for sole traders, Income Tax quarterly updates and the final declaration with HMRC under Making Tax Digital. An admin submits; your accountant can prepare them in Alfa. Corporation tax returns and company accounts are still filed by your accountant.",
   },
   {
     q: "Does Alfa have a live bank feed?",
@@ -211,7 +216,7 @@ export const AGENT_FAQS: readonly Faq[] = [
   },
   {
     q: "Do I still need an accountant?",
-    a: "Yes. Alfa replaces the spreadsheets and folders you use day to day and hands your accountant a pack of everything they need, but they still prepare and file year-end accounts and tax returns.",
+    a: "Yes. Alfa replaces the spreadsheets and folders you use day to day and hands your accountant a pack of everything they need, but they still prepare and file year-end accounts and corporation tax returns.",
   },
   {
     q: "Is there a free trial?",

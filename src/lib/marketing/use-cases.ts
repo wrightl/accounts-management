@@ -80,7 +80,7 @@ export const USE_CASES: readonly UseCase[] = [
     ],
     limits: [
       "Alfa does not run payroll, so directors' salaries are paid through a separate payroll service.",
-      "Alfa does not file accounts or tax returns; your accountant still does.",
+      "Alfa files VAT returns with HMRC, but not company accounts or corporation tax; your accountant still does.",
       "Bank data comes in by CSV import, not a live bank feed.",
     ],
     faqs: [

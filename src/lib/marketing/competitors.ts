@@ -33,7 +33,7 @@ export const CAPABILITIES = [
 
 export type CapabilityId = (typeof CAPABILITIES)[number]["id"];
 
-/** Alfa today. Updated since the research snapshot (recurring invoices shipped). */
+/** Alfa today. Updated since the research snapshot (recurring invoices and Making Tax Digital filing shipped). */
 export const ALFA_SUPPORT: Record<CapabilityId, Support> = {
   quotes: "yes",
   milestones: "yes",
@@ -49,7 +49,7 @@ export const ALFA_SUPPORT: Record<CapabilityId, Support> = {
   bankCsv: "yes",
   dividends: "yes",
   vatRecords: "yes",
-  mtdFiling: "no",
+  mtdFiling: "yes",
   accountantInvite: "yes",
   accountantPack: "yes",
 };
@@ -81,12 +81,11 @@ export const COMPETITORS: readonly Competitor[] = [
     chooseAlfaIf: [
       "You bill by project or milestone and want quote, order and milestone invoice in one flow",
       "Co-founders pay for things personally and you want receipt email and reimbursement runs",
-      "Your accountant files your returns and you mainly want tidy weekly books and a pack to hand over",
+      "You want tidy weekly books, Making Tax Digital VAT filing and a pack to hand your accountant",
       "You want founder answers such as safe to pay yourself, a 13-week cash forecast and project margins without add-ons",
     ],
     chooseThemIf: [
       "You need live bank feeds",
-      "You want to file Making Tax Digital VAT returns from your bookkeeping software",
       "You need payroll or a large range of connected apps",
       "Your accountant insists on Xero for their practice workflow",
     ],
@@ -121,11 +120,11 @@ export const COMPETITORS: readonly Competitor[] = [
     chooseAlfaIf: [
       "You run a consultancy, studio or agency and quote, take deposits and invoice against milestones",
       "You want reimbursement runs and a receipt email address for each founder",
-      "Your accountant files your returns and you want a one-click accountant pack",
+      "You want Making Tax Digital filing and a one-click accountant pack in the same product",
       "You are a limited company and want per-organisation pricing with several users included",
     ],
     chooseThemIf: [
-      "You want your software to file VAT, Self Assessment or corporation tax returns for you",
+      "You want your software to file corporation tax returns for you",
       "You need live bank feeds, time tracking or payroll",
       "You bank with NatWest Group and can use FreeAgent at no cost",
     ],
@@ -164,7 +163,6 @@ export const COMPETITORS: readonly Competitor[] = [
     ],
     chooseThemIf: [
       "You bank only with Starling and want the cheapest option",
-      "You want VAT filing built in and simple books are enough",
     ],
     support: {
       quotes: "no",
