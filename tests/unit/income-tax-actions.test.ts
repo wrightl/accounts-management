@@ -7,6 +7,7 @@ const lib = vi.hoisted(() => ({
   saveQualifyingIncome: vi.fn(async () => ({ ok: true as const })),
   syncItsaFromHmrc: vi.fn(async () => ({ ok: true as const })),
   linkItsaBusiness: vi.fn(async () => true),
+  saveCategoryMappings: vi.fn(async () => ({ ok: true as const, count: 1 })),
 }));
 
 vi.mock("server-only", () => ({}));
@@ -19,6 +20,7 @@ vi.mock("@/lib/mutate", () => ({
   ),
 }));
 vi.mock("@/lib/income-tax/settings", () => ({ saveNino: lib.saveNino, saveQualifyingIncome: lib.saveQualifyingIncome }));
+vi.mock("@/lib/income-tax/period-summary", () => ({ saveCategoryMappings: lib.saveCategoryMappings }));
 vi.mock("@/lib/hmrc/request-context", () => ({ hmrcClientContext: vi.fn(async () => ({})) }));
 vi.mock("@/lib/hmrc/itsa", async () => {
   const actual = await vi.importActual<typeof import("@/lib/hmrc/itsa")>("@/lib/hmrc/itsa");
@@ -32,7 +34,13 @@ vi.mock("@/lib/hmrc/connections", () => ({
   },
 }));
 
-const { linkItsaBusinessAction, saveNinoAction, saveQualifyingIncomeAction, syncItsaAction } = await import(
+const {
+  linkItsaBusinessAction,
+  saveItsaCategoryMappingsAction,
+  saveNinoAction,
+  saveQualifyingIncomeAction,
+  syncItsaAction,
+} = await import(
   "@/actions/income-tax"
 );
 const { HmrcNotConnectedError } = await import("@/lib/hmrc/connections");
@@ -62,6 +70,16 @@ describe("Income Tax actions", () => {
     state.role = "pending";
     expect(await saveQualifyingIncomeAction({ "2025-26": "35,000" })).toMatchObject({ ok: false });
     expect(lib.saveQualifyingIncome).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets anyone who prepares returns choose the HMRC lines, the accountant included", async () => {
+    const entries = [{ category: "Meals", line: "businessEntertainmentCosts", disallowable: true }];
+    state.role = "accountant";
+    expect(await saveItsaCategoryMappingsAction(entries)).toEqual({ ok: true });
+    expect(lib.saveCategoryMappings).toHaveBeenCalledWith("company-1", "user-1", entries);
+    state.role = "pending";
+    expect(await saveItsaCategoryMappingsAction(entries)).toMatchObject({ ok: false });
+    expect(lib.saveCategoryMappings).toHaveBeenCalledTimes(1);
   });
 
   it("refuses a limited company", async () => {

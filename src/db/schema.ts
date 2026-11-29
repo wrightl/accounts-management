@@ -2756,6 +2756,30 @@ export const itsaBusinesses = pgTable(
   ],
 );
 
+/**
+ * Where a business has chosen to put one of its expense categories in a
+ * quarterly update (roadmap item 19, PR 2), in place of Alfa's default. A row
+ * also confirms a default that Alfa flags for checking.
+ */
+export const itsaCategoryMappings = pgTable(
+  "itsa_category_mappings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    /** The Alfa expense category, or "No category". */
+    category: text("category").notNull(),
+    /** One of HMRC_EXPENSE_LINES in src/lib/income-tax/categories.ts. */
+    line: text("line").notNull(),
+    /** The whole category is in the accounts but not claimed against tax. */
+    disallowable: boolean("disallowable").notNull().default(false),
+    updatedByUserId: uuid("updated_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("uniq_itsa_category_mappings_category").on(t.companyId, t.category)],
+);
+
 /** A quarterly update for one income source, or the year's final declaration. */
 export const itsaObligationKindEnum = pgEnum("itsa_obligation_kind", ["quarterly", "final_declaration"]);
 

@@ -5,6 +5,7 @@ import { HmrcApiError } from "@/lib/hmrc/client";
 import { HmrcNotConnectedError } from "@/lib/hmrc/connections";
 import { ITSA_SKIP_MESSAGES, itsaErrorMessage, linkItsaBusiness, syncItsaFromHmrc } from "@/lib/hmrc/itsa";
 import { hmrcClientContext } from "@/lib/hmrc/request-context";
+import { saveCategoryMappings, type MappingInput } from "@/lib/income-tax/period-summary";
 import { saveNino, saveQualifyingIncome } from "@/lib/income-tax/settings";
 
 const PATHS = ["/income-tax", "/deadlines", "/settings/hmrc"];
@@ -82,5 +83,24 @@ export async function linkItsaBusinessAction(businessId: string) {
       return { ok: true };
     },
     { paths: PATHS, audit: { action: "income_tax.business_linked", entityType: "company", meta: { businessId } } },
+  );
+}
+
+/**
+ * Save where each expense category goes in quarterly updates. Anyone who
+ * prepares returns, the accountant included, can set these.
+ */
+export async function saveItsaCategoryMappingsAction(entries: MappingInput[]) {
+  return mutate(
+    "tax:prepare",
+    async ({ companyId, localUserId, entityType }) => {
+      if (entityType !== "sole_trader") return NOT_SOLE_TRADER;
+      const result = await saveCategoryMappings(companyId, localUserId, entries);
+      return result.ok ? { ok: true } : result;
+    },
+    {
+      paths: ["/income-tax", "/income-tax/categories"],
+      audit: { action: "income_tax.categories_saved", entityType: "company", meta: { entries } },
+    },
   );
 }
