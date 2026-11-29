@@ -1,18 +1,21 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { guardTenantPage } from "@/lib/auth";
+import { guardTenantPage, hasPermission } from "@/lib/auth";
+import { getStoredItsa } from "@/lib/hmrc/itsa";
+import { listQuarterlySubmissions, quarterlyUpdateBlockers } from "@/lib/income-tax/submit";
 import { HMRC_LINE_LABEL } from "@/lib/income-tax/categories";
 import { taxYearWords } from "@/lib/income-tax/mtd";
 import { getItsaPeriod } from "@/lib/income-tax/periods";
 import { getItsaPeriodSummary } from "@/lib/income-tax/period-summary";
 import { getIncomeTaxSettings } from "@/lib/income-tax/settings";
-import { summaryBlockers, type Contribution, type SummarySection } from "@/lib/income-tax/summary";
+import { toHmrcCumulativeBody, type Contribution, type SummarySection } from "@/lib/income-tax/summary";
 import { formatGBP } from "@/lib/money";
 import { DisplayDate } from "@/components/date-format-provider";
 import { Callout } from "@/components/ui/callout";
 import { PageHeader } from "@/components/ui/page-header";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
+import { SubmitUpdatePanel } from "@/components/income-tax/submit-update-panel";
 
 export const metadata: Metadata = { title: "Quarterly update" };
 
@@ -101,7 +104,19 @@ export default async function ItsaPeriodPage({ params }: { params: Promise<{ per
     );
   }
   const { summary, basis } = result;
-  const blockers = summaryBlockers(summary);
+  const blockers = quarterlyUpdateBlockers(summary).filter((b) => !b.startsWith("Confirm where"));
+  const [canSubmit, stored, history] = await Promise.all([
+    hasPermission("tax:submit"),
+    getStoredItsa(companyId),
+    listQuarterlySubmissions(companyId, period.periodEnd),
+  ]);
+  const linked = stored?.businesses.some((b) => b.linked) ?? false;
+  const sendBlocked =
+    period.source !== "hmrc" || !linked
+      ? "Connect to HMRC on the Income Tax page, so Alfa has HMRC's periods for your business, before sending."
+      : period.status === "in_progress"
+        ? "You can send this update once the quarter has ended."
+        : quarterlyUpdateBlockers(summary)[0] ?? null;
   const bySection = Map.groupBy(summary.contributions, (c) => c.section);
   const incomeRows: Array<{ section: SummarySection; pence: number }> = [
     { section: "turnover", pence: summary.turnoverPence },
@@ -221,6 +236,52 @@ export default async function ItsaPeriodPage({ params }: { params: Promise<{ per
             </details>
           );
         })}
+      </section>
+
+      <section className="mt-10 space-y-3">
+        <h2 className="font-display text-lg font-semibold">Send to HMRC</h2>
+        {period.status === "filed" ? (
+          <Callout tone="success">
+            HMRC has this update{period.receivedOn ? <> (received <DisplayDate value={period.receivedOn} />)</> : null}.
+            Any change from here goes into the next quarter&apos;s update.
+          </Callout>
+        ) : !canSubmit ? (
+          <p className="text-sm text-muted">An admin sends quarterly updates to HMRC.</p>
+        ) : sendBlocked ? (
+          <Callout tone="warning">{sendBlocked}</Callout>
+        ) : (
+          <SubmitUpdatePanel slug={period.slug} body={toHmrcCumulativeBody(summary, period)} />
+        )}
+        {history.length ? (
+          <Table>
+            <THead>
+              <TR>
+                <TH>Sent</TH>
+                <TH>By</TH>
+                <TH>Outcome</TH>
+              </TR>
+            </THead>
+            <TBody>
+              {history.map((h) => (
+                <TR key={h.id}>
+                  <TD className="text-sm">
+                    <DisplayDate value={h.submittedAt} withTime />
+                  </TD>
+                  <TD className="text-sm">{h.submittedByName ?? ""}</TD>
+                  <TD className="text-sm">
+                    {h.receiptId
+                      ? `Received by HMRC, reference ${h.receiptId}`
+                      : h.confirmedByRetrieval
+                        ? "HMRC already had it from an earlier attempt"
+                        : h.httpStatus === null
+                          ? "No answer from HMRC"
+                          : `Refused${h.code ? ` (${h.code})` : ""}`}
+                  </TD>
+                </TR>
+              ))}
+            </TBody>
+          </Table>
+        ) : null}
       </section>
 
       {summary.uncategorisedCount ? (

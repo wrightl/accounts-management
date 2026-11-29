@@ -2394,7 +2394,7 @@ export const hmrcOauthStates = pgTable(
 );
 
 /** What was sent to HMRC. VAT returns first (roadmap item 18); more kinds later. */
-export const taxSubmissionKindEnum = pgEnum("tax_submission_kind", ["vat_return"]);
+export const taxSubmissionKindEnum = pgEnum("tax_submission_kind", ["vat_return", "itsa_quarterly"]);
 
 /**
  * Every submission Alfa makes to HMRC for a company, accepted or not: what

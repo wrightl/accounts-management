@@ -1,0 +1,1 @@
+ALTER TYPE "public"."tax_submission_kind" ADD VALUE IF NOT EXISTS 'itsa_quarterly';

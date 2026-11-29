@@ -785,6 +785,13 @@
       "when": 1795904941922,
       "tag": "0111_itsa_category_mappings",
       "breakpoints": true
+    },
+    {
+      "idx": 112,
+      "version": "7",
+      "when": 1795905624050,
+      "tag": "0112_itsa_quarterly_submissions",
+      "breakpoints": true
     }
   ]
 }

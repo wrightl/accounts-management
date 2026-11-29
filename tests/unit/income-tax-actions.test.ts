@@ -8,6 +8,7 @@ const lib = vi.hoisted(() => ({
   syncItsaFromHmrc: vi.fn(async () => ({ ok: true as const })),
   linkItsaBusiness: vi.fn(async () => true),
   saveCategoryMappings: vi.fn(async () => ({ ok: true as const, count: 1 })),
+  submitQuarterlyUpdate: vi.fn(async () => ({ ok: true as const, submissionId: "sub-1", receiptId: "r-1" })),
 }));
 
 vi.mock("server-only", () => ({}));
@@ -20,6 +21,7 @@ vi.mock("@/lib/mutate", () => ({
   ),
 }));
 vi.mock("@/lib/income-tax/settings", () => ({ saveNino: lib.saveNino, saveQualifyingIncome: lib.saveQualifyingIncome }));
+vi.mock("@/lib/income-tax/submit", () => ({ submitQuarterlyUpdate: lib.submitQuarterlyUpdate }));
 vi.mock("@/lib/income-tax/period-summary", () => ({ saveCategoryMappings: lib.saveCategoryMappings }));
 vi.mock("@/lib/hmrc/request-context", () => ({ hmrcClientContext: vi.fn(async () => ({})) }));
 vi.mock("@/lib/hmrc/itsa", async () => {
@@ -39,6 +41,7 @@ const {
   saveItsaCategoryMappingsAction,
   saveNinoAction,
   saveQualifyingIncomeAction,
+  submitQuarterlyUpdateAction,
   syncItsaAction,
 } = await import(
   "@/actions/income-tax"
@@ -80,6 +83,19 @@ describe("Income Tax actions", () => {
     state.role = "pending";
     expect(await saveItsaCategoryMappingsAction(entries)).toMatchObject({ ok: false });
     expect(lib.saveCategoryMappings).toHaveBeenCalledTimes(1);
+  });
+
+  it("only lets admins send a quarterly update", async () => {
+    for (const role of ["user", "accountant", "pending"]) {
+      state.role = role;
+      expect(await submitQuarterlyUpdateAction("2027-07-05", {})).toMatchObject({ ok: false });
+    }
+    expect(lib.submitQuarterlyUpdate).not.toHaveBeenCalled();
+    state.role = "admin";
+    expect(await submitQuarterlyUpdateAction("2027-07-05", { a: 1 })).toEqual({ ok: true, id: "sub-1" });
+    expect(lib.submitQuarterlyUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ companyId: "company-1", userId: "user-1", slug: "2027-07-05", expectedBody: { a: 1 } }),
+    );
   });
 
   it("refuses a limited company", async () => {

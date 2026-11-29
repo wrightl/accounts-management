@@ -87,6 +87,14 @@ describe("saving category mappings", () => {
     expect(
       await saveCategoryMappings(companyId, owner.id, [{ category: UNCATEGORISED, line: "otherExpenses", disallowable: false }]),
     ).toEqual({ ok: true, count: 1 });
+    // A category given twice is saved once, with the last choice.
+    expect(
+      await saveCategoryMappings(companyId, owner.id, [
+        { category: "Meals", line: "carVanTravelExpenses", disallowable: false },
+        { category: "Meals", line: "businessEntertainmentCosts", disallowable: true },
+      ]),
+    ).toEqual({ ok: true, count: 1 });
+    expect((await getCategoryMappings(companyId)).get("Meals")).toEqual({ line: "businessEntertainmentCosts", disallowable: true });
   });
 
   it("keeps each company's choices to itself", async () => {
