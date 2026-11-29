@@ -1,6 +1,6 @@
 "use server";
 
-import { mutate } from "@/lib/mutate";
+import { mutate, mutateWide } from "@/lib/mutate";
 import { HmrcApiError } from "@/lib/hmrc/client";
 import { HmrcNotConnectedError } from "@/lib/hmrc/connections";
 import { ITSA_SKIP_MESSAGES, itsaErrorMessage, linkItsaBusiness, syncItsaFromHmrc } from "@/lib/hmrc/itsa";
@@ -8,6 +8,7 @@ import { hmrcClientContext } from "@/lib/hmrc/request-context";
 import { saveCategoryMappings, type MappingInput } from "@/lib/income-tax/period-summary";
 import { saveNino, saveQualifyingIncome } from "@/lib/income-tax/settings";
 import { submitQuarterlyUpdate } from "@/lib/income-tax/submit";
+import { refreshItsaCalculation, triggerItsaCalculation } from "@/lib/income-tax/calculations";
 
 const PATHS = ["/income-tax", "/deadlines", "/settings/hmrc"];
 const NOT_SOLE_TRADER = { ok: false as const, error: ITSA_SKIP_MESSAGES.not_sole_trader };
@@ -122,5 +123,60 @@ export async function submitQuarterlyUpdateAction(slug: string, expectedBody: un
       return result.ok ? { ok: true, id: result.submissionId } : { ok: false, error: result.error };
     },
     { paths: [...PATHS, `/income-tax/${slug}`] },
+  );
+}
+
+/** Ask HMRC for a fresh tax calculation for a year, on the figures it holds. */
+export async function triggerItsaCalculationAction(taxYear: string) {
+  return mutate(
+    "tax:connect",
+    async ({ companyId, localUserId, entityType }) => {
+      if (entityType !== "sole_trader") return NOT_SOLE_TRADER;
+      if (!/^\d{4}-\d{2}$/.test(taxYear)) return { ok: false, error: "That tax year isn't valid." };
+      try {
+        const result = await triggerItsaCalculation({
+          companyId,
+          userId: localUserId,
+          taxYear,
+          type: "in-year",
+          fraud: await hmrcClientContext(localUserId),
+        });
+        return result.ok ? { ok: true, id: result.calculationId } : { ok: false, error: result.error };
+      } catch (e) {
+        if (e instanceof HmrcNotConnectedError) return { ok: false, error: e.message };
+        if (e instanceof HmrcApiError) return { ok: false, error: itsaErrorMessage(e) };
+        throw e;
+      }
+    },
+    { paths: PATHS },
+  );
+}
+
+/**
+ * Fetch a calculation HMRC has been working out. `status` says whether it is
+ * ready yet, so the page knows to try again a little later.
+ */
+export async function refreshItsaCalculationAction(
+  calculationId: string,
+): Promise<{ ok: true; status: "pending" | "ready" } | { ok: false; error: string }> {
+  return mutateWide(
+    "tax:connect",
+    async ({ companyId, localUserId }): Promise<{ ok: true; status: "pending" | "ready" } | { ok: false; error: string }> => {
+      try {
+        const result = await refreshItsaCalculation({
+          companyId,
+          userId: localUserId,
+          calculationId,
+          fraud: await hmrcClientContext(localUserId),
+        });
+        if (result.status === "not_found") return { ok: false, error: "Alfa has no record of that calculation." };
+        return { ok: true, status: result.status };
+      } catch (e) {
+        if (e instanceof HmrcNotConnectedError) return { ok: false, error: e.message };
+        if (e instanceof HmrcApiError) return { ok: false, error: itsaErrorMessage(e) };
+        throw e;
+      }
+    },
+    { paths: PATHS },
   );
 }

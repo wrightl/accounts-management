@@ -14,6 +14,10 @@ import {
   taxYearWords,
 } from "@/lib/income-tax/mtd";
 import { listItsaPeriods } from "@/lib/income-tax/periods";
+import { getLatestCalculation } from "@/lib/income-tax/calculations";
+import { estimateIncomeTax } from "@/lib/income-tax/estimate";
+import { getItsaPeriodSummary } from "@/lib/income-tax/period-summary";
+import { CalculationActions } from "@/components/income-tax/calculation-panel";
 import { getIncomeTaxSettings } from "@/lib/income-tax/settings";
 import { formatGBP } from "@/lib/money";
 import { formatIsoDateLong } from "@/lib/dates";
@@ -98,6 +102,16 @@ export default async function IncomeTaxPage() {
     listItsaPeriods(companyId, today),
   ]);
   const missing = status?.connected ? missingHmrcScopes("sole_trader", status.scopes) : [];
+  const calculation = stored ? await getLatestCalculation(companyId) : null;
+  const calcYear = calculation?.taxYear ?? taxYearOf(today);
+  // Alfa's own estimate on the profit so far, from the latest quarter of that tax year.
+  const estimatePeriod =
+    periods.periods.find((p) => p.taxYear === calcYear && p.status !== "in_progress") ??
+    periods.periods.find((p) => p.taxYear === calcYear) ??
+    null;
+  const estimateSummary = estimatePeriod ? await getItsaPeriodSummary(companyId, estimatePeriod) : null;
+  const estimate =
+    estimateSummary?.ok && estimatePeriod ? estimateIncomeTax(estimateSummary.summary.profitPence, calcYear) : null;
   const check = checkMtdForIncomeTax(settings.itsaQualifyingIncome);
   const currentYear = taxYearOf(today);
   const years = mtdTestYears(today).map((taxYear) => {
@@ -264,6 +278,99 @@ export default async function IncomeTaxPage() {
           </TBody>
         </Table>
       </section>
+
+      {stored ? (
+        <section className="mt-10 max-w-3xl space-y-3">
+          <h2 className="font-display text-lg font-semibold">Tax so far</h2>
+          <p className="text-sm text-muted">
+            HMRC works out your tax for the {taxYearWords(calcYear)} tax year each time it gets an update. Alfa shows
+            its own rough figure beside it: Income Tax and Class 4 National Insurance on the business profit alone, at
+            the rates for England, Wales and Northern Ireland.
+          </p>
+          <Table>
+            <THead>
+              <TR>
+                <TH></TH>
+                <TH className="text-right">HMRC</TH>
+                <TH className="text-right">Alfa&apos;s estimate</TH>
+              </TR>
+            </THead>
+            <TBody>
+              <TR>
+                <TD className="text-sm">Taxable profit</TD>
+                <TD className="text-right text-sm tabular-nums">
+                  {calculation?.summary?.taxableProfitPence != null ? formatGBP(calculation.summary.taxableProfitPence) : ""}
+                </TD>
+                <TD className="text-right text-sm tabular-nums">{estimate ? formatGBP(estimate.profitPence) : ""}</TD>
+              </TR>
+              <TR>
+                <TD className="text-sm">Income Tax</TD>
+                <TD className="text-right text-sm tabular-nums">
+                  {calculation?.summary?.incomeTaxDuePence != null ? formatGBP(calculation.summary.incomeTaxDuePence) : ""}
+                </TD>
+                <TD className="text-right text-sm tabular-nums">{estimate ? formatGBP(estimate.incomeTaxPence) : ""}</TD>
+              </TR>
+              <TR>
+                <TD className="text-sm">Class 4 National Insurance</TD>
+                <TD className="text-right text-sm tabular-nums">
+                  {calculation?.summary?.class4Pence != null ? formatGBP(calculation.summary.class4Pence) : ""}
+                </TD>
+                <TD className="text-right text-sm tabular-nums">{estimate ? formatGBP(estimate.class4Pence) : ""}</TD>
+              </TR>
+              <TR>
+                <TD className="text-sm font-semibold">Total due so far</TD>
+                <TD className="text-right text-sm font-semibold tabular-nums">
+                  {calculation?.summary?.totalDuePence != null ? formatGBP(calculation.summary.totalDuePence) : ""}
+                </TD>
+                <TD className="text-right text-sm font-semibold tabular-nums">{estimate ? formatGBP(estimate.totalPence) : ""}</TD>
+              </TR>
+            </TBody>
+          </Table>
+          {calculation?.summary?.endOfYear?.taxAndNicsPence != null ? (
+            <p className="text-sm">
+              HMRC&apos;s projection for the whole year: <strong>{formatGBP(calculation.summary.endOfYear.taxAndNicsPence)}</strong>.
+            </p>
+          ) : null}
+          <p className="text-sm text-muted">
+            {calculation
+              ? calculation.summary
+                ? <>HMRC calculated this <DisplayDate value={calculation.retrievedAt} withTime />.</>
+                : "HMRC is working out the latest calculation. It appears here in a few seconds."
+              : "HMRC hasn't been asked for a calculation yet. Alfa asks after each quarterly update."}
+            {estimatePeriod ? (
+              <>
+                {" "}
+                Alfa&apos;s estimate is on the profit to <DisplayDate value={estimatePeriod.periodEnd} />.
+              </>
+            ) : null}
+          </p>
+          {calculation?.summary?.errors.length ? (
+            <Callout tone="danger">
+              <p>HMRC found problems with the figures:</p>
+              <ul className="mt-1 list-disc pl-5">
+                {calculation.summary.errors.map((e) => (
+                  <li key={e}>{e}</li>
+                ))}
+              </ul>
+            </Callout>
+          ) : null}
+          {calculation?.summary?.warnings.length ? (
+            <Callout tone="warning">
+              <ul className="list-disc pl-5">
+                {calculation.summary.warnings.map((w) => (
+                  <li key={w}>{w}</li>
+                ))}
+              </ul>
+            </Callout>
+          ) : null}
+          {canConnect && !missing.length ? (
+            <CalculationActions
+              taxYear={calcYear}
+              pendingCalculationId={calculation && !calculation.summary ? calculation.calculationId : null}
+            />
+          ) : null}
+        </section>
+      ) : null}
 
       {stored ? (
         <section className="mt-10 max-w-3xl space-y-6">

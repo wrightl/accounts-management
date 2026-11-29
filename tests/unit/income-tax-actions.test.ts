@@ -9,18 +9,25 @@ const lib = vi.hoisted(() => ({
   linkItsaBusiness: vi.fn(async () => true),
   saveCategoryMappings: vi.fn(async () => ({ ok: true as const, count: 1 })),
   submitQuarterlyUpdate: vi.fn(async () => ({ ok: true as const, submissionId: "sub-1", receiptId: "r-1" })),
+  triggerItsaCalculation: vi.fn(async () => ({ ok: true as const, calculationId: "calc-1" })),
+  refreshItsaCalculation: vi.fn(async () => ({ status: "pending" as const })),
 }));
 
 vi.mock("server-only", () => ({}));
 // Runs the action as `state.role`, refusing it as mutate does when the role lacks the permission.
-vi.mock("@/lib/mutate", () => ({
-  mutate: vi.fn(async (permission: Permission, fn: (ctx: object) => unknown) =>
+vi.mock("@/lib/mutate", () => {
+  const run = vi.fn(async (permission: Permission, fn: (ctx: object) => unknown) =>
     can(state.role as Role, permission)
       ? fn({ companyId: "company-1", localUserId: "user-1", entityType: state.entityType })
       : { ok: false, error: "You do not have permission to do that." },
-  ),
-}));
+  );
+  return { mutate: run, mutateWide: run };
+});
 vi.mock("@/lib/income-tax/settings", () => ({ saveNino: lib.saveNino, saveQualifyingIncome: lib.saveQualifyingIncome }));
+vi.mock("@/lib/income-tax/calculations", () => ({
+  triggerItsaCalculation: lib.triggerItsaCalculation,
+  refreshItsaCalculation: lib.refreshItsaCalculation,
+}));
 vi.mock("@/lib/income-tax/submit", () => ({ submitQuarterlyUpdate: lib.submitQuarterlyUpdate }));
 vi.mock("@/lib/income-tax/period-summary", () => ({ saveCategoryMappings: lib.saveCategoryMappings }));
 vi.mock("@/lib/hmrc/request-context", () => ({ hmrcClientContext: vi.fn(async () => ({})) }));
@@ -41,8 +48,10 @@ const {
   saveItsaCategoryMappingsAction,
   saveNinoAction,
   saveQualifyingIncomeAction,
+  refreshItsaCalculationAction,
   submitQuarterlyUpdateAction,
   syncItsaAction,
+  triggerItsaCalculationAction,
 } = await import(
   "@/actions/income-tax"
 );
@@ -96,6 +105,19 @@ describe("Income Tax actions", () => {
     expect(lib.submitQuarterlyUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ companyId: "company-1", userId: "user-1", slug: "2027-07-05", expectedBody: { a: 1 } }),
     );
+  });
+
+  it("only lets admins ask HMRC for a tax calculation", async () => {
+    state.role = "accountant";
+    expect(await triggerItsaCalculationAction("2026-27")).toMatchObject({ ok: false });
+    expect(await refreshItsaCalculationAction("calc-1")).toMatchObject({ ok: false });
+    expect(lib.triggerItsaCalculation).not.toHaveBeenCalled();
+    state.role = "admin";
+    expect(await triggerItsaCalculationAction("2026-27")).toEqual({ ok: true, id: "calc-1" });
+    expect(await triggerItsaCalculationAction("26-27")).toMatchObject({ ok: false });
+    expect(await refreshItsaCalculationAction("calc-1")).toEqual({ ok: true, status: "pending" });
+    lib.refreshItsaCalculation.mockResolvedValueOnce({ status: "not_found" } as never);
+    expect(await refreshItsaCalculationAction("nope")).toMatchObject({ ok: false });
   });
 
   it("refuses a limited company", async () => {
