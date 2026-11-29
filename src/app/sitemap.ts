@@ -8,7 +8,7 @@ import { FACTS_UPDATED, SITE_URL } from "@/lib/marketing/facts";
  * crawlers can tell what is worth fetching again. Product pages follow
  * FACTS_UPDATED; bump the others when their copy changes.
  */
-const GUIDES_UPDATED = "2026-11-07";
+const GUIDES_UPDATED = "2026-11-29";
 const LEGAL_UPDATED = "2026-11-07";
 
 export default function sitemap(): MetadataRoute.Sitemap {
