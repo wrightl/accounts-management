@@ -328,7 +328,8 @@ export interface QuarterlySubmissionRow {
 }
 
 /** Every attempt to send this quarter's update from Alfa, newest first. */
-export async function listQuarterlySubmissions(companyId: string, periodEnd: string): Promise<QuarterlySubmissionRow[]> {
+/** The attempts at one business's update for one period, keyed by `quarterlyPeriodKey`. */
+export async function listQuarterlySubmissions(companyId: string, periodKey: string): Promise<QuarterlySubmissionRow[]> {
   const rows = await getDb()
     .select({
       id: taxSubmissions.id,
@@ -347,7 +348,7 @@ export async function listQuarterlySubmissions(companyId: string, periodEnd: str
         eq(taxSubmissions.companyId, companyId),
         eq(taxSubmissions.environment, hmrcEnvironment()),
         eq(taxSubmissions.kind, "itsa_quarterly"),
-        eq(taxSubmissions.periodEnd, periodEnd),
+        eq(taxSubmissions.periodKey, periodKey),
       ),
     )
     .orderBy(desc(taxSubmissions.submittedAt));

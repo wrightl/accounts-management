@@ -175,7 +175,9 @@ describe("sending a quarterly update", () => {
     const [company] = await db.select({ lock: companies.booksLockedThrough }).from(companies).where(eq(companies.id, companyId));
     expect(company?.lock).toBeNull();
     expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ subject: expect.stringContaining("Quarterly update received") }));
-    expect(await listQuarterlySubmissions(companyId, TAX_YEAR.to)).toMatchObject([{ receiptId: "corr-123" }]);
+    expect(await listQuarterlySubmissions(companyId, quarterlyPeriodKey(SE, TAX_YEAR.to))).toMatchObject([{ receiptId: "corr-123" }]);
+    // Another self-employment's history for the same period is kept apart.
+    expect(await listQuarterlySubmissions(companyId, quarterlyPeriodKey("XAIS00000000001", TAX_YEAR.to))).toEqual([]);
 
     // Sent once: the next attempt is refused without calling HMRC.
     const again = vi.fn();
@@ -232,7 +234,7 @@ describe("sending a quarterly update", () => {
       ok: false,
       error: expect.stringContaining("later update"),
     });
-    expect(await listQuarterlySubmissions(companyId, TAX_YEAR.to)).toMatchObject([
+    expect(await listQuarterlySubmissions(companyId, quarterlyPeriodKey(SE, TAX_YEAR.to))).toMatchObject([
       { receiptId: null, httpStatus: 400, code: "RULE_SUBMISSION_END_DATE_CANNOT_MOVE_BACKWARDS" },
     ]);
   });

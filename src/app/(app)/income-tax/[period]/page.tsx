@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { guardTenantPage, hasPermission } from "@/lib/auth";
 import { getStoredItsa } from "@/lib/hmrc/itsa";
-import { listQuarterlySubmissions, quarterlyUpdateBlockers } from "@/lib/income-tax/submit";
+import { listQuarterlySubmissions, quarterlyPeriodKey, quarterlyUpdateBlockers } from "@/lib/income-tax/submit";
 import { HMRC_LINE_LABEL } from "@/lib/income-tax/categories";
 import { taxYearWords } from "@/lib/income-tax/mtd";
 import { getItsaPeriod } from "@/lib/income-tax/periods";
@@ -105,12 +105,13 @@ export default async function ItsaPeriodPage({ params }: { params: Promise<{ per
   }
   const { summary, basis } = result;
   const blockers = quarterlyUpdateBlockers(summary).filter((b) => !b.startsWith("Confirm where"));
-  const [canSubmit, stored, history] = await Promise.all([
-    hasPermission("tax:submit"),
-    getStoredItsa(companyId),
-    listQuarterlySubmissions(companyId, period.periodEnd),
-  ]);
-  const linked = stored?.businesses.some((b) => b.linked) ?? false;
+  const [canSubmit, stored] = await Promise.all([hasPermission("tax:submit"), getStoredItsa(companyId)]);
+  const linkedBusiness = stored?.businesses.find((b) => b.linked) ?? null;
+  const linked = linkedBusiness !== null;
+  // Only this business's attempts for this period, not another self-employment's.
+  const history = linkedBusiness
+    ? await listQuarterlySubmissions(companyId, quarterlyPeriodKey(linkedBusiness.businessId, period.periodEnd))
+    : [];
   const sendBlocked =
     period.source !== "hmrc" || !linked
       ? "Connect to HMRC on the Income Tax page, so Alfa has HMRC's periods for your business, before sending."
