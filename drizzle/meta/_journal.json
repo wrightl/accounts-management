@@ -799,6 +799,20 @@
       "when": 1795906257006,
       "tag": "0113_itsa_calculations",
       "breakpoints": true
+    },
+    {
+      "idx": 114,
+      "version": "7",
+      "when": 1795906948958,
+      "tag": "0114_itsa_year_end",
+      "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "7",
+      "when": 1795908023709,
+      "tag": "0115_itsa_year_end_safety",
+      "breakpoints": true
     }
   ]
 }
