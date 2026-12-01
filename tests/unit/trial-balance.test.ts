@@ -69,6 +69,18 @@ describe("classifyAccount", () => {
     expect(kind("Suspense", -100)).toBe("other_liability");
   });
 
+  it("matches whole words, so balance-sheet lines never land in the reserves by accident", () => {
+    expect(kind("Other current liabilities", -100)).toBe("other_liability");
+    expect(kind("Current assets", 100)).toBe("other_asset");
+    expect(kind("Prepayments", 100)).toBe("other_asset");
+    expect(kind("Income tax payable", -100)).toBe("other_liability");
+    expect(kind("Corporate entertaining")).toBe("profit_and_loss");
+    expect(kind("Flights")).toBe("other_asset");
+    expect(kind("Loan from bank", -100)).toBe("other_liability");
+    expect(kind("Bank charges")).toBe("profit_and_loss");
+    expect(kind("Consultancy income", -100)).toBe("profit_and_loss");
+  });
+
   it("matches bank accounts and directors by name, or the only one there is", () => {
     expect(classifyAccount("Starling Business", 100, context)).toMatchObject({ kind: "bank", bankAccountId: "bank-1" });
     expect(classifyAccount("Business Current Account", 100, context)).toMatchObject({ kind: "bank", bankAccountId: "bank-1" });

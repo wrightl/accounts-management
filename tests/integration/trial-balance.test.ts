@@ -109,6 +109,42 @@ describe("importing a trial balance", () => {
     ).toHaveLength(1);
   });
 
+  it("clears a bank balance the last import set when the new file leaves that account out", async () => {
+    const [savings] = await db
+      .insert(bankAccounts)
+      .values({ companyId, name: "Savings Pot", provider: "generic" })
+      .returning();
+    const withSavings = xero.replace(
+      "Accounts Receivable (610)",
+      'Savings Pot (091),,,"0.00",\nAccounts Receivable (610)',
+    );
+    // A first import with a savings line: 500 into savings, 500 less in the current account.
+    const first = withSavings
+      .replace("Savings Pot (091),,,\"0.00\",", "Savings Pot (091),,,500.00,")
+      .replace('"1,200.00",,"9,800.00"', '"1,200.00",,"9,300.00"');
+    const preview = await previewTrialBalance(form(first));
+    if (!preview.ok) throw new Error(preview.error);
+    const current = preview.lines.find((l) => l.accountName.startsWith("Business Current"))!;
+    const choices = [{ row: current.row, kind: "bank", bankAccountId: bankId, directorUserId: null }];
+    expect(await importTrialBalance(form(first, lastYearEnd, choices))).toMatchObject({ ok: true });
+    const [afterFirst] = await db.select().from(bankAccounts).where(eq(bankAccounts.id, savings.id));
+    expect(afterFirst).toMatchObject({ openingBalancePence: 50_000, openingBalanceDate: lastYearEnd });
+
+    // The second file has no savings line at all.
+    const second = await previewTrialBalance(form(xero));
+    if (!second.ok) throw new Error(second.error);
+    const currentAgain = second.lines.find((l) => l.accountName.startsWith("Business Current"))!;
+    expect(
+      await importTrialBalance(
+        form(xero, lastYearEnd, [{ row: currentAgain.row, kind: "bank", bankAccountId: bankId, directorUserId: null }]),
+      ),
+    ).toMatchObject({ ok: true });
+    const [afterSecond] = await db.select().from(bankAccounts).where(eq(bankAccounts.id, savings.id));
+    expect(afterSecond).toMatchObject({ openingBalancePence: null, openingBalanceDate: null });
+    const [main] = await db.select().from(bankAccounts).where(eq(bankAccounts.id, bankId));
+    expect(main.openingBalancePence).toBe(980_000);
+  });
+
   it("applies the review screen's choices but not another company's bank account", async () => {
     const other = await seedCompany(db, { name: "Other" });
     const [otherBank] = await db

@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import { bankAccounts, openingBalanceLines } from "@/db/schema";
 import { writeAudit } from "@/lib/audit";
@@ -142,6 +142,20 @@ export async function importTrialBalance(formData: FormData): Promise<ActionResu
           reservesPence: summary.reservesPence,
           directorBalances: summary.directorBalances,
         });
+        // A bank account the last import set but this file leaves out goes back to having no
+        // opening balance, rather than keeping one for a different date.
+        const earlier = await tx
+          .selectDistinct({ id: openingBalanceLines.bankAccountId })
+          .from(openingBalanceLines)
+          .where(and(eq(openingBalanceLines.companyId, companyId), eq(openingBalanceLines.kind, "bank")));
+        const keep = new Set(summary.bankBalances.map((b) => b.bankAccountId));
+        const dropped = earlier.flatMap((r) => (r.id && !keep.has(r.id) ? [r.id] : []));
+        if (dropped.length > 0) {
+          await tx
+            .update(bankAccounts)
+            .set({ openingBalancePence: null, openingBalanceDate: null })
+            .where(and(inArray(bankAccounts.id, dropped), eq(bankAccounts.companyId, companyId)));
+        }
         for (const bank of summary.bankBalances) {
           await tx
             .update(bankAccounts)

@@ -123,7 +123,31 @@ function titleDate(rows: string[][]): string | null {
 }
 
 const words = (name: string) => name.toLowerCase().replace(/['’]/g, "").replace(/[^a-z0-9&]+/g, " ").trim();
-const hasAny = (text: string, needles: readonly string[]) => needles.some((n) => text.includes(n));
+/**
+ * Whether `text` (already through {@link words}) holds any of the phrases as
+ * whole words. Matching whole words matters here: "rent" must not match
+ * "current", nor "income" a line that is really "income tax payable", as the
+ * result feeds the opening reserves.
+ */
+const hasAny = (text: string, phrases: readonly string[]) => {
+  const padded = ` ${text} `;
+  return phrases.some((p) => padded.includes(` ${p} `));
+};
+
+// Balance-sheet words that keep a line out of the profit and loss, whatever else it says.
+const BALANCE_SHEET = [
+  "payable", "payables", "receivable", "receivables", "liability", "liabilities", "provision", "provisions",
+  "prepayment", "prepayments", "accrual", "accruals", "accrued", "deferred", "loan", "loans", "suspense",
+  "control", "clearing", "income tax", "dividend", "dividends", "capital", "reserve", "reserves", "asset", "assets",
+];
+
+const PROFIT_AND_LOSS = [
+  "sales", "revenue", "turnover", "income", "fees", "fee", "cost of sales", "cost of goods sold", "expense", "expenses",
+  "rent", "rates", "wages", "salaries", "travel", "subscription", "subscriptions", "software", "advertising",
+  "marketing", "insurance", "telephone", "internet", "postage", "printing", "stationery", "accountancy", "legal",
+  "interest", "depreciation", "entertainment", "entertaining", "meals", "training", "consulting", "consultancy", "contractor",
+  "contractors", "light", "heat", "utilities", "repairs", "sundry", "sundries",
+];
 
 /** What a line most likely is, from its name. The review screen lets people change it. */
 export function classifyAccount(
@@ -133,55 +157,48 @@ export function classifyAccount(
 ): Pick<TrialBalanceLine, "kind" | "bankAccountId" | "directorUserId"> {
   const name = words(accountName);
   const none = { bankAccountId: null, directorUserId: null };
+  const bySign = { kind: (debitMinusCredit >= 0 ? "other_asset" : "other_liability") as OpeningBalanceLineKind, ...none };
 
   const bank = context.bankAccounts.filter((b) => {
     const own = words(b.name);
-    return own.length > 0 && (name.includes(own) || own.includes(name));
+    return own.length > 0 && (hasAny(name, [own]) || (name.length > 3 && hasAny(own, [name])));
   });
   if (bank.length === 1) return { kind: "bank", bankAccountId: bank[0].id, directorUserId: null };
 
-  if (hasAny(name, ["director"]) && hasAny(name, ["loan", "current account"])) {
+  if (hasAny(name, ["director", "directors"]) && hasAny(name, ["loan", "loans", "current account"])) {
     const director = context.directors.filter((d) => {
-      const parts = words(d.name).split(" ").filter((p) => p.length > 2);
-      return parts.length > 0 && parts.some((p) => name.split(" ").includes(p));
+      const parts = words(d.name).split(" ").filter((p) => p.length > 2 && p !== "director");
+      return parts.length > 0 && hasAny(name, parts);
     });
     // With one director there's no one else it could be.
     const only = director.length === 1 ? director[0] : context.directors.length === 1 ? context.directors[0] : null;
     return { kind: "director_loan", bankAccountId: null, directorUserId: only?.id ?? null };
   }
   // The year's depreciation charge is an expense; what has built up against the assets is not.
-  if (name.includes("depreciation") && !name.includes("accumulated")) return { kind: "profit_and_loss", ...none };
-  if (hasAny(name, ["accumulated depreciation", "fixed asset", "equipment", "computer", "furniture", "fixtures", "motor vehicle", "plant and machinery"])) {
+  if (hasAny(name, ["accumulated depreciation", "fixed asset", "fixed assets", "equipment", "computer", "computers", "furniture", "fixtures", "motor vehicle", "motor vehicles", "plant and machinery"])) {
     return { kind: "fixed_assets", ...none };
   }
-  if (hasAny(name, ["retained earnings", "retained profit", "profit and loss reserve", "p&l reserve", "profit & loss reserve", "profit and loss account"])) {
+  if (hasAny(name, ["retained earnings", "retained profit", "retained profits", "profit and loss reserve", "p&l reserve", "profit & loss reserve", "profit and loss account"])) {
     return { kind: "retained_earnings", ...none };
   }
-  if (hasAny(name, ["share capital", "ordinary shares", "called up"])) return { kind: "share_capital", ...none };
+  if (hasAny(name, ["share capital", "ordinary shares", "called up share capital"])) return { kind: "share_capital", ...none };
   if (hasAny(name, ["corporation tax"])) return { kind: "corporation_tax", ...none };
-  if (/\bvat\b/.test(name)) return { kind: "vat", ...none };
-  if (hasAny(name, ["paye", "national insurance", " nic", "hmrc payroll"])) return { kind: "paye", ...none };
-  if (hasAny(name, ["debtors", "accounts receivable", "trade receivables"])) return { kind: "debtors", ...none };
-  if (hasAny(name, ["creditors", "accounts payable", "trade payables", "accruals", "accrued"])) {
+  if (hasAny(name, ["vat"])) return { kind: "vat", ...none };
+  if (hasAny(name, ["paye", "national insurance", "nic", "nics"])) return { kind: "paye", ...none };
+  if (hasAny(name, ["debtors", "debtor", "accounts receivable", "trade receivables"])) return { kind: "debtors", ...none };
+  if (hasAny(name, ["creditors", "creditor", "accounts payable", "trade payables", "accruals", "accrued"])) {
     return { kind: "creditors", ...none };
   }
-  if (/\b(bank|current account|savings|deposit account|cash at bank)\b/.test(name)) {
+  // Charges and interest on the bank account are costs, not the account.
+  if (hasAny(name, ["bank charges", "bank fees", "bank interest"])) return { kind: "profit_and_loss", ...none };
+  // Anything that sounds like the balance sheet is kept aside, so a guess can't change the reserves.
+  if (hasAny(name, BALANCE_SHEET)) return bySign;
+  if (hasAny(name, ["bank", "current account", "savings", "savings account", "deposit account", "cash at bank"])) {
     const only = context.bankAccounts.length === 1 ? context.bankAccounts[0].id : null;
     return { kind: "bank", bankAccountId: only, directorUserId: null };
   }
-  if (
-    hasAny(name, [
-      "sales", "revenue", "turnover", "income", "fees", "cost of sales", "cost of goods", "expense",
-      "rent", "rates", "wages", "salaries", "travel", "subscriptions", "software", "advertising", "marketing",
-      "insurance", "telephone", "internet", "postage", "printing", "stationery", "accountancy", "legal",
-      "bank charges", "bank fees", "interest", "depreciation", "entertainment", "meals", "training",
-      "consulting", "contractor", "light", "heat", "utilities", "repairs", "general",
-    ]) ||
-    name === "current year earnings"
-  ) {
-    return { kind: "profit_and_loss", ...none };
-  }
-  return { kind: debitMinusCredit >= 0 ? "other_asset" : "other_liability", ...none };
+  if (hasAny(name, PROFIT_AND_LOSS) || name === "current year earnings") return { kind: "profit_and_loss", ...none };
+  return bySign;
 }
 
 /**
