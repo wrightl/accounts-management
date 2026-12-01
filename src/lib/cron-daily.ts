@@ -15,19 +15,28 @@ export async function runDailyCron() {
   let reminders: Record<string, unknown> = { skipped: "no database" };
   let purged = 0;
   let abandonedImports = 0;
+  let rateLimitBuckets = 0;
   let billingEmails: Record<string, unknown> = { skipped: "no database" };
   let notifications: Record<string, unknown> = { skipped: "no database" };
   let weeklyClose: Record<string, unknown> = { skipped: "no database" };
+  let vatObligations: Record<string, unknown> = { skipped: "no database" };
+  let incomeTax: Record<string, unknown> = { skipped: "no database" };
 
   if (process.env.DATABASE_URL) {
     const queued = await enqueueOverdueReminders();
     const drained = await drainSendJobs();
     reminders = { queued, ...drained };
     purged = await purgeOldPlatformLogs(90);
+    const { purgeOldRateLimitBuckets } = await import("@/lib/rate-limit");
+    rateLimitBuckets = await purgeOldRateLimitBuckets();
     const { purgeAbandonedImports } = await import("@/lib/invoices/import/purge");
     abandonedImports = await purgeAbandonedImports();
     const { processBillingLifecycleEmails } = await import("@/lib/billing/emails");
     billingEmails = await processBillingLifecycleEmails();
+    // Before the notification scanners, so deadline reminders use HMRC's VAT and Income Tax dates.
+    const { syncAllItsa, syncAllVatObligations } = await import("@/lib/hmrc/vat-obligations-cron");
+    vatObligations = await syncAllVatObligations();
+    incomeTax = await syncAllItsa();
     const { runNotificationScanners } = await import("@/lib/notifications");
     notifications = await runNotificationScanners();
     const { sendWeeklyCloseDigests } = await import("@/lib/close/digest");
@@ -35,5 +44,16 @@ export async function runDailyCron() {
     await updatePlatformSettings({ lastCronDailyAt: new Date() });
   }
 
-  return { recurring, reminders, purged, abandonedImports, billingEmails, notifications, weeklyClose };
+  return {
+    recurring,
+    reminders,
+    purged,
+    rateLimitBuckets,
+    abandonedImports,
+    billingEmails,
+    notifications,
+    weeklyClose,
+    vatObligations,
+    incomeTax,
+  };
 }

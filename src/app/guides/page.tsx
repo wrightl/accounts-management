@@ -123,7 +123,7 @@ export default function GuidesPage() {
                 .
               </p>
               <p className="text-xs text-yellow-800">
-                Last updated: September 2026
+                Last updated: November 2026
               </p>
             </div>
           </section>

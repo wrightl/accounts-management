@@ -360,7 +360,7 @@ export async function loadYearEndData(
       source: invoices.source,
     })
     .from(invoices)
-    .innerJoin(clients, eq(invoices.clientId, clients.id))
+    .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
     .where(
       and(
         eq(invoices.companyId, companyId),
@@ -471,7 +471,7 @@ export async function loadYearEndData(
       invoices,
       and(eq(creditNotes.invoiceId, invoices.id), eq(invoices.companyId, companyId)),
     )
-    .innerJoin(clients, eq(creditNotes.clientId, clients.id))
+    .innerJoin(clients, and(eq(creditNotes.clientId, clients.id), eq(clients.companyId, creditNotes.companyId)))
     .where(
       and(
         eq(creditNotes.companyId, companyId),
@@ -497,7 +497,7 @@ export async function loadYearEndData(
       invoices,
       and(eq(invoiceWriteOffs.invoiceId, invoices.id), eq(invoices.companyId, companyId)),
     )
-    .innerJoin(clients, eq(invoices.clientId, clients.id))
+    .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
     .where(
       and(
         eq(invoiceWriteOffs.companyId, companyId),
@@ -664,7 +664,7 @@ export async function loadYearEndData(
       reimbursementPaidOn: sql<string | null>`(${reimbursements.paidAt} at time zone 'Europe/London')::date`,
     })
     .from(expenses)
-    .leftJoin(clients, eq(expenses.clientId, clients.id))
+    .leftJoin(clients, and(eq(expenses.clientId, clients.id), eq(clients.companyId, expenses.companyId)))
     .leftJoin(reimbursementItems, eq(reimbursementItems.expenseId, expenses.id))
     .leftJoin(
       reimbursements,
@@ -864,7 +864,7 @@ export async function loadYearEndData(
         })
         .from(payments)
         .innerJoin(invoices, eq(payments.invoiceId, invoices.id))
-        .innerJoin(clients, eq(invoices.clientId, clients.id))
+        .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
         .where(
           and(
             eq(invoices.companyId, companyId),
@@ -892,7 +892,7 @@ export async function loadYearEndData(
           invoices,
           and(eq(creditNotes.invoiceId, invoices.id), eq(invoices.companyId, companyId)),
         )
-        .innerJoin(clients, eq(creditNotes.clientId, clients.id))
+        .innerJoin(clients, and(eq(creditNotes.clientId, clients.id), eq(clients.companyId, creditNotes.companyId)))
         .where(
           and(
             eq(creditNotes.companyId, companyId),

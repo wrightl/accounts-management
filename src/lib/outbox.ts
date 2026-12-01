@@ -262,7 +262,7 @@ export async function enqueueOverdueReminders(): Promise<number> {
     })
     .from(invoices)
     .innerJoin(companies, eq(companies.id, invoices.companyId))
-    .innerJoin(clients, eq(clients.id, invoices.clientId))
+    .innerJoin(clients, and(eq(clients.id, invoices.clientId), eq(clients.companyId, invoices.companyId)))
     .where(
       and(
         eq(invoices.status, "sent"),
@@ -394,7 +394,7 @@ async function deliverReminder(
       clientName: clients.name,
     })
     .from(invoices)
-    .innerJoin(clients, eq(invoices.clientId, clients.id))
+    .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
     .where(eq(invoices.id, invoiceId))
     .limit(1);
   if (!row) throw new Error("Invoice not found");

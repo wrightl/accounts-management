@@ -20,6 +20,7 @@ import {
 import type { GenericCsvMapping } from "@/lib/bank/types";
 import type { ParsedInvoice } from "@/lib/invoices/import/parse";
 import { TAX_CODES } from "@/lib/tax-codes";
+import { VAT_ACCOUNTING_SCHEMES } from "@/lib/vat-schemes";
 
 /**
  * Currency columns shared by client documents (invoices, quotes, orders).
@@ -77,6 +78,9 @@ export const invoiceSourceEnum = pgEnum("invoice_source", ["alfa", "import"]);
 export const vatPenceSourceEnum = pgEnum("vat_pence_source", ["derived", "receipt", "manual"]);
 /** VAT tax codes; see src/lib/tax-codes.ts. */
 export const taxCodeEnum = pgEnum("tax_code", TAX_CODES);
+
+export { VAT_ACCOUNTING_SCHEMES, type VatAccountingScheme } from "@/lib/vat-schemes";
+export const vatAccountingSchemeEnum = pgEnum("vat_accounting_scheme", VAT_ACCOUNTING_SCHEMES);
 export const invoiceStatusEnum = pgEnum("invoice_status", [
   "draft",
   "sent",
@@ -139,6 +143,8 @@ export const companies = pgTable("companies", {
   vatRegistered: boolean("vat_registered").notNull().default(false),
   /** Default VAT rate percentage for new lines when registered (e.g. 20). */
   defaultVatRate: integer("default_vat_rate").notNull().default(20),
+  /** How the company accounts for VAT; only "standard" can file from Alfa for now. */
+  vatAccountingScheme: vatAccountingSchemeEnum("vat_accounting_scheme").notNull().default("standard"),
   /** Default tax code for new lines when registered. Null until set; then it wins over the rate. */
   defaultTaxCode: taxCodeEnum("default_tax_code"),
   addressLines: text("address_lines"),
@@ -280,6 +286,19 @@ export const companies = pgTable("companies", {
   accountingBasis: accountingBasisEnum("accounting_basis"),
   /** Sole trader only: the date the business started trading. */
   tradingStartedOn: date("trading_started_on"),
+  /**
+   * Sole trader only: the owner's National Insurance number, which HMRC's
+   * Income Tax APIs take (roadmap item 19). Sealed with
+   * src/lib/crypto/secret-box.ts like the HMRC tokens, never stored in the
+   * clear: read and write it through src/lib/income-tax/settings.ts.
+   */
+  nino: text("nino"),
+  /**
+   * Sole trader only: income from self-employment and property, before
+   * expenses, by tax year ("2025-26" to pence), as the owner gave it for the
+   * check on when Making Tax Digital for Income Tax applies to them.
+   */
+  itsaQualifyingIncome: jsonb("itsa_qualifying_income").$type<Record<string, number>>(),
   /** Sole trader only: the member who owns the business. Null means the earliest admin. */
   ownerUserId: uuid("owner_user_id").references((): AnyPgColumn => users.id, {
     onDelete: "set null",
@@ -2276,6 +2295,21 @@ export const assistantDraftRequests = pgTable(
   (t) => [uniqueIndex("uniq_assistant_draft_requests_key").on(t.companyId, t.userId, t.requestKey)],
 );
 
+/**
+ * Fixed-window counters for rate limits (see src/lib/rate-limit.ts). Keys
+ * name who is limited, such as an IP or an assistant connection; no company
+ * owns a row. The daily cron deletes old windows.
+ */
+export const rateLimitBuckets = pgTable(
+  "rate_limit_buckets",
+  {
+    key: text("key").notNull(),
+    windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+    count: integer("count").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.key, t.windowStart] }), index("idx_rate_limit_buckets_window").on(t.windowStart)],
+);
+
 export type EntityType = (typeof entityTypeEnum.enumValues)[number];
 export type Company = typeof companies.$inferSelect;
 export type PlatformSettings = typeof platformSettings.$inferSelect;
@@ -2313,6 +2347,12 @@ export const hmrcConnections = pgTable(
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
     revokedByUserId: uuid("revoked_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    /** When VAT obligations were last fetched over this connection; null until the first sync. */
+    vatObligationsSyncedAt: timestamp("vat_obligations_synced_at", { withTimezone: true }),
+    /** When VAT liabilities and payments were last fetched over this connection; null until the first sync. */
+    vatAccountSyncedAt: timestamp("vat_account_synced_at", { withTimezone: true }),
+    /** When Income Tax businesses and obligations were last fetched over this connection; null until the first sync. */
+    itsaSyncedAt: timestamp("itsa_synced_at", { withTimezone: true }),
   },
   (t) => [
     index("idx_hmrc_connections_company").on(t.companyId),
@@ -2354,7 +2394,7 @@ export const hmrcOauthStates = pgTable(
 );
 
 /** What was sent to HMRC. VAT returns first (roadmap item 18); more kinds later. */
-export const taxSubmissionKindEnum = pgEnum("tax_submission_kind", ["vat_return"]);
+export const taxSubmissionKindEnum = pgEnum("tax_submission_kind", ["vat_return", "itsa_quarterly", "itsa_final_declaration"]);
 
 /**
  * Every submission Alfa makes to HMRC for a company, accepted or not: what
@@ -2398,6 +2438,165 @@ export const taxSubmissions = pgTable(
   ],
 );
 
+/**
+ * A VAT return someone has prepared (roadmap item 18, PR 3): the boxes as they
+ * stood, so whoever submits can see whether anything has changed since. One
+ * per company and period; preparing again replaces it.
+ */
+export const vatReturnPreparations = pgTable(
+  "vat_return_preparations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    periodStart: date("period_start", { mode: "string" }).notNull(),
+    periodEnd: date("period_end", { mode: "string" }).notNull(),
+    /** HMRC's key for the period, when it came from HMRC's obligations. */
+    periodKey: text("period_key"),
+    /** The nine boxes when it was prepared (pence for 1 to 5, whole pounds for 6 to 9). */
+    boxes: jsonb("boxes").$type<Record<string, number>>().notNull(),
+    note: text("note"),
+    preparedByUserId: uuid("prepared_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    preparedAt: timestamp("prepared_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("uniq_vat_return_preparations_period").on(t.companyId, t.periodStart, t.periodEnd)],
+);
+
+export const vatObligationStatusEnum = pgEnum("vat_obligation_status", ["open", "fulfilled"]);
+
+/**
+ * The VAT return periods HMRC expects from a company (roadmap item 18), as
+ * HMRC's obligations API last reported them. Deadlines show these in place of
+ * the calculated quarters once a sync has run for the active connection.
+ */
+export const vatObligations = pgTable(
+  "vat_obligations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    /** HMRC's key for the period, sent back when the return is submitted. */
+    periodKey: text("period_key").notNull(),
+    periodStart: date("period_start", { mode: "string" }).notNull(),
+    periodEnd: date("period_end", { mode: "string" }).notNull(),
+    dueDate: date("due_date", { mode: "string" }).notNull(),
+    status: vatObligationStatusEnum("status").notNull(),
+    /** When HMRC received the return; null while open. */
+    receivedOn: date("received_on", { mode: "string" }),
+    syncedAt: timestamp("synced_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    uniqueIndex("uniq_vat_obligations_period").on(t.companyId, t.environment, t.periodKey),
+    index("idx_vat_obligations_due").on(t.companyId, t.environment, t.dueDate),
+  ],
+);
+
+/**
+ * What HMRC says the company owes for VAT (roadmap item 18, PR 5), as its
+ * liabilities API last reported it. HMRC gives these no id, so each sync
+ * replaces the company's rows for the environment.
+ */
+export const vatLiabilities = pgTable(
+  "vat_liabilities",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    /** HMRC's charge type, such as "VAT Return Debit Charge". */
+    type: text("type").notNull(),
+    periodStart: date("period_start", { mode: "string" }),
+    periodEnd: date("period_end", { mode: "string" }),
+    originalAmountPence: integer("original_amount_pence").notNull(),
+    /** Still to pay; null when HMRC doesn't say, which it does once a charge is cleared. */
+    outstandingAmountPence: integer("outstanding_amount_pence"),
+    dueDate: date("due_date", { mode: "string" }),
+    syncedAt: timestamp("synced_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("idx_vat_liabilities_company").on(t.companyId, t.environment)],
+);
+
+/** VAT payments HMRC has received from the company, as its payments API last reported them. */
+export const vatPayments = pgTable(
+  "vat_payments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    amountPence: integer("amount_pence").notNull(),
+    /** When HMRC received it; HMRC leaves this out for some payment types. */
+    receivedOn: date("received_on", { mode: "string" }),
+    syncedAt: timestamp("synced_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("idx_vat_payments_company").on(t.companyId, t.environment)],
+);
+
+/**
+ * The VAT returns HMRC holds for filed periods (roadmap item 18, PR 6), read
+ * back once each, so a filed period can show HMRC's figures beside what Alfa
+ * sent and what the books say now. A filed return doesn't change at HMRC:
+ * errors are corrected on a later return.
+ */
+export const vatFiledReturns = pgTable(
+  "vat_filed_returns",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    periodKey: text("period_key").notNull(),
+    /**
+     * The nine boxes as HMRC holds them, in Alfa's units (pence for 1 to 5,
+     * whole pounds for 6 to 9). Null when HMRC has no copy to give, as for
+     * returns filed before Making Tax Digital.
+     */
+    boxes: jsonb("boxes").$type<Record<string, number>>(),
+    fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [uniqueIndex("uniq_vat_filed_returns_period").on(t.companyId, t.environment, t.periodKey)],
+);
+
+/**
+ * A correction of earlier VAT return errors carried into a later return
+ * (roadmap item 18, PR 6; HMRC VAT Notice 700/45). Only errors under the
+ * threshold can be corrected this way. The amount is fixed when the
+ * correction is added, so later changes to the earlier period show as a new
+ * error rather than moving a correction already made.
+ */
+export const vatReturnCorrections = pgTable(
+  "vat_return_corrections",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    /** The filed return the error was on. */
+    sourcePeriodKey: text("source_period_key").notNull(),
+    sourcePeriodStart: date("source_period_start", { mode: "string" }).notNull(),
+    sourcePeriodEnd: date("source_period_end", { mode: "string" }).notNull(),
+    /** The return the correction goes on. */
+    periodKey: text("period_key").notNull(),
+    /** Signed: positive when more VAT is owed to HMRC, negative when HMRC owes the company. */
+    netErrorPence: integer("net_error_pence").notNull(),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    /** Set when HMRC accepts the return carrying it; until then it can be taken out again. */
+    filedAt: timestamp("filed_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("uniq_vat_return_corrections").on(t.companyId, t.environment, t.sourcePeriodKey, t.periodKey),
+    index("idx_vat_return_corrections_period").on(t.companyId, t.environment, t.periodKey),
+  ],
+);
+
 export type TaxSubmission = typeof taxSubmissions.$inferSelect;
 
 export type BillingAccess = (typeof billingAccessEnum.enumValues)[number];
@@ -2408,6 +2607,7 @@ export type Notification = typeof notifications.$inferSelect;
 export type PushPlatform = (typeof pushPlatformEnum.enumValues)[number];
 
 export const schema = {
+  rateLimitBuckets,
   hmrcConnections,
   taxSubmissions,
   hmrcOauthStates,
@@ -2516,3 +2716,186 @@ export const dataOnboarding = pgTable("data_onboarding", {
   completedAt: timestamp("completed_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+/** The kinds of income source HMRC's business details API lists. */
+export const itsaBusinessTypeEnum = pgEnum("itsa_business_type", [
+  "self-employment",
+  "uk-property",
+  "foreign-property",
+  "property-unspecified",
+]);
+
+/**
+ * The income sources HMRC holds for a sole trader (roadmap item 19, PR 1), as
+ * its business details API last listed them. Each sync replaces the company's
+ * rows for the environment. One self-employment is the business these books
+ * are for: the only one, or the one the owner picked.
+ */
+export const itsaBusinesses = pgTable(
+  "itsa_businesses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    /** HMRC's id for the income source, such as "XAIS12345678910". */
+    businessId: text("business_id").notNull(),
+    typeOfBusiness: itsaBusinessTypeEnum("type_of_business").notNull(),
+    tradingName: text("trading_name"),
+    tradingType: text("trading_type"),
+    /** This self-employment is the business these books are for. */
+    linked: boolean("linked").notNull().default(false),
+    syncedAt: timestamp("synced_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    uniqueIndex("uniq_itsa_businesses_business").on(t.companyId, t.environment, t.businessId),
+    uniqueIndex("uniq_itsa_businesses_linked")
+      .on(t.companyId, t.environment)
+      .where(sql`${t.linked}`),
+  ],
+);
+
+/**
+ * Where a business has chosen to put one of its expense categories in a
+ * quarterly update (roadmap item 19, PR 2), in place of Alfa's default. A row
+ * also confirms a default that Alfa flags for checking.
+ */
+export const itsaCategoryMappings = pgTable(
+  "itsa_category_mappings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    /** The Alfa expense category, or "No category". */
+    category: text("category").notNull(),
+    /** One of HMRC_EXPENSE_LINES in src/lib/income-tax/categories.ts. */
+    line: text("line").notNull(),
+    /** The whole category is in the accounts but not claimed against tax. */
+    disallowable: boolean("disallowable").notNull().default(false),
+    updatedByUserId: uuid("updated_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("uniq_itsa_category_mappings_category").on(t.companyId, t.category)],
+);
+
+/**
+ * A tax calculation Alfa asked HMRC for (roadmap item 19, PR 4). HMRC works
+ * it out in the background, so it is pending until Alfa fetches the result,
+ * a few seconds later. The summary holds the figures Alfa shows, not HMRC's
+ * whole response.
+ */
+export const itsaCalculations = pgTable(
+  "itsa_calculations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    taxYear: text("tax_year").notNull(),
+    calculationId: text("calculation_id").notNull(),
+    /** "in-year", or "intent-to-finalise" before a final declaration. */
+    calculationType: text("calculation_type").notNull(),
+    triggeredAt: timestamp("triggered_at", { withTimezone: true }).notNull(),
+    triggeredByUserId: uuid("triggered_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    /** Null while HMRC is still working it out. */
+    retrievedAt: timestamp("retrieved_at", { withTimezone: true }),
+    summary: jsonb("summary").$type<Record<string, unknown>>(),
+  },
+  (t) => [
+    uniqueIndex("uniq_itsa_calculations_calculation").on(t.companyId, t.environment, t.calculationId),
+    index("idx_itsa_calculations_year").on(t.companyId, t.environment, t.taxYear, t.triggeredAt),
+  ],
+);
+
+/**
+ * The year-end adjustments and capital allowances for one tax year (roadmap
+ * item 19, PR 5), entered by hand and sent to HMRC as the annual submission.
+ * One row per company, environment and year; sending again replaces HMRC's
+ * copy. `nothingToAdd` records that the owner confirmed there are none.
+ */
+export const itsaAnnualSubmissions = pgTable(
+  "itsa_annual_submissions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    taxYear: text("tax_year").notNull(),
+    /** Pence by HMRC field name, e.g. { annualInvestmentAllowance: 120000 }. */
+    figures: jsonb("figures").$type<Record<string, number>>().notNull(),
+    nothingToAdd: boolean("nothing_to_add").notNull().default(false),
+    updatedByUserId: uuid("updated_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    /** When these figures were last accepted by HMRC; null until then, and again after a change. */
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    sentCorrelationId: text("sent_correlation_id"),
+    /**
+     * HMRC holds figures Alfa sent for this year. Stays true after a change or
+     * a "nothing to add" until HMRC's copy is replaced or cleared, so the
+     * final declaration can't go ahead on figures HMRC shouldn't have.
+     */
+    hmrcHasFigures: boolean("hmrc_has_figures").notNull().default(false),
+  },
+  (t) => [uniqueIndex("uniq_itsa_annual_submissions_year").on(t.companyId, t.environment, t.taxYear)],
+);
+
+/**
+ * A self-employment loss from an earlier year recorded with HMRC to carry
+ * forward (roadmap item 19, PR 5). HMRC gives each one an id.
+ */
+export const itsaLosses = pgTable(
+  "itsa_losses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    businessId: text("business_id").notNull(),
+    /** The tax year the loss is brought forward from, as HMRC names it. */
+    taxYearBroughtForwardFrom: text("tax_year_brought_forward_from").notNull(),
+    lossPence: integer("loss_pence").notNull(),
+    /** HMRC's id; null while the loss is claimed here but HMRC hasn't confirmed it. */
+    hmrcLossId: text("hmrc_loss_id"),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("uniq_itsa_losses_year").on(t.companyId, t.environment, t.businessId, t.taxYearBroughtForwardFrom),
+  ],
+);
+
+/** A quarterly update for one income source, or the year's final declaration. */
+export const itsaObligationKindEnum = pgEnum("itsa_obligation_kind", ["quarterly", "final_declaration"]);
+
+/**
+ * What HMRC expects from a sole trader for Income Tax (roadmap item 19, PR 1):
+ * quarterly updates for the linked self-employment, and final declarations,
+ * as HMRC's obligations API last reported them. HMRC gives these no id, so
+ * each sync replaces the company's rows for the environment.
+ */
+export const itsaObligations = pgTable(
+  "itsa_obligations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    kind: itsaObligationKindEnum("kind").notNull(),
+    /** The income source a quarterly update is for; null for a final declaration. */
+    businessId: text("business_id"),
+    periodStart: date("period_start", { mode: "string" }).notNull(),
+    periodEnd: date("period_end", { mode: "string" }).notNull(),
+    dueDate: date("due_date", { mode: "string" }).notNull(),
+    status: vatObligationStatusEnum("status").notNull(),
+    /** When HMRC received the update or declaration; null while open. */
+    receivedOn: date("received_on", { mode: "string" }),
+    syncedAt: timestamp("synced_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("idx_itsa_obligations_due").on(t.companyId, t.environment, t.dueDate)],
+);

@@ -59,7 +59,7 @@ export async function listQuotes(companyId: string, filters: QuoteListFilters = 
       clientName: clientDisplayNameSql.as("client_name"),
     })
     .from(quotes)
-    .innerJoin(clients, eq(quotes.clientId, clients.id))
+    .innerJoin(clients, and(eq(quotes.clientId, clients.id), eq(clients.companyId, quotes.companyId)))
     .where(where)
     .orderBy(desc(quotes.createdAt));
 
@@ -139,7 +139,7 @@ export async function getQuoteDetail(companyId: string, id: string) {
   const rows = await db
     .select({ quote: quotes, client: clients })
     .from(quotes)
-    .innerJoin(clients, eq(quotes.clientId, clients.id))
+    .innerJoin(clients, and(eq(quotes.clientId, clients.id), eq(clients.companyId, quotes.companyId)))
     .where(and(eq(quotes.id, id), eq(quotes.companyId, companyId)))
     .limit(1);
   if (!rows[0]) return null;

@@ -36,7 +36,8 @@ export default async function DeadlinesPage() {
     hasPermission("accounts:write"),
     hasPermission("settings:manage"),
   ]);
-  const { deadlines, settings, missingCompaniesHouse } = await getDeadlines(companyId);
+  const { deadlines, settings, missingCompaniesHouse, vatObligationsSyncedAt, itsaSyncedAt } =
+    await getDeadlines(companyId);
   const isLtd = settings.entityType === "limited_company";
   // Admins edit Companies House details; everyone else can view them.
   const companiesHouseHref = canManage
@@ -101,14 +102,50 @@ export default async function DeadlinesPage() {
                 paying corporation tax in instalments aren&apos;t covered.
               </p>
             ) : (
-              <p>
-                Self Assessment returns and payments are due on 31 January after the tax year ends
-                on 5 April, with a second payment on account on 31 July.
-              </p>
+              <>
+                <p>
+                  Self Assessment returns and payments are due on 31 January after the tax year ends
+                  on 5 April, with a second payment on account on 31 July.
+                </p>
+                {itsaSyncedAt ? (
+                  <p>
+                    Income Tax quarterly updates and final declarations come from HMRC, last checked{" "}
+                    <DisplayDate value={itsaSyncedAt} withTime />. Each shows as done once HMRC has
+                    received it.
+                  </p>
+                ) : settings.mtdIncomeTaxFrom ? (
+                  <p>
+                    Making Tax Digital for Income Tax applies from{" "}
+                    <DisplayDate value={settings.mtdIncomeTaxFrom} />, going by the income you gave on
+                    the{" "}
+                    <Link href="/income-tax" className="underline">
+                      Income Tax
+                    </Link>{" "}
+                    page. Quarterly updates are due on 7 August, 7 November, 7 February and 7 May,
+                    and the final declaration replaces the Self Assessment return.
+                  </p>
+                ) : (
+                  <p>
+                    Check on the{" "}
+                    <Link href="/income-tax" className="underline">
+                      Income Tax
+                    </Link>{" "}
+                    page whether Making Tax Digital for Income Tax applies to you, to see its
+                    quarterly updates here.
+                  </p>
+                )}
+              </>
             )}
-            {settings.vatRegistered ? (
+            {settings.vatRegistered && vatObligationsSyncedAt ? (
+              <p>
+                VAT return periods and due dates come from HMRC, last checked{" "}
+                <DisplayDate value={vatObligationsSyncedAt} withTime />. A return shows as done once
+                HMRC has received it.
+              </p>
+            ) : settings.vatRegistered ? (
               <p>
                 VAT returns and payments are due one month and seven days after each quarter ends.
+                Connect to HMRC in Settings to use HMRC&apos;s own periods and dates.
               </p>
             ) : null}
           </HowWorkedOut>
@@ -137,12 +174,23 @@ export default async function DeadlinesPage() {
                         {d.label}
                       </p>
                       <p className="text-sm text-muted">
-                        {[d.period, d.source === "companies_house" ? "Date from Companies House" : null]
+                        {[
+                          d.period,
+                          d.source === "companies_house"
+                            ? "Date from Companies House"
+                            : d.source === "hmrc"
+                              ? "Date from HMRC"
+                              : null,
+                        ]
                           .filter(Boolean)
                           .join(" · ")}
                       </p>
                       {d.status !== "done" ? (
                         <p className="mt-1 max-w-xl text-xs text-muted">{d.detail}</p>
+                      ) : d.filedWithHmrc && d.filedOn ? (
+                        <p className="mt-1 text-xs text-muted">
+                          HMRC received it <DisplayDate value={d.filedOn} />
+                        </p>
                       ) : d.filedOn ? (
                         <p className="mt-1 text-xs text-muted">
                           Marked done <DisplayDate value={d.filedOn} />
@@ -162,12 +210,14 @@ export default async function DeadlinesPage() {
                     </TD>
                     {canWrite ? (
                       <TD className="text-right align-top">
-                        <DeadlineDoneButton
-                          kind={d.kind}
-                          dueDate={d.dueDate}
-                          done={d.status === "done"}
-                          label={d.label}
-                        />
+                        {d.filedWithHmrc ? null : (
+                          <DeadlineDoneButton
+                            kind={d.kind}
+                            dueDate={d.dueDate}
+                            done={d.status === "done"}
+                            label={d.label}
+                          />
+                        )}
                       </TD>
                     ) : null}
                   </TR>
@@ -178,7 +228,7 @@ export default async function DeadlinesPage() {
         )}
       </section>
 
-      {settings.vatRegistered && canManage ? (
+      {settings.vatRegistered && canManage && !vatObligationsSyncedAt ? (
         <section className="mt-10 max-w-3xl">
           <h2 className="font-display text-lg font-semibold">VAT quarters</h2>
           <div className="mt-3">

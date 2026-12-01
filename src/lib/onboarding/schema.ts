@@ -1,3 +1,4 @@
+import { poundsInputToPence } from "@/lib/income-tax/mtd";
 import { z } from "zod";
 import { resolveBankFieldsFromForm } from "@/lib/bank/resolve-bank-fields";
 import {
@@ -58,6 +59,20 @@ export const onboardingSchema = z.discriminatedUnion("entityType", [
     entityType: z.literal("sole_trader"),
     ...shared,
     utr: optionalText,
+    // Income from self-employment and property last tax year, for the Making Tax Digital check.
+    mtdIncome: z
+      .string()
+      .trim()
+      .optional()
+      .transform((v, ctx) => {
+        if (!v) return null;
+        const pence = poundsInputToPence(v);
+        if (pence === null) {
+          ctx.addIssue({ code: "custom", message: "Enter an amount in pounds, like 32,500" });
+          return z.NEVER;
+        }
+        return pence;
+      }),
   }),
 ]);
 
@@ -75,6 +90,7 @@ export function onboardingRawFromFormData(formData: FormData): Record<string, un
       name: formData.get("name"),
       legalName: formData.get("legalName"),
       utr: formData.get("utr") ?? "",
+      mtdIncome: formData.get("mtdIncome") ?? "",
       addressLines: formData.get("addressLines") ?? "",
       email: formData.get("email") ?? "",
       financialYearEndMonth: formData.get("financialYearEndMonth") ?? "3",

@@ -10,6 +10,7 @@ describe("accountant RBAC (filing, read-only records and queries)", () => {
       "queries:read",
       "records:read",
       "reports:export",
+      "tax:prepare",
       "workspace:read",
     ]);
   });
@@ -35,5 +36,13 @@ describe("accountant RBAC (filing, read-only records and queries)", () => {
         expect(can(role, permission)).toBe(true);
       }
     }
+  });
+
+  it("only admins can submit a return to HMRC; the accountant and co-founders can prepare one", () => {
+    expect(can("admin", "tax:submit")).toBe(true);
+    expect(can("accountant", "tax:submit")).toBe(false);
+    expect(can("user", "tax:submit")).toBe(false);
+    expect(can("pending", "tax:submit")).toBe(false);
+    for (const role of ["admin", "user", "accountant"] as const) expect(can(role, "tax:prepare")).toBe(true);
   });
 });

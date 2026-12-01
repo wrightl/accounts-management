@@ -385,7 +385,7 @@ async function loadOpenDraft(companyId: string, batchId: string, draftId: string
     .from(invoiceImportDrafts)
     .innerJoin(
       invoiceImportBatches,
-      eq(invoiceImportDrafts.batchId, invoiceImportBatches.id),
+      and(eq(invoiceImportDrafts.batchId, invoiceImportBatches.id), eq(invoiceImportBatches.companyId, invoiceImportDrafts.companyId)),
     )
     .where(
       and(

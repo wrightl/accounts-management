@@ -1,0 +1,3 @@
+# Drizzle snapshots are generated and stay committed (drizzle-kit needs the
+# latest one to generate the next migration), but they are hidden from diffs.
+drizzle/meta/*.json linguist-generated=true -diff

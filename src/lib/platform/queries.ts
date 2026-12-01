@@ -573,7 +573,7 @@ export async function listPlatformSendJobs(
     })
     .from(sendJobs)
     .innerJoin(companies, eq(companies.id, sendJobs.companyId))
-    .leftJoin(invoices, eq(invoices.id, sendJobs.invoiceId))
+    .leftJoin(invoices, and(eq(invoices.id, sendJobs.invoiceId), eq(invoices.companyId, sendJobs.companyId)))
     .where(sendJobsWhere(opts))
     .orderBy(desc(sendJobs.createdAt))
     .limit(limit)

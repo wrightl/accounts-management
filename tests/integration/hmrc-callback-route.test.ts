@@ -2,14 +2,33 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { NextRequest } from "next/server";
 import { createTestDb, type TestDatabase } from "@/db/pglite";
 import { setTestDb, type Database } from "@/db";
-import { hmrcConnections, users } from "@/db/schema";
+import { companies, hmrcConnections, users, vatObligations } from "@/db/schema";
+import { eq } from "drizzle-orm";
 import { resetServerEnvCache } from "@/env";
 import { seedCompany } from "@/lib/test/seed-company";
 
 vi.mock("server-only", () => ({}));
 const auth = vi.hoisted(() => ({ user: null as null | Record<string, unknown> }));
 vi.mock("@/lib/auth", () => ({ getCurrentUser: vi.fn(async () => auth.user) }));
-vi.mock("@/lib/errors/report", () => ({ reportError: vi.fn(async () => {}) }));
+const reported = vi.hoisted(() => ({ errors: [] as unknown[] }));
+vi.mock("@/lib/errors/report", () => ({
+  reportError: vi.fn(async (params: { source: string }) => {
+    reported.errors.push(params.source);
+  }),
+}));
+// Reading the browser's details needs a real request; any fixed context will do here.
+vi.mock("@/lib/hmrc/request-context", () => ({
+  hmrcClientContext: vi.fn(async (userId: string | null) => ({
+    method: "WEB_APP_VIA_SERVER",
+    userId,
+    deviceId: null,
+    web: null,
+    publicIp: null,
+    publicPort: null,
+    publicIpAt: new Date(),
+    multiFactor: [],
+  })),
+}));
 
 const ENV = {
   HMRC_CLIENT_ID: "client-id",
@@ -57,6 +76,7 @@ beforeEach(async () => {
     .returning();
   adminId = admin!.id;
   auth.user = { role: "admin", companyId, localUserId: adminId };
+  reported.errors = [];
 });
 
 afterEach(async () => {
@@ -102,6 +122,49 @@ describe("the HMRC callback", () => {
     const result = await callback(`code=c&state=${encodeURIComponent(url.searchParams.get("state")!)}`);
     expect(result.location).toBe("https://alfa.example/settings/hmrc?hmrc=connected");
     expect(await db.select().from(hmrcConnections)).toHaveLength(1);
+  });
+
+  it("fetches the VAT periods, and what's owed and paid, straight after connecting a VAT registered company", async () => {
+    await db.update(companies).set({ vatRegistered: true, vatNumber: "GB123456789" }).where(eq(companies.id, companyId));
+    const url = new URL(await startHmrcConnect({ companyId, userId: adminId }));
+    const fetchImpl = vi.fn(async (input: URL | string) =>
+      String(input).includes("/oauth/token")
+        ? new Response(JSON.stringify({ access_token: "a", refresh_token: "r", expires_in: 14400 }), { status: 200 })
+        : String(input).includes("/obligations")
+          ? new Response(
+              JSON.stringify({
+                obligations: [{ periodKey: "26A4", start: "2026-10-01", end: "2026-12-31", due: "2027-02-07", status: "O" }],
+              }),
+              { status: 200 },
+            )
+          : new Response(JSON.stringify({ code: "NOT_FOUND", message: "None" }), { status: 404 }),
+    );
+    vi.stubGlobal("fetch", fetchImpl);
+    const result = await callback(`code=c&state=${encodeURIComponent(url.searchParams.get("state")!)}`);
+    expect(result.location).toBe("https://alfa.example/settings/hmrc?hmrc=connected");
+    expect(String(fetchImpl.mock.calls[1]![0])).toContain("/organisations/vat/123456789/obligations");
+    expect(String(fetchImpl.mock.calls[2]![0])).toContain("/organisations/vat/123456789/liabilities");
+    expect(String(fetchImpl.mock.calls[3]![0])).toContain("/organisations/vat/123456789/payments");
+    const rows = await db.select().from(vatObligations);
+    expect(rows.map((r) => [r.periodKey, r.status])).toEqual([["26A4", "open"]]);
+    expect(reported.errors).toEqual([]);
+  });
+
+  it("still reports connected when the VAT periods can't be fetched", async () => {
+    await db.update(companies).set({ vatRegistered: true, vatNumber: "GB123456789" }).where(eq(companies.id, companyId));
+    const url = new URL(await startHmrcConnect({ companyId, userId: adminId }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: URL | string) =>
+        String(input).includes("/oauth/token")
+          ? new Response(JSON.stringify({ access_token: "a", refresh_token: "r", expires_in: 14400 }), { status: 200 })
+          : new Response(JSON.stringify({ code: "SERVER_ERROR", message: "Down" }), { status: 500 }),
+      ),
+    );
+    const result = await callback(`code=c&state=${encodeURIComponent(url.searchParams.get("state")!)}`);
+    expect(result.location).toBe("https://alfa.example/settings/hmrc?hmrc=connected");
+    expect(await db.select().from(hmrcConnections)).toHaveLength(1);
+    expect(reported.errors).toEqual(["hmrc.vat_obligations"]);
   });
 
   it("is unavailable until the server is set up", async () => {

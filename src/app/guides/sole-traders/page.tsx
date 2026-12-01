@@ -234,6 +234,34 @@ export default function SoleTradersGuidePage() {
             </GuideParagraph>
           </GuideSubsection>
 
+          <GuideSubsection title="Making Tax Digital for Income Tax">
+            <GuideParagraph>
+              Making Tax Digital for Income Tax replaces the annual Self
+              Assessment return for many sole traders and landlords. You keep
+              digital records in compatible software, send HMRC an update every
+              quarter and make a final declaration after the tax year ends.
+              Whether it applies to you depends on your qualifying income: your
+              self-employment and property income before expenses.
+            </GuideParagraph>
+            <GuideBulletList
+              items={[
+                "From 6 April 2026 — qualifying income over £50,000",
+                "From 6 April 2027 — qualifying income over £30,000",
+                "From 6 April 2028 — qualifying income over £20,000",
+              ]}
+            />
+            <GuideParagraph>
+              HMRC looks at the tax return from two years earlier, so your
+              2025/26 return decides whether you start in April 2027. Quarterly
+              updates are due on 7 August, 7 November, 7 February and 7 May, and
+              the final declaration by 31 January. Check{" "}
+              <HmrcLink href="https://www.gov.uk/guidance/check-if-youre-eligible-for-making-tax-digital-for-income-tax">
+                whether Making Tax Digital for Income Tax applies to you
+              </HmrcLink>
+              .
+            </GuideParagraph>
+          </GuideSubsection>
+
           <GuideSubsection title="Payment on Account">
             <GuideParagraph>
               If your last Self Assessment tax bill was more than £1,000, you&apos;ll

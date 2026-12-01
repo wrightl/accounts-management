@@ -318,7 +318,7 @@ export async function labelsForBankTransactions(
       color: labels.color,
     })
     .from(bankTransactionLabels)
-    .innerJoin(labels, eq(bankTransactionLabels.labelId, labels.id))
+    .innerJoin(labels, and(eq(bankTransactionLabels.labelId, labels.id), eq(labels.companyId, companyId)))
     .where(
       and(
         inArray(bankTransactionLabels.bankTransactionId, ids),
@@ -343,7 +343,7 @@ export async function labelsForExpenses(
       color: labels.color,
     })
     .from(expenseLabels)
-    .innerJoin(labels, eq(expenseLabels.labelId, labels.id))
+    .innerJoin(labels, and(eq(expenseLabels.labelId, labels.id), eq(labels.companyId, companyId)))
     .where(
       and(
         inArray(expenseLabels.expenseId, ids),

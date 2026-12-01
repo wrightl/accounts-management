@@ -1,0 +1,2 @@
+CREATE TYPE "public"."vat_accounting_scheme" AS ENUM('standard', 'cash', 'flat_rate');--> statement-breakpoint
+ALTER TABLE "companies" ADD COLUMN "vat_accounting_scheme" "vat_accounting_scheme" DEFAULT 'standard' NOT NULL;

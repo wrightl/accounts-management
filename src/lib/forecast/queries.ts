@@ -18,7 +18,7 @@ import { rowOfCompany } from "@/lib/tenant-scope";
 import { listMilestonesReadyToBill } from "@/lib/close/checklist";
 import { clientDisplayNameSql } from "@/lib/clients/sql";
 import { creditAdjustmentsByInvoice } from "@/lib/credit-notes/adjustments";
-import { todayIsoDate } from "@/lib/dates";
+import { formatIsoDateLong, todayIsoDate } from "@/lib/dates";
 import {
   FORECAST_WEEKS,
   shiftDays,
@@ -33,6 +33,8 @@ import { getReimbursementBalances } from "@/lib/reimbursements/queries";
 import { getVatSummary } from "@/lib/reports/queries";
 import { vatDueDate, vatQuarterFor } from "@/lib/safe-to-pay/calc";
 import { getCashAtBank } from "@/lib/safe-to-pay/queries";
+import { getStoredVatAccount } from "@/lib/hmrc/vat-account";
+import { hmrcChargesPeriod, liabilityLabel, outstandingLiabilities } from "@/lib/vat-return/hmrc-account";
 
 /** Unpaid invoices, paid on their due date (overdue ones flagged). */
 async function invoiceEvents(companyId: string, today: string): Promise<ForecastEvent[]> {
@@ -47,7 +49,7 @@ async function invoiceEvents(companyId: string, today: string): Promise<Forecast
       grossPence: invoices.grossPence,
     })
     .from(invoices)
-    .innerJoin(clients, eq(invoices.clientId, clients.id))
+    .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
     .where(and(eq(invoices.companyId, companyId), eq(invoices.status, "sent")));
   if (open.length === 0) return [];
   const ids = open.map((i) => i.id);
@@ -146,7 +148,9 @@ async function recurringEvents(
 
 /**
  * VAT payments falling in the window: last quarter's when not yet due, and
- * this quarter's projected from the VAT so far.
+ * this quarter's projected from the VAT so far. Once Alfa has checked with
+ * HMRC, what HMRC says is still owed takes the place of the estimate for any
+ * quarter it has charged, on HMRC's due date (overdue VAT lands this week).
  */
 async function vatEvents(
   companyId: string,
@@ -157,8 +161,17 @@ async function vatEvents(
   const current = vatQuarterFor(today, firstQuarterEndMonth);
   const previous = vatQuarterFor(addDays(current.start, -1), firstQuarterEndMonth);
   const events: ForecastEvent[] = [];
+  const account = await getStoredVatAccount(companyId);
+  for (const l of account ? outstandingLiabilities(account.liabilities) : []) {
+    events.push({
+      date: l.dueDate ?? today,
+      amountPence: -l.outstandingAmountPence!,
+      kind: "vat",
+      label: `${liabilityLabel(l, formatIsoDateLong)} (owed to HMRC)`,
+    });
+  }
   const previousDue = vatDueDate(previous.end);
-  if (previousDue >= today) {
+  if (previousDue >= today && !(account && hmrcChargesPeriod(account.liabilities, previous))) {
     const vat = await getVatSummary(companyId, previous.start, previous.end);
     if (vat.netVatPence > 0) {
       events.push({ date: previousDue, amountPence: -vat.netVatPence, kind: "vat", label: "VAT return" });

@@ -55,7 +55,11 @@ export type Permission =
   /** Raise, close and reopen accountant queries. */
   | "queries:raise"
   /** Connect the company to HMRC, or disconnect it. Admins only: it grants Alfa authority to file. */
-  | "tax:connect";
+  | "tax:connect"
+  /** Mark a VAT return as prepared, ready for an admin to check and submit. */
+  | "tax:prepare"
+  /** Submit a return to HMRC. Admins only: it is a legal declaration for the business. */
+  | "tax:submit";
 
 const PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
   admin: new Set<Permission>([
@@ -71,6 +75,8 @@ const PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     "books:lock",
     "queries:read",
     "tax:connect",
+    "tax:prepare",
+    "tax:submit",
   ]),
   user: new Set<Permission>([
     "accounts:read",
@@ -81,6 +87,7 @@ const PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     "workspace:read",
     "reports:export",
     "queries:read",
+    "tax:prepare",
   ]),
   accountant: new Set<Permission>([
     "records:read",
@@ -90,6 +97,7 @@ const PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     "books:lock",
     "queries:read",
     "queries:raise",
+    "tax:prepare",
   ]),
   pending: new Set<Permission>(),
   platform_admin: new Set<Permission>(),

@@ -65,8 +65,8 @@ export async function listInvoices(companyId: string, scope: RecordScope = "all"
       paidAt: invoices.paidAt,
     })
     .from(invoices)
-    .innerJoin(clients, eq(invoices.clientId, clients.id))
-    .leftJoin(orders, eq(invoices.orderId, orders.id))
+    .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
+    .leftJoin(orders, and(eq(invoices.orderId, orders.id), eq(orders.companyId, invoices.companyId)))
     .where(and(eq(invoices.companyId, companyId), scope === "pack" ? invoiceInPack : undefined))
     .orderBy(desc(invoices.createdAt));
 
@@ -276,7 +276,7 @@ export async function getInvoiceDetail(
       importFilename: invoiceImportBatches.filename,
     })
     .from(invoices)
-    .innerJoin(clients, eq(invoices.clientId, clients.id))
+    .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
     .leftJoin(
       invoiceImportBatches,
       and(
@@ -490,7 +490,7 @@ export async function getUnchasedImports(companyId: string) {
       clientEmail: clients.email,
     })
     .from(invoices)
-    .innerJoin(clients, eq(invoices.clientId, clients.id))
+    .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
     .where(
       and(
         eq(invoices.companyId, companyId),
@@ -616,7 +616,7 @@ export async function listOverdueInvoices(
       clientName: clientDisplayNameSql.as("client_name"),
     })
     .from(invoices)
-    .innerJoin(clients, eq(invoices.clientId, clients.id))
+    .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
     .where(
       and(
         eq(invoices.companyId, companyId),

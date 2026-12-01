@@ -9,6 +9,7 @@ import {
 import { poundsToPence } from "@/lib/money";
 import { parseUkVatNumber } from "@/lib/vat";
 import type { BankProviderId } from "@/lib/bank/providers";
+import { VAT_ACCOUNTING_SCHEMES } from "@/lib/vat-schemes";
 
 const optionalText = z
   .string()
@@ -43,6 +44,11 @@ export const companySettingsFieldsSchema = z
       .optional()
       .transform((v) => v === "on" || v === "true" || v === "1"),
     vatNumber: z.string().optional().or(z.literal("")),
+    // No fallback: the scheme decides whether Alfa may work out the VAT return,
+    // so a value that isn't one of these must fail rather than become "standard".
+    vatAccountingScheme: z
+      .enum(VAT_ACCOUNTING_SCHEMES, { error: "Choose a VAT accounting scheme" })
+      .default("standard"),
     defaultVatRate: z.coerce
       .number({ error: "Enter a VAT rate between 0 and 100" })
       .int("Enter a whole-number VAT rate")
@@ -236,6 +242,7 @@ export function companySettingsRawFromFormData(formData: FormData): Record<strin
     utr: formData.get("utr") ?? "",
     vatRegistered: formData.get("vatRegistered") ?? "",
     vatNumber: formData.get("vatNumber") ?? "",
+    vatAccountingScheme: formData.get("vatAccountingScheme") ?? "standard",
     defaultVatRate: formData.get("defaultVatRate") ?? "20",
     addressLines: formData.get("addressLines") ?? "",
     email: formData.get("email") ?? "",

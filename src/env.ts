@@ -68,6 +68,11 @@ const serverSchema = z.object({
     HMRC_ENV: z.enum(['sandbox', 'production']).default('sandbox'),
     HMRC_CONNECT_ENABLED: z.enum(['true', 'false']).optional(),
     /**
+     * "true" to ask sole traders for Income Tax access as well, once Alfa's
+     * HMRC application is subscribed to the Income Tax APIs (roadmap item 19).
+     */
+    HMRC_ITSA_ENABLED: z.enum(['true', 'false']).optional(),
+    /**
      * Alfa's public IP address as HMRC sees it, for the Gov-Vendor-Public-IP
      * and Gov-Vendor-Forwarded fraud prevention headers. Left out when unset.
      */

@@ -468,8 +468,8 @@ async function buildMatchLabels(
                 companyName: clients.companyName,
             })
             .from(payments)
-            .innerJoin(invoices, eq(payments.invoiceId, invoices.id))
-            .innerJoin(clients, eq(invoices.clientId, clients.id))
+            .innerJoin(invoices, and(eq(payments.invoiceId, invoices.id), eq(invoices.companyId, companyId)))
+            .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
             .where(
                 and(
                     inArray(payments.id, paymentIds),
@@ -493,7 +493,7 @@ async function buildMatchLabels(
                 companyName: clients.companyName,
             })
             .from(invoices)
-            .innerJoin(clients, eq(invoices.clientId, clients.id))
+            .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
             .where(inArray(invoices.id, invoiceIds));
         for (const row of rows) {
             labels.set(
@@ -903,7 +903,7 @@ async function loadOpenInvoiceBalances(
             companyName: clients.companyName,
         })
         .from(invoices)
-        .innerJoin(clients, eq(invoices.clientId, clients.id))
+        .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
         .where(
             and(
                 eq(invoices.companyId, companyId),
@@ -959,7 +959,7 @@ async function findIncomingMatch(
         })
         .from(payments)
         .innerJoin(invoices, eq(payments.invoiceId, invoices.id))
-        .innerJoin(clients, eq(invoices.clientId, clients.id))
+        .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
         .where(
             and(
                 eq(invoices.companyId, companyId),
@@ -2065,7 +2065,7 @@ async function loadInvoiceTarget(companyId: string, invoiceId: string) {
     const rows = await db
         .select({ invoice: invoices, client: clients })
         .from(invoices)
-        .innerJoin(clients, eq(invoices.clientId, clients.id))
+        .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
         .where(
             and(eq(invoices.id, invoiceId), eq(invoices.companyId, companyId)),
         )

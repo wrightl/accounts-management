@@ -233,7 +233,7 @@ export async function listInvoiceWriteOffs(companyId: string, invoiceId: string)
   const rows = await getDb()
     .select({ writeOff: invoiceWriteOffs, currency: invoices.currency })
     .from(invoiceWriteOffs)
-    .innerJoin(invoices, eq(invoices.id, invoiceWriteOffs.invoiceId))
+    .innerJoin(invoices, and(eq(invoices.id, invoiceWriteOffs.invoiceId), eq(invoices.companyId, invoiceWriteOffs.companyId)))
     .where(
       and(eq(invoiceWriteOffs.invoiceId, invoiceId), eq(invoiceWriteOffs.companyId, companyId)),
     )

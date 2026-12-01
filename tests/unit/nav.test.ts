@@ -24,6 +24,7 @@ const CORE_LABELS = [
   "Invoices",
   "Reports",
   "Year end",
+  "VAT returns",
   "Deadlines",
   "Settings",
 ];
@@ -31,7 +32,7 @@ const CORE_LABELS = [
 describe("flattenNavItems", () => {
   it("returns all items across groups in order", () => {
     const flat = flattenNavItems(NAV_GROUPS);
-    expect(flat).toHaveLength(24);
+    expect(flat).toHaveLength(26);
     expect(flat[0]?.label).toBe("Overview");
     expect(flat[flat.length - 1]?.label).toBe("Settings");
     expect(flat.map((item) => item.href)).toContain("/deadlines");
@@ -68,7 +69,7 @@ describe("filterNavGroups", () => {
         permissionCheck: forRole(role),
         aiAvailable: true,
       });
-      expect(flattenNavItems(groups)).toHaveLength(24);
+      expect(flattenNavItems(groups)).toHaveLength(25);
     }
   });
 
@@ -92,6 +93,7 @@ describe("filterNavGroups", () => {
       "/settings",
       "/shareholders",
       "/transactions",
+      "/vat-returns",
       "/year-end",
     ]);
   });
@@ -108,6 +110,16 @@ describe("filterNavGroups", () => {
     expect(labelFor("accountant")).toBe("Directors & shareholders");
   });
 
+  it("shows VAT returns only to VAT registered companies", () => {
+    const labels = (vatRegistered?: boolean) =>
+      flattenNavItems(
+        filterNavGroups(NAV_GROUPS, { permissionCheck: forRole("admin"), aiAvailable: true, vatRegistered }),
+      ).map((i) => i.label);
+    expect(labels(true)).toContain("VAT returns");
+    expect(labels(false)).not.toContain("VAT returns");
+    expect(labels(false)).toContain("Deadlines");
+  });
+
   it("drops limited-company items for sole traders", () => {
     const groups = filterNavGroups(NAV_GROUPS, {
       permissionCheck: forRole("admin"),
@@ -115,8 +127,9 @@ describe("filterNavGroups", () => {
       entityType: "sole_trader",
     });
     const labels = flattenNavItems(groups).map((i) => i.label);
-    expect(labels).toHaveLength(19);
+    expect(labels).toHaveLength(21);
     expect(labels).not.toContain("Dividends");
+    expect(labels).toContain("Income Tax");
     expect(groups.map((g) => g.id)).not.toContain("payingYourself");
   });
 

@@ -92,6 +92,7 @@ export default async function AppLayout({
     entityType: user.entityType ?? company.entityType,
     aiAvailable: aiGatewayConfigured(),
     enabledFeatures,
+    vatRegistered: company.vatRegistered,
   };
   const groups = filterNavGroups(NAV_GROUPS, navFilter);
   const hiddenGroups = hiddenNavGroups(NAV_GROUPS, navFilter);

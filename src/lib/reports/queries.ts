@@ -261,7 +261,7 @@ export async function getAgedReceivables(companyId: string) {
       clientName: clientDisplayNameSql.as("client_name"),
     })
     .from(invoices)
-    .innerJoin(clients, eq(invoices.clientId, clients.id))
+    .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
     .where(
       and(
         eq(invoices.companyId, companyId),
@@ -472,7 +472,7 @@ export async function getVatSummary(
   });
 
   const note = company.vatRegistered
-    ? "Export for your accountant. Alfa does not submit to HMRC."
+    ? "Export for your accountant, or check and submit the return on the VAT returns page."
     : "Company is not marked VAT registered in Settings, but documents in this period still record VAT. Figures reflect that VAT.";
 
   return {

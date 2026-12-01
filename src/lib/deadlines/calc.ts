@@ -1,6 +1,7 @@
 import { addDays, addMonths, ctPaymentDueDate } from "@/lib/ledger/corporation-tax";
 import { vatDueDate, vatQuarterFor } from "@/lib/safe-to-pay/calc";
 import { formatIsoDateLong } from "@/lib/dates";
+import { finalDeclarationDueDate, quarterlyPeriods, taxYearLabel, taxYearOf, taxYearStart } from "@/lib/income-tax/mtd";
 
 export const DEADLINE_KINDS = [
   "confirmation_statement",
@@ -8,6 +9,7 @@ export const DEADLINE_KINDS = [
   "ct_payment",
   "ct600",
   "vat_return",
+  "itsa_quarterly",
   "self_assessment",
   "payment_on_account",
 ] as const;
@@ -26,12 +28,31 @@ export type Deadline = {
   period: string | null;
   /** Who it goes to and what happens if it's late. */
   detail: string;
-  /** Where the date came from: Companies House's record, or worked out here. */
-  source: "companies_house" | "calculated";
+  /** Where the date came from: Companies House's or HMRC's record, or worked out here. */
+  source: "companies_house" | "hmrc" | "calculated";
+  /** For a period from HMRC: the day HMRC received the return or update, once it has. */
+  hmrcReceivedOn?: string | null;
 };
+
+/** A VAT period as HMRC's obligations API reports it (see src/lib/hmrc/vat-obligations.ts). */
+export type VatObligationInput = {
+  periodStart: string;
+  periodEnd: string;
+  dueDate: string;
+  status: "open" | "fulfilled";
+  receivedOn: string | null;
+};
+
+/** An Income Tax obligation as HMRC's obligations API reports it (see src/lib/hmrc/itsa.ts). */
+export type ItsaObligationInput = VatObligationInput & { kind: "quarterly" | "final_declaration" };
 
 export type DeadlineInputs = {
   entityType: "limited_company" | "sole_trader";
+  /**
+   * Sole trader only: when Making Tax Digital for Income Tax applies, from the
+   * in-scope check, so quarterly updates can be shown before HMRC is connected.
+   */
+  mtdIncomeTaxFrom?: string | null;
   financialYearEndMonth: number;
   vatRegistered: boolean;
   vatQuarterEndMonth: number;
@@ -177,7 +198,7 @@ function vatDeadlines(firstQuarterEndMonth: number, from: string, to: string): D
         dueDate: due,
         label: "VAT return and payment",
         period: `Quarter ended ${formatIsoDateLong(quarter.end)}`,
-        detail: "Filed through Making Tax Digital software. Late returns score penalty points.",
+        detail: VAT_DETAIL,
         source: "calculated",
       });
     }
@@ -186,19 +207,64 @@ function vatDeadlines(firstQuarterEndMonth: number, from: string, to: string): D
   return out;
 }
 
-function selfAssessmentDeadlines(from: string, to: string): Deadline[] {
+const VAT_DETAIL = "Filed through Making Tax Digital software. Late returns score penalty points.";
+
+function hmrcVatDeadlines(obligations: VatObligationInput[], from: string, to: string): Deadline[] {
+  return obligations
+    .filter((o) => o.dueDate >= from && o.dueDate <= to)
+    .map((o) => ({
+      kind: "vat_return" as const,
+      dueDate: o.dueDate,
+      label: "VAT return and payment",
+      period: `${formatIsoDateLong(o.periodStart)} to ${formatIsoDateLong(o.periodEnd)}`,
+      detail: VAT_DETAIL,
+      source: "hmrc" as const,
+      hmrcReceivedOn: o.status === "fulfilled" ? (o.receivedOn ?? o.dueDate) : null,
+    }));
+}
+
+const QUARTERLY_LABEL = "Quarterly update to HMRC";
+const QUARTERLY_DETAIL =
+  "Your income and expenses for the tax year so far, sent through Making Tax Digital software. Late updates score penalty points.";
+
+/**
+ * Self Assessment, or under Making Tax Digital for Income Tax the final
+ * declaration, with its payments on account. HMRC's own final declaration
+ * date replaces the worked-out one for its tax year.
+ */
+function selfAssessmentDeadlines(
+  from: string,
+  to: string,
+  mtdFrom: string | null,
+  hmrcFinal: VatObligationInput[] | null,
+): Deadline[] {
   const out: Deadline[] = [];
   for (let year = Number(from.slice(0, 4)) - 1; year <= Number(to.slice(0, 4)); year++) {
     // Tax year ending 5 April `year`.
+    const key = taxYearLabel(year - 1);
     const taxYear = `Tax year ${year - 1}–${String(year).slice(2)}`;
-    out.push({
-      kind: "self_assessment",
-      dueDate: `${year + 1}-01-31`,
-      label: "Self Assessment return and payment",
-      period: taxYear,
-      detail: "Online return, balancing payment and first payment on account for the next year.",
-      source: "calculated",
-    });
+    const mtd = Boolean(mtdFrom && mtdFrom <= taxYearStart(key));
+    const fromHmrc = hmrcFinal?.find((o) => taxYearOf(o.periodEnd) === key);
+    if (fromHmrc) {
+      out.push({
+        kind: "self_assessment",
+        dueDate: fromHmrc.dueDate,
+        label: "Final declaration and payment",
+        period: taxYear,
+        detail: FINAL_DETAIL,
+        source: "hmrc",
+        hmrcReceivedOn: fromHmrc.status === "fulfilled" ? (fromHmrc.receivedOn ?? fromHmrc.dueDate) : null,
+      });
+    } else {
+      out.push({
+        kind: "self_assessment",
+        dueDate: finalDeclarationDueDate(key),
+        label: mtd ? "Final declaration and payment" : "Self Assessment return and payment",
+        period: taxYear,
+        detail: mtd ? FINAL_DETAIL : "Online return, balancing payment and first payment on account for the next year.",
+        source: "calculated",
+      });
+    }
     out.push({
       kind: "payment_on_account",
       dueDate: `${year + 1}-07-31`,
@@ -211,13 +277,81 @@ function selfAssessmentDeadlines(from: string, to: string): Deadline[] {
   return out.filter((d) => d.dueDate >= from && d.dueDate <= to);
 }
 
-/** Statutory deadlines due between `from` and `to` inclusive, soonest first. */
-export function listDeadlines(inputs: DeadlineInputs, from: string, to: string): Deadline[] {
+const FINAL_DETAIL =
+  "Confirms the year's figures through Making Tax Digital software, with the balancing payment and first payment on account for the next year.";
+
+/** Quarterly updates worked out from the standard periods, from the tax year MTD starts. */
+function calculatedQuarterlyDeadlines(mtdFrom: string, from: string, to: string): Deadline[] {
+  const out: Deadline[] = [];
+  const first = Math.max(Number(taxYearOf(mtdFrom).slice(0, 4)), Number(taxYearOf(from).slice(0, 4)) - 1);
+  const last = Number(taxYearOf(to).slice(0, 4));
+  for (let y = first; y <= last; y++) {
+    for (const q of quarterlyPeriods(taxYearLabel(y))) {
+      out.push({
+        kind: "itsa_quarterly",
+        dueDate: q.dueDate,
+        label: QUARTERLY_LABEL,
+        period: `${formatIsoDateLong(q.periodStart)} to ${formatIsoDateLong(q.periodEnd)}`,
+        detail: QUARTERLY_DETAIL,
+        source: "calculated",
+      });
+    }
+  }
+  return out;
+}
+
+function hmrcQuarterlyDeadlines(obligations: VatObligationInput[]): Deadline[] {
+  return obligations.map((o) => ({
+    kind: "itsa_quarterly" as const,
+    dueDate: o.dueDate,
+    label: QUARTERLY_LABEL,
+    period: `${formatIsoDateLong(o.periodStart)} to ${formatIsoDateLong(o.periodEnd)}`,
+    detail: QUARTERLY_DETAIL,
+    source: "hmrc" as const,
+    hmrcReceivedOn: o.status === "fulfilled" ? (o.receivedOn ?? o.dueDate) : null,
+  }));
+}
+
+function soleTraderDeadlines(
+  inputs: DeadlineInputs,
+  from: string,
+  to: string,
+  itsa: ItsaObligationInput[] | null,
+): Deadline[] {
+  const mtdFrom = inputs.mtdIncomeTaxFrom ?? null;
+  const finals = itsa ? itsa.filter((o) => o.kind === "final_declaration") : null;
+  const quarterly = itsa
+    ? hmrcQuarterlyDeadlines(itsa.filter((o) => o.kind === "quarterly"))
+    : mtdFrom
+      ? calculatedQuarterlyDeadlines(mtdFrom, from, to)
+      : [];
+  return [...selfAssessmentDeadlines(from, to, mtdFrom, finals), ...quarterly];
+}
+
+/**
+ * Statutory deadlines due between `from` and `to` inclusive, soonest first.
+ * With `vatObligations` (the company is connected to HMRC and has synced),
+ * VAT returns follow HMRC's periods instead of the calculated quarters; with
+ * `itsaObligations`, a sole trader's quarterly updates and final declarations
+ * follow HMRC's.
+ */
+export function listDeadlines(
+  inputs: DeadlineInputs,
+  from: string,
+  to: string,
+  vatObligations: VatObligationInput[] | null = null,
+  itsaObligations: ItsaObligationInput[] | null = null,
+): Deadline[] {
+  const vat = !inputs.vatRegistered
+    ? []
+    : vatObligations
+      ? hmrcVatDeadlines(vatObligations, from, to)
+      : vatDeadlines(inputs.vatQuarterEndMonth, from, to);
   const all = [
     ...(inputs.entityType === "limited_company"
       ? ltdDeadlines(inputs, from, to)
-      : selfAssessmentDeadlines(from, to)),
-    ...(inputs.vatRegistered ? vatDeadlines(inputs.vatQuarterEndMonth, from, to) : []),
+      : soleTraderDeadlines(inputs, from, to, itsaObligations)),
+    ...vat,
   ];
   return all
     .filter((d) => d.dueDate >= from && d.dueDate <= to)
