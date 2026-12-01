@@ -30,7 +30,7 @@ export const metadata: Metadata = {
 
 export default function ComparePage() {
   const mainRivals = COMPETITORS.filter((c) =>
-    ["xero", "freeagent", "bonsai"].includes(c.slug),
+    ["xero", "quickbooks", "freeagent", "bonsai"].includes(c.slug),
   );
 
   return (
