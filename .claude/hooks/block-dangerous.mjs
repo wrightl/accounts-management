@@ -40,20 +40,83 @@ const GH_API_ALLOWED = [
   /^repos\/[^/]+\/[^/]+\/actions\/(runs|jobs)(\/\d+(\/(logs|jobs|rerun|rerun-failed-jobs))?)?$/,
 ];
 
-/** Why a `gh api` call is refused, or null when it is pull request work. */
+/** Split arguments as a shell would: quotes and backslashes. Null when a quote is left open. */
+function shellWords(text) {
+  const words = [];
+  let word = null;
+  let quote = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      else word += ch;
+    } else if (quote === '"') {
+      if (ch === '"') quote = null;
+      else if (ch === "\\" && i + 1 < text.length) word += text[++i];
+      else word += ch;
+    } else if (/\s/.test(ch)) {
+      if (word !== null) words.push(word);
+      word = null;
+    } else {
+      word ??= "";
+      if (ch === "'" || ch === '"') quote = ch;
+      else if (ch === "\\" && i + 1 < text.length) word += text[++i];
+      else word += ch;
+    }
+  }
+  if (quote) return null;
+  if (word !== null) words.push(word);
+  return words;
+}
+
+// `gh api` flags that take a value, so the value isn't mistaken for the endpoint.
+const VALUE_FLAGS = new Set(["-f", "--raw-field", "-F", "--field", "-H", "--header", "-X", "--method", "--input", "-q", "--jq", "-t", "--template", "--cache", "-p", "--preview", "--hostname"]);
+
+/**
+ * Why a `gh api` call is refused, or null when it is pull request work. The
+ * arguments are parsed, so a path inside a quoted body can't stand in for the
+ * real endpoint, and exactly one endpoint must be given. Anything unclear is
+ * refused.
+ */
 export function ghApiProblem(args) {
-  const tokens = args.trim().split(/\s+/).map((t) => t.replace(/^['"]|['"]$/g, ""));
-  if (tokens.some((t, i) => /^(-X|--method)$/.test(tokens[i - 1] ?? "") && /^delete$/i.test(t)) || /--method=delete\b|-XDELETE\b/i.test(args)) {
-    return "deleting through the GitHub API";
+  const words = shellWords(args);
+  if (!words) return "calling the GitHub API with a quote left open";
+  const positional = [];
+  const fields = [];
+  let method = null;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const [flag, inline] = w.startsWith("--") && w.includes("=") ? [w.slice(0, w.indexOf("=")), w.slice(w.indexOf("=") + 1)] : [w, null];
+    if (VALUE_FLAGS.has(flag)) {
+      const value = inline ?? words[++i];
+      if (value === undefined) return "calling the GitHub API with a flag missing its value";
+      if (flag === "--input") return "sending a request body from a file the hook can't check";
+      if (flag === "-X" || flag === "--method") method = value.toUpperCase();
+      if (["-f", "--raw-field", "-F", "--field"].includes(flag)) {
+        const eq = value.indexOf("=");
+        fields.push({ name: eq < 0 ? value : value.slice(0, eq), value: eq < 0 ? "" : value.slice(eq + 1), typed: flag === "-F" || flag === "--field" });
+      }
+    } else if (/^-X./.test(w)) {
+      method = w.slice(2).toUpperCase();
+    } else if (!w.startsWith("-")) {
+      positional.push(w);
+    }
   }
-  if (/\bevent=?\s*["']?APPROVE\b/i.test(args) || /"event"\s*:\s*"APPROVE"/i.test(args)) {
-    return "approving PRs (a human approves)";
-  }
-  const path = tokens.find((t) => /^\/?(repos|search|orgs|user|users|graphql|enterprises|gists|teams)\b/.test(t));
-  if (!path) return "calling the GitHub API without a path it can check";
-  const endpoint = path.replace(/^\//, "").split("?")[0];
+  if (positional.length !== 1) return "calling the GitHub API without exactly one endpoint it can check";
+  const endpoint = positional[0].replace(/^\//, "").split("?")[0];
+
+  if (method === "DELETE") return "deleting through the GitHub API";
+  if (fields.some((f) => f.name === "event" && /^approve$/i.test(f.value))) return "approving PRs (a human approves)";
   if (/\/merges?$|auto_merge|\/(secrets|variables|keys|hooks|collaborators|branches\/[^/]+\/protection)\b/.test(endpoint)) {
     return "merging PRs or changing repo settings or secrets";
+  }
+  // A review that writes anything must say, in the command itself, that it only comments or asks for changes.
+  const writes = fields.length > 0 || (method !== null && method !== "GET");
+  if (/\/pulls\/\d+\/reviews\b/.test(endpoint) && writes) {
+    const event = fields.find((f) => f.name === "event");
+    if (!event || (event.typed && event.value.startsWith("@")) || !/^(COMMENT|REQUEST_CHANGES)$/.test(event.value)) {
+      return "writing a PR review that isn't plainly a comment or a request for changes";
+    }
   }
   return GH_API_ALLOWED.some((p) => p.test(endpoint))
     ? null
@@ -67,8 +130,24 @@ for (const [pattern, what] of rules) {
   }
 }
 
-for (const match of command.matchAll(/\bgh\s+api\b([^;&|]*)/g)) {
-  const problem = ghApiProblem(match[1]);
+/** The arguments after a `gh api`, up to the first `;`, `&`, `|` or line break outside quotes. */
+function argsAfter(text, start) {
+  let quote = null;
+  let i = start;
+  for (; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      else if (ch === "\\" && quote === '"') i++;
+    } else if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === "\\") i++;
+    else if (/[;&|\n]/.test(ch)) break;
+  }
+  return text.slice(start, i);
+}
+
+for (const match of command.matchAll(/\bgh\s+api\b/g)) {
+  const problem = ghApiProblem(argsAfter(command, match.index + match[0].length));
   if (problem) {
     process.stderr.write(`Blocked by .claude/hooks/block-dangerous.mjs: ${problem} is not allowed for agents. Find another way or stop and explain.\n`);
     process.exit(2);

@@ -54,6 +54,30 @@ describe("the block-dangerous hook and the GitHub API", () => {
     }
   });
 
+  it("can't be fooled by a path inside a quoted body", () => {
+    expect(allowed(`gh api -f body="x ${R}/pulls/1 y" -X PUT ${R}/pulls/12/merge`)).toBe(false);
+    expect(allowed(`gh api -f "body=see ${R}/pulls/1" ${R}/pulls/12/comments`)).toBe(true);
+    expect(allowed(`gh api ${R}/pulls/12 ${R}/pulls/12/merge`)).toBe(false);
+    expect(allowed(`gh api -f body="unfinished ${R}/pulls/12`)).toBe(false);
+  });
+
+  it("only lets a review comment or ask for changes, said in the command", () => {
+    expect(allowed(`gh api ${R}/pulls/12/reviews`)).toBe(true);
+    expect(allowed(`gh api ${R}/pulls/12/reviews -f event=COMMENT -f body="Looks fine"`)).toBe(true);
+    expect(allowed(`gh api ${R}/pulls/12/reviews -f event=REQUEST_CHANGES -f body="Fix X"`)).toBe(true);
+    expect(allowed(`gh api ${R}/pulls/12/reviews --input review.json`)).toBe(false);
+    expect(allowed(`gh api ${R}/pulls/12/reviews -F event=@event.txt`)).toBe(false);
+    expect(allowed(`gh api ${R}/pulls/12/reviews -f body="no event"`)).toBe(false);
+    expect(allowed(`gh api -X POST ${R}/pulls/12/reviews/55/events -f event=APPROVE`)).toBe(false);
+    expect(allowed(`gh api -X POST ${R}/pulls/12/reviews/55/events`)).toBe(false);
+    expect(allowed(`gh api ${R}/pulls/12/reviews -f 'event=approve'`)).toBe(false);
+  });
+
+  it("reads a jq filter with a pipe in it as one argument", () => {
+    expect(allowed(`gh api ${R}/commits/abc/check-runs --jq '.check_runs[] | .name'`)).toBe(true);
+    expect(allowed(`gh api ${R}/pulls/12 --jq '.title' | gh api -X PUT ${R}/pulls/12/merge`)).toBe(false);
+  });
+
   it("checks every call in a chained command", () => {
     expect(allowed(`gh api ${R}/pulls/12 && gh api -X PUT ${R}/pulls/12/merge`)).toBe(false);
     expect(allowed(`gh api ${R}/pulls/12 && gh api ${R}/pulls/12/files`)).toBe(true);
