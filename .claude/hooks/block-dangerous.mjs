@@ -96,6 +96,9 @@ export function ghApiProblem(args) {
         const eq = value.indexOf("=");
         fields.push({ name: eq < 0 ? value : value.slice(0, eq), value: eq < 0 ? "" : value.slice(eq + 1), typed: flag === "-F" || flag === "--field" });
       }
+    } else if (/^\d*[<>]/.test(w)) {
+      // A redirection such as 2>/dev/null, or 2> followed by its file.
+      if (/^\d*[<>]+&?$/.test(w)) i++;
     } else if (/^-X./.test(w)) {
       method = w.slice(2).toUpperCase();
     } else if (!w.startsWith("-")) {

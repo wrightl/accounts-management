@@ -78,6 +78,12 @@ describe("the block-dangerous hook and the GitHub API", () => {
     expect(allowed(`gh api ${R}/pulls/12 --jq '.title' | gh api -X PUT ${R}/pulls/12/merge`)).toBe(false);
   });
 
+  it("ignores output redirections", () => {
+    expect(allowed(`gh api ${R}/pulls/12/ccr/review_threads 2>&1 | head`)).toBe(true);
+    expect(allowed(`gh api ${R}/pulls/12 > pr.json`)).toBe(true);
+    expect(allowed(`gh api ${R}/pulls/12/merge 2>/dev/null`)).toBe(false);
+  });
+
   it("checks every call in a chained command", () => {
     expect(allowed(`gh api ${R}/pulls/12 && gh api -X PUT ${R}/pulls/12/merge`)).toBe(false);
     expect(allowed(`gh api ${R}/pulls/12 && gh api ${R}/pulls/12/files`)).toBe(true);
