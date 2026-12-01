@@ -30,7 +30,7 @@ const rules = [
  * Merging and approving stay with a person, as with `gh pr`.
  */
 const GH_API_ALLOWED = [
-  /^search\/(code|issues|commits|repositories|users)\b/,
+  /^search\/(code|issues|commits|repositories|users)$/,
   /^repos\/[^/]+\/[^/]+\/pulls(\/\d+(\/(comments|reviews|requested_reviewers|files|commits|ccr)(\/.*)?)?)?$/,
   /^repos\/[^/]+\/[^/]+\/pulls\/comments\/\d+(\/replies)?$/,
   /^repos\/[^/]+\/[^/]+\/issues\/\d+\/(comments|labels)$/,
@@ -70,13 +70,16 @@ function shellWords(text) {
 }
 
 // `gh api` flags that take a value, so the value isn't mistaken for the endpoint.
-const VALUE_FLAGS = new Set(["-f", "--raw-field", "-F", "--field", "-H", "--header", "-X", "--method", "--input", "-q", "--jq", "-t", "--template", "--cache", "-p", "--preview", "--hostname"]);
+const LONG_VALUE_FLAGS = new Set(["--raw-field", "--field", "--header", "--method", "--input", "--jq", "--template", "--cache", "--preview", "--hostname"]);
+const SHORT_VALUE_FLAGS = { f: "--raw-field", F: "--field", H: "--header", X: "--method", q: "--jq", t: "--template", p: "--preview" };
+// Flags that take no value. Any other flag, or flag form, is refused rather than guessed at.
+const NO_VALUE_FLAGS = new Set(["--paginate", "--slurp", "-i", "--include", "--silent", "--verbose"]);
 
 /**
  * Why a `gh api` call is refused, or null when it is pull request work. The
  * arguments are parsed, so a path inside a quoted body can't stand in for the
- * real endpoint, and exactly one endpoint must be given. Anything unclear is
- * refused.
+ * real endpoint, and exactly one endpoint must be given. It fails closed: a
+ * flag or form it doesn't parse is refused.
  */
 export function ghApiProblem(args) {
   const words = shellWords(args);
@@ -86,28 +89,42 @@ export function ghApiProblem(args) {
   let method = null;
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
-    const [flag, inline] = w.startsWith("--") && w.includes("=") ? [w.slice(0, w.indexOf("=")), w.slice(w.indexOf("=") + 1)] : [w, null];
-    if (VALUE_FLAGS.has(flag)) {
-      const value = inline ?? words[++i];
-      if (value === undefined) return "calling the GitHub API with a flag missing its value";
-      if (flag === "--input") return "sending a request body from a file the hook can't check";
-      if (flag === "-X" || flag === "--method") method = value.toUpperCase();
-      if (["-f", "--raw-field", "-F", "--field"].includes(flag)) {
-        const eq = value.indexOf("=");
-        fields.push({ name: eq < 0 ? value : value.slice(0, eq), value: eq < 0 ? "" : value.slice(eq + 1), typed: flag === "-F" || flag === "--field" });
-      }
-    } else if (/^\d*[<>]/.test(w)) {
+    if (/^\d*[<>]/.test(w)) {
       // A redirection such as 2>/dev/null, or 2> followed by its file.
       if (/^\d*[<>]+&?$/.test(w)) i++;
-    } else if (/^-X./.test(w)) {
-      method = w.slice(2).toUpperCase();
-    } else if (!w.startsWith("-")) {
+      continue;
+    }
+    if (!w.startsWith("-")) {
       positional.push(w);
+      continue;
+    }
+    if (NO_VALUE_FLAGS.has(w)) continue;
+    let flag;
+    let value;
+    if (w.startsWith("--")) {
+      const eq = w.indexOf("=");
+      flag = eq < 0 ? w : w.slice(0, eq);
+      if (!LONG_VALUE_FLAGS.has(flag)) return `calling the GitHub API with a flag the hook doesn't know (${w})`;
+      value = eq < 0 ? (words[++i] ?? null) : w.slice(eq + 1);
+    } else {
+      // A short flag, with its value attached (-fevent=COMMENT, -XPOST) or as the next word.
+      flag = SHORT_VALUE_FLAGS[w[1]];
+      if (!flag) return `calling the GitHub API with a flag the hook doesn't know (${w})`;
+      value = w.length > 2 ? w.slice(2) : (words[++i] ?? null);
+    }
+    if (value === null) return "calling the GitHub API with a flag missing its value";
+    if (flag === "--input") return "sending a request body from a file the hook can't check";
+    if (flag === "--method") method = value.toUpperCase();
+    if (flag === "--raw-field" || flag === "--field") {
+      const eq = value.indexOf("=");
+      fields.push({ name: (eq < 0 ? value : value.slice(0, eq)).trim(), value: eq < 0 ? "" : value.slice(eq + 1), typed: flag === "--field" });
     }
   }
   if (positional.length !== 1) return "calling the GitHub API without exactly one endpoint it can check";
   const endpoint = positional[0].replace(/^\//, "").split("?")[0];
 
+  // A path that climbs out of an allowed prefix, or hides characters, is never pull request work.
+  if (/(^|\/)\.\.?(\/|$)|%|\\/.test(endpoint)) return "calling the GitHub API with a path it can't check";
   if (method === "DELETE") return "deleting through the GitHub API";
   if (fields.some((f) => f.name === "event" && /^approve$/i.test(f.value))) return "approving PRs (a human approves)";
   if (/\/merges?$|auto_merge|\/(secrets|variables|keys|hooks|collaborators|branches\/[^/]+\/protection)\b/.test(endpoint)) {

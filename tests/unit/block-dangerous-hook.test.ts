@@ -73,6 +73,25 @@ describe("the block-dangerous hook and the GitHub API", () => {
     expect(allowed(`gh api ${R}/pulls/12/reviews -f 'event=approve'`)).toBe(false);
   });
 
+  it("fails closed on flag forms it doesn't parse", () => {
+    expect(allowed(`gh api ${R}/pulls/12/reviews -fevent=APPROVE`)).toBe(false);
+    expect(allowed(`gh api ${R}/pulls/12/reviews -Fevent=APPROVE`)).toBe(false);
+    expect(allowed(`gh api ${R}/pulls/12/reviews -fevent=COMMENT -fbody=ok`)).toBe(true);
+    expect(allowed(`gh api -XPUT ${R}/pulls/12/merge`)).toBe(false);
+    expect(allowed(`gh api -XPATCH ${R}/pulls/12 -f state=closed`)).toBe(true);
+    expect(allowed(`gh api --unknown-flag ${R}/pulls/12`)).toBe(false);
+    expect(allowed(`gh api -z ${R}/pulls/12`)).toBe(false);
+    expect(allowed(`gh api --paginate ${R}/pulls/12/comments`)).toBe(true);
+  });
+
+  it("anchors the search endpoints at both ends", () => {
+    expect(allowed("gh api search/code -f q=parseCsv")).toBe(true);
+    expect(allowed("gh api search/code/../../repos/acme/app/actions/secrets")).toBe(false);
+    expect(allowed("gh api search/codes")).toBe(false);
+    expect(allowed(`gh api ${R}/pulls/1/comments/../../../actions/secrets`)).toBe(false);
+    expect(allowed(`gh api ${R}/pulls/1/ccr/%2e%2e/merge`)).toBe(false);
+  });
+
   it("reads a jq filter with a pipe in it as one argument", () => {
     expect(allowed(`gh api ${R}/commits/abc/check-runs --jq '.check_runs[] | .name'`)).toBe(true);
     expect(allowed(`gh api ${R}/pulls/12 --jq '.title' | gh api -X PUT ${R}/pulls/12/merge`)).toBe(false);
