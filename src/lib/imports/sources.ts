@@ -28,14 +28,18 @@ interface SourcePreset {
 const PRESETS: Record<ImportSource, SourcePreset> = {
   xero: {
     fingerprint: {
-      invoices: [["contact name"], ["invoice number"], ["unit amount", "tax type", "invoice amount due", "line amount"]],
-      clients: [["contact name"], ["po address line 1", "sa address line 1", "account number", "first name"]],
+      // "Tax type", "InvoiceAmountDue" and the PO/SA address columns are Xero's own words.
+      invoices: [["contact name"], ["invoice number"], ["tax type", "invoice amount due", "po address line 1"]],
+      clients: [["contact name"], ["po address line 1", "sa address line 1", "po attention to"]],
     },
   },
   quickbooks: {
     fingerprint: {
-      invoices: [["customer"], ["no", "num", "invoice no"], ["transaction type", "open balance", "amount"]],
-      clients: [["customer", "full name"], ["billing address", "billing street", "phone numbers", "company name"]],
+      // Only QuickBooks' reports have a "Transaction type" column beside "No."; a generic
+      // file with Customer, Invoice no and Amount stays with the mapper, so Amount isn't
+      // silently taken as the gross.
+      invoices: [["customer"], ["no", "num"], ["transaction type"]],
+      clients: [["customer"], ["full name"], ["phone numbers", "billing address", "shipping address"]],
     },
   },
 };
