@@ -5,6 +5,7 @@ import { documentRate, type DocumentRateDetails } from "@/lib/document-rate";
 import { syncFxDifference } from "@/lib/invoices/fx-difference";
 import { getOrCreateCompanySettings } from "@/lib/settings/queries";
 import { carriedLineTax } from "@/lib/tax-codes";
+import { detectImportSource, sourceCodeForRate, type ImportSource } from "@/lib/imports/sources";
 import { and, asc, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db";
 import { matchOfCompany } from "@/lib/bank/match-scope";
@@ -78,7 +79,7 @@ async function deleteFiles(paths: (string | null)[]) {
 }
 
 export type InspectResult =
-  | { ok: true; headers: string[]; mapping: ColumnMapping; rowCount: number }
+  | { ok: true; headers: string[]; source: ImportSource | null; mapping: ColumnMapping; rowCount: number }
   | { ok: false; error: string };
 
 /** Read a file's columns and suggest how they map. Stores nothing. */
@@ -89,10 +90,12 @@ export async function inspectInvoiceImportCsv(formData: FormData): Promise<Inspe
     const table = parseCsv(await read.file.text());
     if (table.length < 2) return { ok: false, error: "No data rows found in the CSV" };
     const headers = table[0].map((h) => h.trim());
+    const source = detectImportSource("invoices", headers);
     return {
       ok: true,
       headers,
-      mapping: suggestMapping(headers),
+      source,
+      mapping: suggestMapping(headers, source),
       rowCount: table.length - 1,
     };
   });
@@ -738,7 +741,7 @@ export async function commitInvoiceImportChunk(
               description: line.description,
               quantity: line.quantity,
               unitPricePence: line.unitPricePence,
-              ...carriedLineTax(line, importCompany),
+              ...carriedLineTax({ ...line, taxCode: sourceCodeForRate(line.taxCode, line.vatRate) }, importCompany),
               discountPercent: line.discountPercent,
               position,
             })),
