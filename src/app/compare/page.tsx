@@ -29,6 +29,8 @@ export const metadata: Metadata = {
 };
 
 export default function ComparePage() {
+  // Competitors checked after the rest say so, rather than taking the shared date.
+  const laterChecked = COMPETITORS.filter((c) => c.checked);
   const mainRivals = COMPETITORS.filter((c) =>
     ["xero", "quickbooks", "freeagent", "bonsai"].includes(c.slug),
   );
@@ -108,7 +110,11 @@ export default function ComparePage() {
 
           <p className="mt-16 max-w-3xl text-sm text-muted">
             Competitor details are from their public websites, checked{" "}
-            {COMPETITORS_CHECKED}. Prices exclude VAT and change often; check
+            {COMPETITORS_CHECKED}
+            {laterChecked.length > 0
+              ? ` (${laterChecked.map((c) => `${c.name} ${c.checked}`).join(", ")})`
+              : ""}
+            . Prices exclude VAT and change often; check
             the vendor&apos;s site before deciding. &quot;Partly&quot; means
             limited, an add-on or only on some plans.
           </p>
