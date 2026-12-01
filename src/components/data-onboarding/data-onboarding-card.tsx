@@ -20,6 +20,7 @@ import { toast } from "@/components/ui/toast-store";
 import type { ChecklistStep, StepState } from "@/lib/data-onboarding/checklist";
 import type { DataOnboardingView } from "@/lib/data-onboarding/queries";
 import type { StepId } from "@/lib/data-onboarding/steps";
+import { MOVE_GUIDES, MOVE_INTRO } from "@/lib/data-onboarding/sources";
 import { cn } from "@/lib/utils";
 import { cardClasses } from "@/components/ui/card";
 
@@ -93,9 +94,9 @@ export function DataOnboardingCard({
             Bring in your history
           </h2>
           <p className="mt-0.5 text-sm text-muted">
-            Load your past bank statements, invoices and expenses so your figures are complete
-            from day one. A short checklist takes you through it, and you can pause any time.
+            {MOVE_INTRO} A short checklist takes you through it, and you can pause any time.
           </p>
+          <MovingGuide stepIds={null} />
           {errorLine}
         </div>
         <div className="flex flex-wrap gap-2">
@@ -162,6 +163,7 @@ export function DataOnboardingCard({
               ? "Everything on the checklist is done. Your figures now cover your start date onwards."
               : "Work through these in any order. Progress saves as you go, so you can pause and come back."}
           </p>
+          {checklist.complete ? null : <MovingGuide stepIds={checklist.steps.map((s) => s.id)} />}
         </div>
         {canWrite ? (
           <div className="flex flex-wrap gap-2">
@@ -281,6 +283,7 @@ function StepRow({
           {step.title}
         </p>
         <p className="mt-0.5 text-sm text-muted">{step.detail ?? step.why}</p>
+        {step.tip && !resolved ? <p className="mt-0.5 text-sm text-muted">{step.tip}</p> : null}
         {step.extraLink && allowed ? (
           <button
             type="button"
@@ -351,6 +354,33 @@ function StepRow({
         ) : null}
       </div>
     </li>
+  );
+}
+
+/** Which export to download from the old system for each step. */
+function MovingGuide({ stepIds }: { stepIds: StepId[] | null }) {
+  return (
+    <details className="mt-2 text-sm">
+      <summary className="cursor-pointer font-medium text-navy underline underline-offset-2 hover:no-underline">
+        Coming from Xero or QuickBooks?
+      </summary>
+      <div className="mt-2 grid gap-4 sm:grid-cols-3">
+        {MOVE_GUIDES.map((guide) => (
+          <div key={guide.source}>
+            <p className="font-medium text-foreground">{guide.label}</p>
+            <ul className="mt-1 list-disc space-y-1 pl-5 text-muted">
+              {guide.exports
+                .filter((e) => !stepIds || stepIds.includes(e.step))
+                .map((e) => (
+                  <li key={e.step}>{e.text}</li>
+                ))}
+            </ul>
+            {guide.beforeYouCancel ? <p className="mt-1 text-muted">{guide.beforeYouCancel}</p> : null}
+          </div>
+        ))}
+      </div>
+      <p className="mt-2 text-muted">Menu names can differ a little between versions of each product.</p>
+    </details>
   );
 }
 
