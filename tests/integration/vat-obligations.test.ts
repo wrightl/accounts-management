@@ -290,6 +290,16 @@ describe("marking HMRC's VAT returns", () => {
 });
 
 describe("Check with HMRC now", () => {
+  // The action reads the real clock, so pin it to NOW: otherwise the token
+  // connect() stores (valid for four hours from NOW) looks expired once the
+  // real time passes that, and the action tries to refresh it.
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("syncs as the person who asked", async () => {
     await connect();
     vi.stubGlobal(
