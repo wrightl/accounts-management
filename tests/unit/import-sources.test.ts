@@ -36,6 +36,11 @@ describe("detectImportSource", () => {
     expect(detectImportSource("clients", headersOf(fixture("quickbooks-customers.csv")))).toBe("quickbooks");
     expect(detectImportSource("invoices", ["invoice number", "client name", "issue date", "unit price"])).toBeNull();
     expect(detectImportSource("clients", ["name", "company_name", "email"])).toBeNull();
+    // Generic files that share a few words with an export aren't taken for it.
+    expect(detectImportSource("invoices", ["Customer", "Invoice no", "Date", "Amount"])).toBeNull();
+    expect(detectImportSource("invoices", ["Customer", "No.", "Amount", "Open balance"])).toBeNull();
+    expect(detectImportSource("invoices", ["Contact name", "Invoice number", "Unit amount", "Line amount"])).toBeNull();
+    expect(detectImportSource("clients", ["Customer", "Company name", "Email"])).toBeNull();
   });
 });
 
