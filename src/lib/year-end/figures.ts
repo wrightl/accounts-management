@@ -37,6 +37,13 @@ export type CustomerCredit = {
   refundedOn: string | null;
 };
 
+/** A cost the business still owed a supplier at the period end. */
+export type Creditor = {
+  expense: PackExpense;
+  /** The date it was later paid; null while it is still unpaid. */
+  paidOn: string | null;
+};
+
 export type PersonAmount ={ name: string; pence: number };
 
 /** What one person is owed at the period end, by when the costs are dated. The three parts add up to the total. */
@@ -71,7 +78,7 @@ export type Figures = {
   /** The stored reference of every expense the pack mentions, e.g. EXP-0007. */
   expenseRef: Map<string, string>;
   expenseNetPence: (expense: PackExpense) => number;
-  /** When the business paid for it: the date cash basis counts it on. */
+  /** When the business paid for it: the date cash basis counts it on. Null while a bill is unpaid. */
   expensePaidOn: (expense: PackExpense) => string | null;
   paidByOwner: (expense: PackExpense) => boolean;
   /** Expenses that count in this period's profit, on the pack's accounting basis. */
@@ -87,6 +94,10 @@ export type Figures = {
   invoiceBalanceAt: (invoice: PackInvoice, date: string) => number;
   debtors: Debtor[];
   owedToCustomers: CustomerCredit[];
+  /** Costs dated by the period end and not paid by it. Empty on cash basis, which counts a cost when it is paid. */
+  creditors: Creditor[];
+  /** Bills still marked not paid, dated by the period end, whatever the basis. */
+  unpaidBills: PackExpense[];
   pnl: {
     salesPence: number;
     creditNotesPence: number;
@@ -147,7 +158,8 @@ export function deriveFigures(data: YearEndData): Figures {
   const expensePaidOn = (e: PackExpense) => {
     if (e.bank) return e.bank.bookedAt;
     if (isPersonal(e)) return paidByOwner(e) ? e.spentAt : e.reimbursementPaidOn;
-    return e.spentAt;
+    if (e.status === "unpaid") return null;
+    return e.paidOn ?? e.spentAt;
   };
 
   const spentInPeriod = all.filter((e) => inPeriod(e.spentAt, period));
@@ -161,6 +173,17 @@ export function deriveFigures(data: YearEndData): Figures {
       (e.reimbursementPaidOn == null || e.reimbursementPaidOn > period.to),
   );
   const paidFromBankLater = spentInPeriod.filter((e) => e.bank && e.bank.bookedAt > period.to);
+  const owedToSupplierAtEnd = (e: PackExpense) => {
+    if (isPersonal(e) || e.status === "pending" || e.spentAt == null || e.spentAt > period.to) {
+      return false;
+    }
+    const paid = expensePaidOn(e);
+    return paid == null || paid > period.to;
+  };
+  const unpaidBills = all.filter((e) => e.status === "unpaid" && owedToSupplierAtEnd(e));
+  const creditors: Creditor[] = cash
+    ? []
+    : all.filter(owedToSupplierAtEnd).map((expense) => ({ expense, paidOn: expensePaidOn(expense) }));
 
   /** Spent before the period, with a covered period that runs into it: a prepayment brought forward. */
   const coversIntoPeriod = (e: PackExpense) =>
@@ -177,6 +200,8 @@ export function deriveFigures(data: YearEndData): Figures {
     ...awaitingReimbursement,
     ...all.filter((e) => reimbursed.has(e.id)),
     ...(cash ? [] : all.filter(coversIntoPeriod)),
+    ...creditors.map((c) => c.expense),
+    ...unpaidBills,
   ]);
   const expenseRef = new Map(
     all.filter((e) => mentioned.has(e)).map((e) => [e.id, formatExpenseRef(e.refNumber)]),
@@ -379,6 +404,8 @@ export function deriveFigures(data: YearEndData): Figures {
     invoiceBalanceAt,
     debtors,
     owedToCustomers,
+    creditors,
+    unpaidBills,
     pnl: {
       salesPence,
       creditNotesPence,

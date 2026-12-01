@@ -19,6 +19,8 @@ import { isExpenseLinkable } from "@/lib/bank/expense-link";
 import { periodLockError } from "@/lib/period-lock";
 import { formatExpenseRef } from "@/lib/references";
 import { ExpenseForm } from "@/components/expenses/expense-form";
+import { MarkPaidButton } from "@/components/expenses/mark-paid-button";
+import { todayIsoDate } from "@/lib/dates";
 import { ReceiptPanel } from "@/components/expenses/receipt-panel";
 import { EXPENSE_LIST_COOKIE, expenseListReturnHref } from "@/lib/expenses/list-params";
 import {
@@ -203,6 +205,27 @@ export default async function ExpenseDetailPage({
           >
             View run ({linkedRun.totalFormatted})
           </Link>
+        </Callout>
+      )}
+
+      {detail.expense.status === "unpaid" && (
+        <Callout
+          tone={
+            detail.expense.dueDate && detail.expense.dueDate < todayIsoDate() ? "warning" : "info"
+          }
+          className="mb-6 flex flex-wrap items-center justify-between gap-3"
+        >
+          <span>
+            A bill the company hasn&apos;t paid yet
+            {detail.expense.dueDate ? (
+              <>
+                {detail.expense.dueDate < todayIsoDate() ? ", overdue since " : ", due "}
+                <DisplayDate value={detail.expense.dueDate} />
+              </>
+            ) : null}
+            . Link the bank payment when it goes out, or mark it as paid.
+          </span>
+          {canWrite ? <MarkPaidButton expenseId={detail.expense.id} /> : null}
         </Callout>
       )}
 

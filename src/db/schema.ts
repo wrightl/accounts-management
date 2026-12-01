@@ -95,6 +95,7 @@ export const expenseStatusEnum = pgEnum("expense_status", [
   "reimbursed", // paid back to the founder
   "company_paid", // paid directly by the company
   "pending", // submitted by email, awaiting review
+  "unpaid", // a supplier bill the company owes and hasn't paid yet
 ]);
 export const expenseSourceEnum = pgEnum("expense_source", ["manual", "email"]);
 export const expensePaymentSourceEnum = pgEnum("expense_payment_source", [
@@ -979,6 +980,13 @@ export const expenses = pgTable(
      */
     coversFrom: date("covers_from"),
     coversTo: date("covers_to"),
+    /** When an unpaid supplier bill is due to be paid. Kept after it is paid. */
+    dueDate: date("due_date"),
+    /**
+     * The day the company paid it, when no matched bank payment shows that.
+     * Null means the date of the expense (or, while unpaid, not paid yet).
+     */
+    paidOn: date("paid_on"),
     /** The team chose to show this note to their accountant (screens and pack). */
     noteSharedWithAccountant: boolean("note_shared_with_accountant").notNull().default(false),
     /** The inbound email this expense came from; one email can create several. */

@@ -22,7 +22,8 @@ export type ExpenseStatus =
   | "recorded"
   | "reimbursable"
   | "reimbursed"
-  | "company_paid";
+  | "company_paid"
+  | "unpaid";
 
 export function expenseStatusLabel(status: ExpenseStatus): string {
   switch (status) {
@@ -36,5 +37,7 @@ export function expenseStatusLabel(status: ExpenseStatus): string {
       return "Reimbursed";
     case "company_paid":
       return "Company paid";
+    case "unpaid":
+      return "Not paid yet";
   }
 }

@@ -116,6 +116,7 @@ function parseStatus(value: string): ExpenseStatus | null {
   if (v === "recorded") return "recorded";
   if (v === "company_paid" || v === "company paid" || v === "company") return "company_paid";
   if (v === "reimbursed") return "reimbursed";
+  if (v === "unpaid" || v === "not paid yet" || v === "not paid") return "unpaid";
   return null;
 }
 
@@ -212,11 +213,9 @@ export function parseExpenseImportCsv(
     }
 
     const effectiveStatus =
-      status === "company_paid"
-        ? "company_paid"
-        : status === "recorded"
-          ? "recorded"
-          : "reimbursable";
+      status === "company_paid" || status === "unpaid" || status === "recorded"
+        ? status
+        : "reimbursable";
 
     rows.push({
       rowNumber: lineIdx + 1,

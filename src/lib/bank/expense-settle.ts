@@ -10,7 +10,9 @@ import { vatFromInclusiveGross } from "@/lib/vat";
 type Db = Database | Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 /**
- * Expense fields to set when a bank payment settles it. A foreign-currency
+ * Expense fields to set when a bank payment settles it. An unpaid bill also
+ * takes the bank date as its date paid, so it stays dated if later unlinked.
+ * A foreign-currency
  * expense also takes the sterling amount the bank paid, replacing the
  * exchange-rate estimate, unless it's recharged on an invoice or its date is
  * in a locked period.
@@ -20,20 +22,27 @@ export async function expenseSettlementFields(
   companyId: string,
   expense: {
     id: string;
+    status: string;
     amountPence: number;
     vatRate: number;
     spentAt: string | null;
     detectedCurrency: string | null;
     originalAmountMinor: number | null;
   },
-  bankAmountPence: number,
+  bankTx: { amountPence: number; bookedAt: string },
 ): Promise<{
   status: "company_paid";
   paidByUserId: null;
+  paidOn?: string;
   amountPence?: number;
   vatPence?: number;
 }> {
-  const settled = { status: "company_paid" as const, paidByUserId: null };
+  const bankAmountPence = bankTx.amountPence;
+  const settled = {
+    status: "company_paid" as const,
+    paidByUserId: null,
+    ...(expense.status === "unpaid" ? { paidOn: bankTx.bookedAt } : {}),
+  };
   const sterling = Math.abs(bankAmountPence);
   if (!expenseOriginalAmount(expense) || sterling === expense.amountPence) return settled;
 

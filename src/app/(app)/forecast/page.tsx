@@ -92,6 +92,7 @@ export default async function ForecastPage() {
             <li>VAT returns, with this quarter projected from the VAT so far.</li>
           ) : null}
           {isLtd ? <li>Corporation tax and dividends declared for future dates.</li> : null}
+          <li>Supplier bills not paid yet, on their due date. Overdue ones are counted in the first week.</li>
           <li>Reimbursements owed to the team, in the first week.</li>
           <li>
             Regular spending of {formatGBP(inputs.weeklySpendPence)} a week:{" "}

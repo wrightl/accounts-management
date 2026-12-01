@@ -34,6 +34,7 @@ import {
   expenseRawFromFormData,
   normalizeExpensePaymentFields,
   parseExpenseImportCsvFile,
+  resolveBillDates,
   parseExpenseInput,
 } from "@/lib/expenses/schema";
 import { parseVatRate } from "@/lib/vat";
@@ -90,6 +91,10 @@ export async function createExpense(formData: FormData): Promise<CreateExpenseRe
     }
     if (parsed.data.status === "reimbursable") {
       const message = "A bank payment was made by the company, so it can't be reimbursable";
+      return { ok: false, error: message, fieldErrors: { status: message } };
+    }
+    if (parsed.data.status === "unpaid") {
+      const message = "This bank payment shows it has been paid, so choose Company paid";
       return { ok: false, error: message, fieldErrors: { status: message } };
     }
   }
@@ -206,11 +211,7 @@ export async function updateExpense(
       const status =
         existing.status === "pending"
           ? "pending"
-          : parsed.data.status === "reimbursable" ||
-              parsed.data.status === "recorded" ||
-              parsed.data.status === "company_paid"
-            ? parsed.data.status
-            : existing.status;
+          : parsed.data.status;
 
       // A bank-linked expense must keep agreeing with the payment that settled it.
       if (
@@ -234,6 +235,12 @@ export async function updateExpense(
         };
       }
 
+      const billDates = resolveBillDates({ ...parsed.data, status });
+      if (!billDates.ok) {
+        return { ok: false, error: FORM_FIELD_ERROR_SUMMARY, fieldErrors: billDates.fieldErrors };
+      }
+      const paidOn = billDates.paidOn === undefined ? existing.paidOn : billDates.paidOn;
+
       const company = await getOrCreateCompanySettings(companyId);
       // Pending submissions aren't in the books yet, so they stay editable.
       if (existing.status !== "pending") {
@@ -241,6 +248,8 @@ export async function updateExpense(
           company.booksLockedThrough,
           existing.spentAt,
           parsed.data.spentAt || null,
+          // Moving the day it was paid changes cash basis figures for both days.
+          ...(paidOn !== existing.paidOn ? [existing.paidOn, paidOn] : []),
         );
         if (locked) return { ok: false, error: locked };
       }
@@ -304,6 +313,8 @@ export async function updateExpense(
           // Left as they are when the caller didn't send them.
           ...(parsed.data.coversFrom !== undefined ? { coversFrom: parsed.data.coversFrom } : {}),
           ...(parsed.data.coversTo !== undefined ? { coversTo: parsed.data.coversTo } : {}),
+          ...(billDates.dueDate !== undefined ? { dueDate: billDates.dueDate } : {}),
+          paidOn,
           detectedCurrency: parsed.data.foreignCurrency,
           originalAmountMinor: parsed.data.originalAmountMinor,
         })
@@ -380,6 +391,59 @@ export async function updateExpenseCoverDates(
   );
 }
 
+/**
+ * Record that the company has paid an unpaid supplier bill, on a day it gives.
+ * When the payment is in a connected bank account, linking it on the bank
+ * screen does this instead and dates it from the bank.
+ */
+export async function markExpensePaid(
+  id: string,
+  input: { paidOn: string },
+): Promise<ActionResult> {
+  const paidOn = typeof input.paidOn === "string" ? input.paidOn.trim() : "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(paidOn) || Number.isNaN(Date.parse(paidOn))) {
+    return {
+      ok: false,
+      error: FORM_FIELD_ERROR_SUMMARY,
+      fieldErrors: { paidOn: "Enter the date it was paid" },
+    };
+  }
+  return mutate(
+    "accounts:write",
+    async ({ companyId }) => {
+      const db = getDb();
+      const [existing] = await db
+        .select({ status: expenses.status })
+        .from(expenses)
+        .where(and(eq(expenses.id, id), eq(expenses.companyId, companyId)))
+        .limit(1);
+      if (!existing) return { ok: false, error: "Expense not found" };
+      if (existing.status !== "unpaid") {
+        return { ok: false, error: "Only a bill that hasn't been paid yet can be marked as paid" };
+      }
+      const lockedThrough = await getBooksLockedThrough(companyId);
+      const locked = periodLockError(lockedThrough, paidOn);
+      if (locked) return { ok: false, error: locked, fieldErrors: { paidOn: locked } };
+      // Checked again in the update so two people marking it at once can't both win.
+      const updated = await db
+        .update(expenses)
+        .set({ status: "company_paid", paidOn, paidByUserId: null })
+        .where(
+          and(eq(expenses.id, id), eq(expenses.companyId, companyId), eq(expenses.status, "unpaid")),
+        )
+        .returning({ id: expenses.id });
+      if (updated.length === 0) {
+        return { ok: false, error: "Only a bill that hasn't been paid yet can be marked as paid" };
+      }
+      return { ok: true, id };
+    },
+    {
+      audit: { action: "expense.mark_paid", entityType: "expense", entityId: id, meta: { paidOn } },
+      paths: ["/expenses", `/expenses/${id}`, "/dashboard", "/forecast"],
+    },
+  );
+}
+
 export async function approveExpense(
   id: string,
   formData: FormData,
@@ -401,17 +465,6 @@ export async function approveExpense(
   }
 
   const targetStatus = parsed.data.status;
-  if (
-    targetStatus !== "recorded" &&
-    targetStatus !== "reimbursable" &&
-    targetStatus !== "company_paid"
-  ) {
-    return {
-      ok: false,
-      error: "Select a status to approve into",
-      fieldErrors: { status: "Select a status to approve into" },
-    };
-  }
 
   return mutate(
     "accounts:write",
@@ -421,6 +474,7 @@ export async function approveExpense(
       return approvePendingExpense(ctx, id, {
         status: targetStatus,
         paidByUserId: parsed.data.paidByUserId,
+        dueDate: parsed.data.dueDate,
         fields: {
           description: parsed.data.description,
           category: parsed.data.category || null,
@@ -665,7 +719,8 @@ export async function commitExpenseImport(
               vatPence: 0,
               status: row.status,
               billable: false,
-              paidByUserId: row.status === "company_paid" ? null : row.paidByUserId,
+              paidByUserId:
+                row.status === "company_paid" || row.status === "unpaid" ? null : row.paidByUserId,
               mileageMiles: row.mileageMiles,
               mileageRatePence: row.mileageRatePence,
               createdByUserId: localUserId,

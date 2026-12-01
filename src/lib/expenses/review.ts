@@ -17,7 +17,7 @@ import { FORM_FIELD_ERROR_SUMMARY } from "@/lib/validation/field-errors";
 import { safeFilename } from "@/lib/files";
 import { parseReceiptFileAsync } from "@/lib/expenses/receipt-file";
 import { receiptSha256 } from "@/lib/expenses/receipt-hash";
-import { normalizeExpensePaymentFields } from "@/lib/expenses/schema";
+import { normalizeExpensePaymentFields, resolveBillDates } from "@/lib/expenses/schema";
 import { checkPayerInCompany } from "@/lib/expenses/payer";
 import { getOrCreateCompanySettings } from "@/lib/settings/queries";
 import { getStorage } from "@/lib/storage";
@@ -31,11 +31,13 @@ import type { ActionResult } from "@/actions/result";
  */
 export type ReviewContext = { companyId: string; localUserId: string };
 
-export type ApproveStatus = "recorded" | "reimbursable" | "company_paid";
+export type ApproveStatus = "recorded" | "reimbursable" | "company_paid" | "unpaid";
 
 export type ApproveExpenseInput = {
   status: ApproveStatus;
   paidByUserId?: string | null;
+  /** When an unpaid supplier bill is due; only used with status "unpaid". */
+  dueDate?: string | null;
   /** Edited fields from the web review form; omitted = keep stored values. */
   fields?: {
     description: string;
@@ -136,6 +138,11 @@ export async function approvePendingExpense(
   const payer = await checkPayerInCompany(companyId, normalized.paidByUserId);
   if (!payer.ok) return payer;
 
+  const billDates = resolveBillDates({ status: input.status, spentAt, dueDate: input.dueDate });
+  if (!billDates.ok) {
+    return { ok: false, error: FORM_FIELD_ERROR_SUMMARY, fieldErrors: billDates.fieldErrors };
+  }
+
   const company = await getOrCreateCompanySettings(companyId);
   // Approving brings the expense into the books on its spend date.
   const locked = periodLockError(company.booksLockedThrough, spentAt);
@@ -181,6 +188,7 @@ export async function approvePendingExpense(
       ...(vat.vatPenceSource === "receipt" ? { receiptVatPence: vat.vatPence } : {}),
       status: normalized.status,
       paidByUserId: normalized.paidByUserId,
+      ...(billDates.dueDate !== undefined ? { dueDate: billDates.dueDate } : {}),
     })
     .where(and(eq(expenses.id, id), eq(expenses.companyId, companyId)));
 

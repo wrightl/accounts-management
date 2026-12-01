@@ -295,6 +295,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
         cashAtBank: s.cash.known ? formatGBP(s.cash.cashPence) : "unknown",
         vatOwed: formatGBP(s.result.vatOwedPence),
         corporationTax: formatGBP(s.result.corporationTaxPence),
+        billsAndReimbursementsOwed: formatGBP(s.result.billsDuePence),
       };
     },
   }),

@@ -26,6 +26,7 @@ export const EXPENSE_STATUS_FILTER_OPTIONS: { value: ExpenseStatus; label: strin
   { value: "reimbursable", label: "Reimbursable" },
   { value: "reimbursed", label: "Reimbursed" },
   { value: "company_paid", label: "Company paid" },
+  { value: "unpaid", label: "Not paid yet" },
 ];
 
 export interface ExpenseListParams {

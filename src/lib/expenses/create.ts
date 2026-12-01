@@ -15,6 +15,7 @@ import { resolveExpenseProject } from "@/lib/expenses/project";
 import type { ReviewContext } from "@/lib/expenses/review";
 import {
   normalizeExpensePaymentFields,
+  resolveBillDates,
   type ExpenseParsed,
 } from "@/lib/expenses/schema";
 import { periodLockError } from "@/lib/period-lock";
@@ -58,7 +59,11 @@ export async function createExpenseRecord(
   }
 
   const company = await getOrCreateCompanySettings(companyId);
-  const locked = periodLockError(company.booksLockedThrough, data.spentAt);
+  const billDates = resolveBillDates(data);
+  if (!billDates.ok) {
+    return { ok: false, error: FORM_FIELD_ERROR_SUMMARY, fieldErrors: billDates.fieldErrors };
+  }
+  const locked = periodLockError(company.booksLockedThrough, data.spentAt, billDates.paidOn);
   if (locked) return { ok: false, error: locked };
   const paidByDefault =
     data.status === "reimbursable"
@@ -119,6 +124,8 @@ export async function createExpenseRecord(
       mileageRatePence,
       coversFrom: data.coversFrom ?? null,
       coversTo: data.coversTo ?? null,
+      dueDate: billDates.dueDate ?? null,
+      paidOn: opts.pending ? null : (billDates.paidOn ?? null),
       detectedCurrency: data.foreignCurrency,
       originalAmountMinor: data.originalAmountMinor,
       createdByUserId: localUserId,

@@ -115,8 +115,12 @@ export type PackExpense = {
   spentAt: string | null;
   amountPence: number;
   vatPence: number;
-  status: "recorded" | "reimbursable" | "reimbursed" | "company_paid" | "pending";
+  status: "recorded" | "reimbursable" | "reimbursed" | "company_paid" | "pending" | "unpaid";
   paidByUserId: string | null;
+  /** When a supplier's bill was due. */
+  dueDate: string | null;
+  /** The day the business paid it, when no bank payment shows that. */
+  paidOn: string | null;
   billable: boolean;
   billableClientName: string | null;
   mileageMiles: number | null;
@@ -640,8 +644,9 @@ export async function loadYearEndData(
   // items of a run paid in the period, anything paid personally up to the period
   // end (it may still have been owed then), and anything whose bank payment fell
   // in the period (cash basis counts it then; the bank tab names it either way),
-  // and anything spent earlier whose covered period runs into this one (a
-  // prepayment brought forward).
+  // or that was paid in the period on a date given by hand, anything spent
+  // earlier whose covered period runs into this one (a prepayment brought
+  // forward), and any bill still owed at the period end.
 
   const inPaidRun = sql`${expenses.id} in (
     select ri.expense_id from reimbursement_items ri
@@ -655,6 +660,13 @@ export async function loadYearEndData(
     join bank_accounts a on a.id = t.bank_account_id
     where a.company_id = ${companyId} and m.match_type = 'expense' and m.confirmed and m.expense_id is not null
       and ${dateIn(sql`t.booked_at`, period)}
+  )`;
+  const paidFromBankAfterPeriod = sql`${expenses.id} in (
+    select m.expense_id from reconciliation_matches m
+    join bank_transactions t on t.id = m.bank_transaction_id
+    join bank_accounts a on a.id = t.bank_account_id
+    where a.company_id = ${companyId} and m.match_type = 'expense' and m.confirmed and m.expense_id is not null
+      and t.booked_at > ${period.to}
   )`;
   const expenseRows = await db
     .select({
@@ -685,9 +697,19 @@ export async function loadYearEndData(
             sql`${expenses.spentAt} <= ${period.to}`,
           ),
           paidFromBankInPeriod,
+          dateIn(expenses.paidOn, period),
           and(
             sql`${expenses.spentAt} < ${period.from}`,
             sql`${expenses.coversTo} >= ${period.from}`,
+          ),
+          // Owed to a supplier at the period end.
+          and(
+            sql`${expenses.spentAt} <= ${period.to}`,
+            or(
+              eq(expenses.status, "unpaid"),
+              sql`${expenses.paidOn} > ${period.to}`,
+              paidFromBankAfterPeriod,
+            ),
           ),
         ),
       ),
@@ -725,6 +747,8 @@ export async function loadYearEndData(
         vatPence: e.vatPence,
         status: e.status,
         paidByUserId: e.paidByUserId,
+        dueDate: e.dueDate,
+        paidOn: e.paidOn,
         billable: e.billable,
         billableClientName,
         mileageMiles: e.mileageMiles,

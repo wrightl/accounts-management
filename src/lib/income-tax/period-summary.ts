@@ -94,7 +94,8 @@ export async function getItsaPeriodSummary(
     expenses: figures.periodExpenses.map((e) => ({
       id: e.id,
       ref: figures.expenseRef.get(e.id) ?? formatExpenseRef(e.refNumber),
-      date: e.spentAt,
+      // Cash basis counts a cost on the day it was paid.
+      date: basis === "cash" ? figures.expensePaidOn(e) : e.spentAt,
       label: e.description,
       category: e.category,
       pence: figures.expenseNetPence(e),

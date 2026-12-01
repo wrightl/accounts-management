@@ -64,7 +64,10 @@ function dayBeforeNextYear(iso: string): string {
   return date.toISOString().slice(0, 10);
 }
 
-type ExpenseStatusOption = "" | "recorded" | "reimbursable" | "company_paid";
+type ExpenseStatusOption = "" | "recorded" | "reimbursable" | "company_paid" | "unpaid";
+
+/** Statuses the company pays for itself, so nobody is paid back. */
+const companyPays = (status: ExpenseStatusOption) => status === "company_paid" || status === "unpaid";
 
 export function ExpenseForm({
   mode,
@@ -116,6 +119,8 @@ export function ExpenseForm({
     mileageRatePence?: number | null;
     coversFrom?: string | null;
     coversTo?: string | null;
+    dueDate?: string | null;
+    paidOn?: string | null;
   };
   founders: { id: string; name: string | null; email: string }[];
   clients: { id: string; name: string; companyName?: string | null }[];
@@ -176,6 +181,8 @@ export function ExpenseForm({
   const [billable, setBillable] = useState(expense?.billable ?? false);
   const [coversFrom, setCoversFrom] = useState(expense?.coversFrom ?? "");
   const [coversTo, setCoversTo] = useState(expense?.coversTo ?? "");
+  const [dueDate, setDueDate] = useState(expense?.dueDate ?? "");
+  const [paidOn, setPaidOn] = useState(expense?.paidOn ?? "");
   const [projectClientId, setProjectClientId] = useState(
     expense?.clientId ?? defaultClientId ?? "",
   );
@@ -264,7 +271,8 @@ export function ExpenseForm({
     if (
       expense?.status === "recorded" ||
       expense?.status === "reimbursable" ||
-      expense?.status === "company_paid"
+      expense?.status === "company_paid" ||
+      expense?.status === "unpaid"
     ) {
       return expense.status;
     }
@@ -341,6 +349,8 @@ export function ExpenseForm({
     category,
     status,
     paidByUserId,
+    status === "unpaid" ? dueDate : "",
+    status === "company_paid" ? paidOn : "",
     billable,
     projectClientId,
     projectOrderId,
@@ -406,10 +416,8 @@ export function ExpenseForm({
     formData.set("coversTo", coversTo);
     formData.set("category", category);
     formData.set("status", targetStatus);
-    formData.set(
-      "paidByUserId",
-      targetStatus === "company_paid" ? "" : paidByUserId,
-    );
+    formData.set("paidByUserId", companyPays(targetStatus) ? "" : paidByUserId);
+    formData.set("dueDate", targetStatus === "unpaid" ? dueDate : "");
     if (billable) formData.set("billable", "true");
     formData.set("clientId", projectClientId);
     formData.set("orderId", projectOrderId);
@@ -521,7 +529,11 @@ export function ExpenseForm({
     formData.set("coversFrom", coversFrom);
     formData.set("coversTo", coversTo);
     formData.set("status", status);
-    formData.set("paidByUserId", status === "company_paid" ? "" : paidByUserId);
+    formData.set("paidByUserId", companyPays(status) ? "" : paidByUserId);
+    formData.set("dueDate", status === "unpaid" ? dueDate : "");
+    // A date paid only applies when no bank payment shows it.
+    if (status === "company_paid" && !linkedToBank) formData.set("paidOn", paidOn);
+    else formData.delete("paidOn");
     setCurrencyFields(formData);
     if (useMileage) {
       formData.set("useMileage", "true");
@@ -1062,7 +1074,7 @@ export function ExpenseForm({
                   const next = e.target.value as ExpenseStatusOption;
                   setApproveStatus(next);
                   clearField("status");
-                  if (next === "company_paid") setPaidByUserId("");
+                  if (companyPays(next)) setPaidByUserId("");
                   else if (next === "reimbursable" && !paidByUserId) {
                     setPaidByUserId(defaultPayee);
                   }
@@ -1074,6 +1086,7 @@ export function ExpenseForm({
                 <option value="recorded">Recorded</option>
                 <option value="reimbursable">Reimbursable</option>
                 <option value="company_paid">Company paid</option>
+                <option value="unpaid">Not paid yet (a bill to pay)</option>
               </Select>
               <p className="mt-1 text-xs text-muted">
                 Pending review. Choose the final status when you approve it.
@@ -1094,7 +1107,7 @@ export function ExpenseForm({
                   const next = e.target.value as ExpenseStatusOption;
                   setStatus(next);
                   clearField("status");
-                  if (next === "company_paid") setPaidByUserId("");
+                  if (companyPays(next)) setPaidByUserId("");
                   else if (next === "reimbursable" && !paidByUserId) {
                     setPaidByUserId(defaultPayee);
                   }
@@ -1111,16 +1124,67 @@ export function ExpenseForm({
                   <option value="reimbursable">Reimbursable</option>
                 )}
                 <option value="company_paid">Company paid</option>
+                {fromBankTransaction ? null : (
+                  <option value="unpaid">Not paid yet (a bill to pay)</option>
+                )}
               </Select>
               <p className="mt-1 text-xs text-muted">
-                Reimbursable = you paid personally; the company owes you back.
+                Reimbursable = you paid personally; the company owes you back. Not paid yet = a
+                supplier&apos;s bill the company still has to pay.
               </p>
               <FieldError id="status-error">{fieldErrors.status}</FieldError>
             </>
           )}
         </div>
       </div>
-      {(isPending ? approveStatus !== "company_paid" : status !== "company_paid") && (
+      {(isPending ? approveStatus : status) === "unpaid" && (
+        <div>
+          <Label htmlFor="dueDate">Due date</Label>
+          <Input
+            id="dueDate"
+            name="dueDate"
+            type="date"
+            value={dueDate}
+            min={spentAt || undefined}
+            onChange={(e) => {
+              setDueDate(e.target.value);
+              clearField("dueDate");
+            }}
+            disabled={!canWrite || pending}
+            aria-invalid={Boolean(fieldErrors.dueDate)}
+            aria-describedby={fieldErrors.dueDate ? "dueDate-hint dueDate-error" : "dueDate-hint"}
+          />
+          <p id="dueDate-hint" className="mt-1 text-xs text-muted">
+            When the supplier wants paying. It counts as a cost on the date above, and the cash
+            forecast expects the payment on this day. When you pay it, link the bank payment or mark
+            it as paid.
+          </p>
+          <FieldError id="dueDate-error">{fieldErrors.dueDate}</FieldError>
+        </div>
+      )}
+      {!isPending && status === "company_paid" && !linkedToBank && !fromBankTransaction && (
+        <div>
+          <Label htmlFor="paidOn">Date paid</Label>
+          <Input
+            id="paidOn"
+            name="paidOn"
+            type="date"
+            value={paidOn}
+            onChange={(e) => {
+              setPaidOn(e.target.value);
+              clearField("paidOn");
+            }}
+            disabled={!canWrite || pending}
+            aria-invalid={Boolean(fieldErrors.paidOn)}
+            aria-describedby={fieldErrors.paidOn ? "paidOn-hint paidOn-error" : "paidOn-hint"}
+          />
+          <p id="paidOn-hint" className="mt-1 text-xs text-muted">
+            Leave blank if it was paid on the date above.
+          </p>
+          <FieldError id="paidOn-error">{fieldErrors.paidOn}</FieldError>
+        </div>
+      )}
+      {!companyPays(isPending ? approveStatus : status) && (
         <div>
           <Label
             htmlFor="paidByUserId"

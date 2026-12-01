@@ -13,6 +13,7 @@ export type ForecastEventKind =
   | "corporation_tax"
   | "dividend"
   | "reimbursements"
+  | "bill"
   | "hire";
 
 export type ForecastEvent = {
@@ -22,7 +23,7 @@ export type ForecastEvent = {
   kind: ForecastEventKind;
   label: string;
   clientId?: string | null;
-  /** An invoice already past its due date. */
+  /** An invoice already past its due date. Not set on bills: leaving them out would flatter the forecast. */
   overdue?: boolean;
 };
 

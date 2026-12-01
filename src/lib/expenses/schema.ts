@@ -21,6 +21,10 @@ const optionalIsoDate = z
   .transform((v) => (v === "" ? null : v))
   .optional();
 
+/** The statuses a person can pick on the expense form. */
+export const EXPENSE_FORM_STATUSES = ["recorded", "reimbursable", "company_paid", "unpaid"] as const;
+export type ExpenseFormStatus = (typeof EXPENSE_FORM_STATUSES)[number];
+
 export const expenseFieldsSchema = z.object({
   description: z
     .string()
@@ -52,8 +56,7 @@ export const expenseFieldsSchema = z.object({
   status: z
     .string()
     .refine(
-      (v): v is "recorded" | "reimbursable" | "company_paid" =>
-        v === "recorded" || v === "reimbursable" || v === "company_paid",
+      (v): v is ExpenseFormStatus => (EXPENSE_FORM_STATUSES as readonly string[]).includes(v),
       { message: "Select a status" },
     ),
   billable: z
@@ -95,6 +98,10 @@ export const expenseFieldsSchema = z.object({
   /** The period the cost pays for, when longer than the day it was spent. Left out by callers that don't set it. */
   coversFrom: optionalIsoDate,
   coversTo: optionalIsoDate,
+  /** When an unpaid supplier bill is due. Left out by callers that don't set it. */
+  dueDate: optionalIsoDate,
+  /** The day the company paid it, when that isn't the date of the expense. */
+  paidOn: optionalIsoDate,
   taxCode: lineTaxCodeSchema("purchases"),
   /** VAT in pounds when it was read from the receipt or typed; blank to work it out from the rate. */
   vatPounds: z.string().trim().optional(),
@@ -114,6 +121,30 @@ export const expenseCoverDatesSchema = z.object({
   coversFrom: optionalIsoDate,
   coversTo: optionalIsoDate,
 });
+
+/**
+ * The due date and date paid to store for a status. A due date is only taken
+ * while the bill is unpaid (and kept once it is paid). Only a company-paid
+ * expense has a date paid. `undefined` means leave the stored value alone.
+ */
+export function resolveBillDates(input: {
+  status: string;
+  spentAt?: string | null;
+  dueDate?: string | null;
+  paidOn?: string | null;
+}):
+  | { ok: true; dueDate: string | null | undefined; paidOn: string | null | undefined }
+  | { ok: false; fieldErrors: Record<string, string> } {
+  const spentAt = input.spentAt || null;
+  if (input.status === "unpaid" && input.dueDate && spentAt && input.dueDate < spentAt) {
+    return { ok: false, fieldErrors: { dueDate: "Due date must be on or after the date of the bill" } };
+  }
+  return {
+    ok: true,
+    dueDate: input.status === "unpaid" ? input.dueDate : undefined,
+    paidOn: input.status === "company_paid" ? input.paidOn : null,
+  };
+}
 
 /** Field errors when a covered period has a start with no end, or ends before it starts. */
 export function coverDatesError(
@@ -158,6 +189,8 @@ export function expenseRawFromFormData(formData: FormData): Record<string, unkno
     mileageRatePence: formData.get("mileageRatePence") ?? "",
     coversFrom: formData.get("coversFrom") ?? undefined,
     coversTo: formData.get("coversTo") ?? undefined,
+    dueDate: formData.get("dueDate") ?? undefined,
+    paidOn: formData.get("paidOn") ?? undefined,
     taxCode: formData.get("taxCode") ?? "",
     vatPounds: formData.get("vatPounds") ?? undefined,
     vatSource: formData.get("vatSource") ?? undefined,
@@ -269,12 +302,13 @@ function resolveExpenseAmount(
 
 /** Shared paid-by / company-paid normalisation used by actions and client UX. */
 export function normalizeExpensePaymentFields(data: {
-  status: "recorded" | "reimbursable" | "company_paid";
+  status: ExpenseFormStatus;
   paidByUserId: string | null;
 }):
   | { ok: true; status: typeof data.status; paidByUserId: string | null }
   | { ok: false; fieldErrors: Record<string, string>; error: string } {
-  if (data.status === "company_paid") {
+  // The company pays these itself, so nobody is owed for them.
+  if (data.status === "company_paid" || data.status === "unpaid") {
     return { ok: true, status: data.status, paidByUserId: null };
   }
   if (data.status === "reimbursable" && !data.paidByUserId) {
@@ -298,6 +332,10 @@ export function parseExpenseInput(
 
   const covers = coverDatesError(parsed.data.coversFrom, parsed.data.coversTo);
   if (covers) return { ok: false, fieldErrors: covers, error: FORM_FIELD_ERROR_SUMMARY };
+  const billDates = resolveBillDates(parsed.data);
+  if (!billDates.ok) {
+    return { ok: false, fieldErrors: billDates.fieldErrors, error: FORM_FIELD_ERROR_SUMMARY };
+  }
 
   const amountResult = resolveExpenseAmount(parsed.data, {
     allowZero: opts.allowZeroAmount,

@@ -19,6 +19,8 @@ export function expenseStatusText(
       return "Reimbursed";
     case "company_paid":
       return `Paid by ${businessWord(options.isLimited)}`;
+    case "unpaid":
+      return "Bill not paid yet";
     default:
       return humanise(status);
   }
@@ -34,6 +36,7 @@ export function expenseStatusKey(isLimited: boolean): [string, string][] {
       `Paid personally by someone and not yet paid back by the ${business}.`,
     ],
     ["Reimbursed", `Paid personally by someone and since paid back by the ${business}.`],
+    ["Bill not paid yet", `A supplier's bill the ${business} had not paid when the pack was made.`],
     ...(isLimited
       ? []
       : ([

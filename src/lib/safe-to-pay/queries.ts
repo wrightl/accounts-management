@@ -162,6 +162,15 @@ async function averageMonthlySpendPence(companyId: string, today: string) {
   return Math.round((row?.total ?? 0) / 3);
 }
 
+/** Supplier bills the company hasn't paid yet, whenever they are due. */
+async function unpaidBillsPence(companyId: string) {
+  const [row] = await getDb()
+    .select({ total: sum(expenses.amountPence).mapWith(Number) })
+    .from(expenses)
+    .where(and(eq(expenses.companyId, companyId), eq(expenses.status, "unpaid")));
+  return row?.total ?? 0;
+}
+
 /** Invoices falling due in the window that are still unpaid. */
 async function invoicesDueSoonPence(companyId: string, today: string, until: string) {
   const db = getDb();
@@ -261,7 +270,7 @@ export async function getSafeToPay(
   if (!company) throw new Error("Company not found");
   const until = addDays(today, LOOKAHEAD_DAYS);
 
-  const [cash, vat, reserves, reimbursements, monthlySpend, invoicesDue, milestones, recurring, register] =
+  const [cash, vat, reserves, reimbursements, bills, monthlySpend, invoicesDue, milestones, recurring, register] =
     await Promise.all([
       getCashAtBank(companyId),
       company.vatRegistered
@@ -269,6 +278,7 @@ export async function getSafeToPay(
         : Promise.resolve({ pence: 0, parts: [], checkedWithHmrcAt: null }),
       getReservesPosition(companyId, today),
       getReimbursementBalances(companyId),
+      unpaidBillsPence(companyId),
       averageMonthlySpendPence(companyId, today),
       invoicesDueSoonPence(companyId, today, until),
       listMilestonesReadyToBill(companyId, today, LOOKAHEAD_DAYS),
@@ -304,7 +314,7 @@ export async function getSafeToPay(
     cashPence: cash.known ? cash.cashPence : 0,
     vatOwedPence: vat.pence,
     corporationTaxPence: taxParts.reduce((t, p) => t + p.pence, 0),
-    billsDuePence: reimbursements.reduce((t, r) => t + r.totalPence, 0),
+    billsDuePence: reimbursements.reduce((t, r) => t + r.totalPence, 0) + bills,
     bufferPence: monthlySpend * company.bufferMonths,
     reservesPence: reserves.availablePence,
     expectedInPence: expectedParts.reduce((t, p) => t + p.pence, 0),
@@ -325,6 +335,10 @@ export async function getSafeToPay(
     vatRegistered: company.vatRegistered,
     vatQuarterEndMonth: company.vatQuarterEndMonth,
     taxParts,
+    billParts: [
+      { label: "Reimbursements owed to the team", pence: reimbursements.reduce((t, r) => t + r.totalPence, 0) },
+      { label: "Supplier bills not paid yet", pence: bills },
+    ],
     expectedParts,
     monthlySpendPence: monthlySpend,
     bufferMonths: company.bufferMonths,

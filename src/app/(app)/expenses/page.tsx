@@ -310,6 +310,11 @@ export default async function ExpensesPage({
                   <TD>{e.createdByName ?? "—"}</TD>
                   <TD>
                     {expenseStatusLabel(e.status as ExpenseStatus)}
+                    {e.status === "unpaid" && e.dueDate ? (
+                      <span className="block text-xs text-muted">
+                        Due <DisplayDate value={e.dueDate} />
+                      </span>
+                    ) : null}
                     {paymentSourceListLabel(paymentSources.get(e.id)) ? (
                       <span className="block text-xs text-muted">
                         {paymentSourceListLabel(paymentSources.get(e.id))}

@@ -25,9 +25,10 @@ import { getBooksLockedThrough } from "@/lib/period-lock-queries";
 
 /**
  * Pending submissions still need review and reimbursable ones were paid
- * personally, so only business-paid expenses can be linked by hand.
+ * personally, so only business-paid expenses, and unpaid bills the payment
+ * settles, can be linked by hand.
  */
-export const EXPENSE_LINK_STATUSES = ["recorded", "company_paid"] as const;
+export const EXPENSE_LINK_STATUSES = ["recorded", "company_paid", "unpaid"] as const;
 
 /** Without a search, candidates are limited to this many days either side. */
 export const LINK_WINDOW_DAYS = 120;
@@ -398,7 +399,7 @@ export async function linkExpenseToBankTx(
 
     await db
       .update(expenses)
-      .set(await expenseSettlementFields(db, companyId, expense, tx.amountPence))
+      .set(await expenseSettlementFields(db, companyId, expense, tx))
       .where(and(eq(expenses.id, expenseId), eq(expenses.companyId, companyId)));
 
     return { matchId: created.id };

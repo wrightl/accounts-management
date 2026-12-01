@@ -1,7 +1,7 @@
 import "server-only";
 import { latestStoredRates } from "@/lib/document-rate";
 import { toSterlingPence } from "@/lib/currency";
-import { and, eq, gt, gte, inArray, isNotNull, lte, ne, sum } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, isNotNull, lte, notInArray, sum } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   bankAccounts,
@@ -82,6 +82,33 @@ async function invoiceEvents(companyId: string, today: string): Promise<Forecast
       },
     ];
   });
+}
+
+/**
+ * Supplier bills not paid yet, paid on their due date. One with no due date,
+ * or already past it, is paid this week.
+ */
+async function billEvents(companyId: string, today: string): Promise<ForecastEvent[]> {
+  const rows = await getDb()
+    .select({
+      description: expenses.description,
+      dueDate: expenses.dueDate,
+      amountPence: expenses.amountPence,
+    })
+    .from(expenses)
+    .where(
+      and(
+        eq(expenses.companyId, companyId),
+        eq(expenses.status, "unpaid"),
+        gt(expenses.amountPence, 0),
+      ),
+    );
+  return rows.map((b) => ({
+    date: b.dueDate ?? today,
+    amountPence: -b.amountPence,
+    kind: "bill" as const,
+    label: `Bill: ${b.description}`,
+  }));
 }
 
 /** Each run of every live recurring invoice in the window, paid after the usual terms. */
@@ -209,7 +236,8 @@ async function weeklySpend(companyId: string, today: string) {
     .where(
       and(
         eq(expenses.companyId, companyId),
-        ne(expenses.status, "pending"),
+        // Unpaid bills are forecast on their own due dates instead.
+        notInArray(expenses.status, ["pending", "unpaid"]),
         gt(expenses.spentAt, from),
         lte(expenses.spentAt, today),
       ),
@@ -250,10 +278,11 @@ export async function getForecastInputs(companyId: string, today: string = today
   const until = shiftDays(firstWeekStart, FORECAST_WEEKS * 7 - 1);
   const isLtd = company.entityType === "limited_company";
 
-  const [cash, invoiceIn, milestones, recurring, vat, reimbursements, spend, reserves, dividends] =
+  const [cash, invoiceIn, bills, milestones, recurring, vat, reimbursements, spend, reserves, dividends] =
     await Promise.all([
       getCashAtBank(companyId),
       invoiceEvents(companyId, today),
+      billEvents(companyId, today),
       listMilestonesReadyToBill(companyId, today, FORECAST_WEEKS * 7),
       recurringEvents(companyId, until, company.termsDays),
       company.vatRegistered
@@ -276,7 +305,7 @@ export async function getForecastInputs(companyId: string, today: string = today
         : Promise.resolve([]),
     ]);
 
-  const events: ForecastEvent[] = [...invoiceIn, ...recurring, ...vat];
+  const events: ForecastEvent[] = [...invoiceIn, ...bills, ...recurring, ...vat];
   for (const m of milestones) {
     // Billed on its due date (or now if late), paid after the usual terms.
     const billed = m.dueDate < today ? today : m.dueDate;

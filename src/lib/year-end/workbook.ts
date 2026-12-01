@@ -942,6 +942,38 @@ export function buildWorkbook(
     }
 
     layout.gap();
+    layout.add(bold("Bills owed to suppliers at the period end"));
+    if (cash) {
+      layout.add(
+        "Not listed: on the cash basis a cost counts on the date it was paid, so nothing is owed in the accounts.",
+      );
+    } else if (figures.creditors.length === 0) {
+      none();
+    } else {
+      layout.table(
+        [
+          { key: "ref", header: "Expense ref" },
+          { key: "date", header: "Date of bill" },
+          { key: "description", header: "Description" },
+          { key: "due", header: "Due date" },
+          { key: "amount", header: "Owed at period end (£)", total: true },
+          { key: "paidOn", header: "Date later paid" },
+        ],
+        figures.creditors.map(({ expense: e, paidOn }): Row => ({
+          ref: linkTo(ref(e), toExpense(e.id)),
+          date: day(e.spentAt),
+          description: e.description,
+          due: day(e.dueDate),
+          amount: money(e.amountPence),
+          paidOn: paidOn ? day(paidOn) : "Not yet paid",
+        })),
+      );
+      layout.add(
+        `Costs dated by the period end that the ${business} had not paid by then, including VAT. They are in the expenses for the period they are dated in.`,
+      );
+    }
+
+    layout.gap();
     layout.add(
       bold(
         `Possible fixed assets: equipment costing more than ${formatGBP(company.fixedAssetThresholdPence)}`,
@@ -1093,8 +1125,8 @@ export function buildWorkbook(
     return layout.sheet(
       TAB.position,
       isLimited
-        ? "Bank balances, unpaid invoices, amounts owed back to customers, possible fixed assets and prepayments, amounts owed to people, and directors' pay."
-        : `Bank balances, unpaid invoices, amounts owed back to customers, possible fixed assets${cash ? "" : " and prepayments"}, drawings, money put in, and mileage.`,
+        ? "Bank balances, unpaid invoices, amounts owed back to customers, bills owed to suppliers, possible fixed assets and prepayments, amounts owed to people, and directors' pay."
+        : `Bank balances, unpaid invoices, amounts owed back to customers, ${cash ? "" : "bills owed to suppliers, "}possible fixed assets${cash ? "" : " and prepayments"}, drawings, money put in, and mileage.`,
     );
   })();
 

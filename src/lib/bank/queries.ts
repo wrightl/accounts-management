@@ -1633,7 +1633,10 @@ export async function confirmMatch(companyId: string, matchId: string) {
                 )
                 .limit(1);
             const [bankTx] = await tx
-                .select({ amountPence: bankTransactions.amountPence })
+                .select({
+                    amountPence: bankTransactions.amountPence,
+                    bookedAt: bankTransactions.bookedAt,
+                })
                 .from(bankTransactions)
                 .where(
                     and(
@@ -1651,7 +1654,7 @@ export async function confirmMatch(companyId: string, matchId: string) {
                         tx,
                         companyId,
                         expense,
-                        bankTx.amountPence,
+                        bankTx,
                     ),
                 )
                 .where(

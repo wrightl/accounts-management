@@ -81,7 +81,7 @@ function expenseListOrderBy(
       return [
         by(sql`case ${expenses.status}
           when 'pending' then 0 when 'recorded' then 1 when 'reimbursable' then 2
-          when 'reimbursed' then 3 when 'company_paid' then 4 end`),
+          when 'reimbursed' then 3 when 'company_paid' then 4 when 'unpaid' then 5 end`),
         ...tiebreak,
       ];
     case "amount":
@@ -155,6 +155,7 @@ export async function listExpenses(
       taxCode: expenses.taxCode,
       vatPence: expenses.vatPence,
       vatPenceSource: expenses.vatPenceSource,
+      dueDate: expenses.dueDate,
       status: expenses.status,
       billable: expenses.billable,
       source: expenses.source,
@@ -210,6 +211,7 @@ export async function listExpenses(
       taxCode: r.taxCode,
       vatPence: r.vatPence,
       vatPenceSource: r.vatPenceSource,
+      dueDate: r.dueDate,
       status: r.status,
       billable: r.billable,
       source: r.source,

@@ -1,6 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { FORM_FIELD_ERROR_SUMMARY } from "@/lib/validation/field-errors";
-import { parseExpenseInput } from "@/lib/expenses/schema";
+import {
+  normalizeExpensePaymentFields,
+  parseExpenseInput,
+  resolveBillDates,
+} from "@/lib/expenses/schema";
 
 describe("parseExpenseInput", () => {
   it("returns fieldErrors for missing amount and status", () => {
@@ -124,6 +128,61 @@ describe("parseExpenseInput", () => {
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       expect(result.data.foreignCurrency).toBeNull();
+    });
+  });
+});
+
+describe("unpaid bills", () => {
+  const base = {
+    description: "Acme Hosting",
+    category: "",
+    spentAt: "2026-04-03",
+    amountPounds: "240",
+    billable: "",
+    clientId: "",
+    paidByUserId: "",
+    useMileage: "",
+    mileageMiles: "",
+    mileageRatePence: "",
+    vatRate: "0",
+  };
+
+  it("accepts the unpaid status with a due date", () => {
+    const result = parseExpenseInput({ ...base, status: "unpaid", dueDate: "2026-05-03" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data).toMatchObject({ status: "unpaid", dueDate: "2026-05-03" });
+  });
+
+  it("refuses a due date before the bill's date", () => {
+    const result = parseExpenseInput({ ...base, status: "unpaid", dueDate: "2026-04-01" });
+    expect(result).toMatchObject({ ok: false, fieldErrors: { dueDate: expect.any(String) } });
+  });
+
+  it("stores a due date only while unpaid and a date paid only when company paid", () => {
+    expect(resolveBillDates({ status: "unpaid", dueDate: "2026-05-03", paidOn: "2026-05-01" })).toEqual({
+      ok: true,
+      dueDate: "2026-05-03",
+      paidOn: null,
+    });
+    expect(resolveBillDates({ status: "company_paid", dueDate: "2026-06-01", paidOn: "2026-05-01" })).toEqual({
+      ok: true,
+      dueDate: undefined,
+      paidOn: "2026-05-01",
+    });
+    expect(resolveBillDates({ status: "company_paid" })).toEqual({ ok: true, dueDate: undefined, paidOn: undefined });
+    expect(resolveBillDates({ status: "reimbursable", paidOn: "2026-05-01" })).toEqual({
+      ok: true,
+      dueDate: undefined,
+      paidOn: null,
+    });
+  });
+
+  it("leaves nobody to pay back on an unpaid bill", () => {
+    expect(normalizeExpensePaymentFields({ status: "unpaid", paidByUserId: "someone" })).toEqual({
+      ok: true,
+      status: "unpaid",
+      paidByUserId: null,
     });
   });
 });

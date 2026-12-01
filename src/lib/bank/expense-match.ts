@@ -36,7 +36,15 @@ export const EXPENSE_MATCH_STATUSES = [
   "pending",
   "recorded",
   "company_paid",
+  "unpaid",
 ] as const;
+
+/**
+ * The day to look for the bank payment near. An unpaid bill is paid around its
+ * due date, not the day it was issued.
+ */
+const matchDateSql = sql<string | null>`case when ${expenses.status} = 'unpaid'
+  then coalesce(${expenses.dueDate}, ${expenses.spentAt}) else ${expenses.spentAt} end`;
 
 export type ExpenseMatchStatus = (typeof EXPENSE_MATCH_STATUSES)[number];
 
@@ -119,13 +127,7 @@ export function isExpenseEligibleForBankMatch(
   > & { spentAt?: string | null },
 ): boolean {
   const status = expense.status;
-  if (
-    status !== "pending" &&
-    status !== "recorded" &&
-    status !== "company_paid"
-  ) {
-    return false;
-  }
+  if (!(EXPENSE_MATCH_STATUSES as readonly string[]).includes(status)) return false;
   if (expense.mileageMiles != null) return false;
   if (expense.amountPence <= 0) return false;
   const date = expense.date || expense.spentAt;
@@ -251,7 +253,7 @@ async function loadEligibleExpenses(
     .select({
       id: expenses.id,
       amountPence: expenses.amountPence,
-      date: expenses.spentAt,
+      date: matchDateSql,
       description: expenses.description,
       detectedCurrency: expenses.detectedCurrency,
       originalAmountMinor: expenses.originalAmountMinor,
@@ -508,7 +510,7 @@ export async function refreshExpenseBankSuggestion(
     .select({
       id: expenses.id,
       amountPence: expenses.amountPence,
-      date: expenses.spentAt,
+      date: matchDateSql,
       description: expenses.description,
       detectedCurrency: expenses.detectedCurrency,
       originalAmountMinor: expenses.originalAmountMinor,

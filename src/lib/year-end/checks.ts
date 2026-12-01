@@ -300,10 +300,17 @@ export function runChecks(
       "expenses-no-bank-date",
       `Expenses paid by the ${business} with no bank payment found (counted on the spend date)`,
       figures.periodExpenses
-        .filter((e) => !e.bank && !isPersonal(e))
+        .filter((e) => !e.bank && !isPersonal(e) && !e.paidOn)
         .map((e) => expenseItem(e)),
     );
   }
+  add(
+    "bills-unpaid",
+    `Bills still marked not paid${
+      data.basis === "cash" ? " (left out of expenses until they are paid)" : ""
+    }: check none was paid from an account Alfa doesn't see`,
+    figures.unpaidBills.map((e) => expenseItem(e, e.dueDate ? ` · due ${date(e.dueDate)}` : "")),
+  );
 
   const reimbursementItems: CheckItem[] = [];
   for (const run of data.reimbursements) {

@@ -154,7 +154,9 @@ export default async function SafeToPayPage() {
             <Row label="Corporation tax" pence={result.corporationTaxPence} sign="−">
               <Parts parts={data.taxParts} />
             </Row>
-            <Row label="Reimbursements owed to the team" pence={result.billsDuePence} sign="−" />
+            <Row label="Bills and reimbursements owed" pence={result.billsDuePence} sign="−">
+              <Parts parts={data.billParts} />
+            </Row>
             <Row
               label={`Buffer: ${data.bufferMonths} month${data.bufferMonths === 1 ? "" : "s"} of spending`}
               pence={result.bufferPence}
