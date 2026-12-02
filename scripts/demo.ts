@@ -2,8 +2,13 @@
  * Create or reset the demo company.
  *
  *   npm run demo:create -- --admin-email=demo@example.com --accountant-email=accountant@example.com
+ *   npm run demo:create -- --story=sole-trader --admin-email=… --accountant-email=…
  *   npm run demo:reset                       # the demo company, data rebuilt to today
+ *   npm run demo:reset -- --story=sole-trader
  *   npm run demo:reset -- --company=<id> --today=2027-06-01
+ *
+ * --story is ltd (Brightwater Advisory Ltd, the default) or sole-trader
+ * (Morgan Strategy, with Income Tax under Making Tax Digital).
  *
  * Works against whatever DATABASE_URL points at, production included: only a
  * company flagged `is_demo` can be reset. Asks before changing anything unless
@@ -20,7 +25,7 @@ import { companies, schema } from "../src/db/schema";
 import { setTestDb, type Database } from "../src/db";
 import { createDemoCompany } from "../src/lib/demo/create";
 import { resetDemoCompany } from "../src/lib/demo/reset";
-import { DEMO_COMPANY } from "../src/lib/demo/story";
+import { DEMO_PROFILES, type DemoStoryKey } from "../src/lib/demo/story";
 
 config({ path: ".env.local" });
 config({ path: ".env" });
@@ -35,8 +40,8 @@ function usage(message?: string): never {
   console.error(
     [
       "Usage:",
-      "  npm run demo:create -- --admin-email=<email> --accountant-email=<email> [--yes]",
-      "  npm run demo:reset [-- --company=<id>] [--today=YYYY-MM-DD] [--yes]",
+      "  npm run demo:create -- --admin-email=<email> --accountant-email=<email> [--story=ltd|sole-trader] [--yes]",
+      "  npm run demo:reset [-- --story=ltd|sole-trader] [--company=<id>] [--today=YYYY-MM-DD] [--yes]",
     ].join("\n"),
   );
   process.exit(1);
@@ -55,6 +60,10 @@ async function main() {
   if (command !== "create" && command !== "reset") usage();
   const today = flag("today");
   if (today && !/^\d{4}-\d{2}-\d{2}$/.test(today)) usage("--today must be YYYY-MM-DD");
+  const storyFlag = flag("story") ?? "ltd";
+  if (storyFlag !== "ltd" && storyFlag !== "sole-trader") usage("--story must be ltd or sole-trader");
+  const story: DemoStoryKey = storyFlag === "sole-trader" ? "sole_trader" : "ltd";
+  const profile = DEMO_PROFILES[story];
 
   const url = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
   if (!url) usage("DATABASE_URL is required");
@@ -71,9 +80,9 @@ async function main() {
       const accountantEmail = flag("accountant-email");
       if (!adminEmail || !accountantEmail) usage("--admin-email and --accountant-email are required");
       console.log(`Database: ${host}`);
-      console.log(`Set up "${DEMO_COMPANY.legalName}" with admin ${adminEmail} and accountant ${accountantEmail}.`);
+      console.log(`Set up "${profile.company.legalName}" with admin ${adminEmail} and accountant ${accountantEmail}.`);
       if (!(await confirm("Continue?"))) return;
-      const result = await createDemoCompany({ adminEmail, accountantEmail, today });
+      const result = await createDemoCompany({ adminEmail, accountantEmail, today, story });
       console.log(result.created ? "Demo company created." : "Demo company already existed; reset it.");
       report(result.companyId, result.reset);
       console.log(
@@ -87,7 +96,7 @@ async function main() {
       const [demo] = await db
         .select({ id: companies.id })
         .from(companies)
-        .where(eq(companies.slug, DEMO_COMPANY.slugBase))
+        .where(eq(companies.slug, profile.company.slugBase))
         .limit(1);
       if (!demo) usage("No demo company found. Run demo:create first, or pass --company=<id>.");
       companyId = demo.id;

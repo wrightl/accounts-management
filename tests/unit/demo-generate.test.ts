@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { generateDemoBooks, type DemoBooks } from "@/lib/demo/generate";
 import { addMonths } from "@/lib/demo/calendar";
-import { DEMO_COMPANY } from "@/lib/demo/story";
+import { LTD_PROFILE, SOLE_TRADER_PROFILE, type DemoProfile } from "@/lib/demo/story";
 
 const PEOPLE = {
   leadId: "00000000-0000-4000-8000-000000000001",
@@ -10,8 +10,8 @@ const PEOPLE = {
 };
 const COMPANY = "11111111-1111-4111-8111-111111111111";
 
-function books(today: string): DemoBooks {
-  return generateDemoBooks({ companyId: COMPANY, today, people: PEOPLE });
+function books(today: string, profile: DemoProfile = LTD_PROFILE): DemoBooks {
+  return generateDemoBooks({ companyId: COMPANY, today, people: PEOPLE, profile });
 }
 
 const ANCHORS = ["2026-11-18", "2027-04-02", "2028-01-31"];
@@ -25,9 +25,10 @@ describe("generateDemoBooks", () => {
     expect(books("2026-11-18").invoices[0]!.id).not.toBe(books("2026-11-19").invoices[0]!.id);
   });
 
+  for (const profile of [LTD_PROFILE, SOLE_TRADER_PROFILE])
   for (const today of ANCHORS) {
-    describe(`anchored on ${today}`, () => {
-      const b = books(today);
+    describe(`${profile.company.name} anchored on ${today}`, () => {
+      const b = books(today, profile);
       const endOfToday = new Date(`${today}T23:59:59Z`);
 
       it("covers at least three years", () => {
@@ -68,7 +69,7 @@ describe("generateDemoBooks", () => {
             expect(running).toBeGreaterThan(0);
           }
         }
-        expect(b.bankAccounts[0]!.openingBalancePence).toBe(DEMO_COMPANY.openingCurrentAccountPence);
+        expect(b.bankAccounts[0]!.openingBalancePence).toBe(profile.company.openingCurrentAccountPence);
       });
 
       it("settles every paid invoice in full", () => {
@@ -154,7 +155,19 @@ describe("generateDemoBooks", () => {
         expect(b.expenses.some((e) => e.mileageMiles)).toBe(true);
         expect(b.expenses.some((e) => e.coversTo)).toBe(true);
         expect(b.reimbursements.some((r) => r.status === "pending")).toBe(true);
-        expect(b.dividendDeclarations.length).toBeGreaterThanOrEqual(5);
+        if (profile.entityType === "limited_company") {
+          expect(b.dividendDeclarations.length).toBeGreaterThanOrEqual(5);
+        } else {
+          // A sole trader takes drawings: no shares, dividends, salary or director's loan.
+          expect(b.shareholders).toEqual([]);
+          expect(b.dividendDeclarations).toEqual([]);
+          expect(b.directorLoanEntries).toEqual([]);
+          expect(b.reconciliationMatches.some((m) => m.matchType === "salary")).toBe(false);
+          expect(b.reconciliationMatches.filter((m) => m.matchType === "drawings").length).toBeGreaterThan(30);
+          expect(b.company.entityType).toBe("sole_trader");
+          expect(b.company.companyNumber).toBeNull();
+          expect(b.company.accountingBasis).toBe("cash");
+        }
         expect(b.invoiceLineItems.some((l) => l.expenseId)).toBe(true);
         expect(b.reconciliationMatches.some((m) => !m.confirmed && m.note?.startsWith("AI:"))).toBe(true);
         expect(b.accountantQueries.some((q) => q.status === "open")).toBe(true);
@@ -162,4 +175,31 @@ describe("generateDemoBooks", () => {
       });
     });
   }
+
+  describe("the sole trader", () => {
+    it("works at a sole trader's scale, a fraction of the limited company's", () => {
+      const year = (b: DemoBooks) =>
+        b.invoices
+          .filter((i) => i.status !== "draft" && i.status !== "void" && i.issueDate! >= "2025-04-06" && i.issueDate! <= "2026-04-05")
+          .reduce((t, i) => t + i.netPence!, 0);
+      const ltd = year(books("2026-11-18"));
+      const sole = year(books("2026-11-18", SOLE_TRADER_PROFILE));
+      expect(sole).toBeLessThan(ltd * 0.45);
+      expect(sole).toBeGreaterThan(5_000_000);
+    });
+
+    it("is over the Making Tax Digital threshold, so Income Tax updates apply from April 2026", () => {
+      const b = books("2026-11-18", SOLE_TRADER_PROFILE);
+      const income = b.company.itsaQualifyingIncome as Record<string, number>;
+      expect(income["2024-25"]).toBeGreaterThan(5_000_000);
+      expect(b.deadlineFilings.some((f) => f.kind === "itsa_quarterly")).toBe(true);
+    });
+
+    it("pays Self Assessment from the business account as drawings", () => {
+      const b = books("2026-11-18", SOLE_TRADER_PROFILE);
+      const sa = b.bankTransactions.filter((t) => t.counterparty === "HMRC Self Assessment");
+      expect(sa.length).toBeGreaterThanOrEqual(2);
+      expect(sa.every((t) => t.amountPence < 0)).toBe(true);
+    });
+  });
 });

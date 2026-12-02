@@ -4,6 +4,7 @@ import { getDb } from "@/db";
 import { companies, itsaObligations, taxSubmissions, users } from "@/db/schema";
 import { formatIsoDateLong, todayIsoDate } from "@/lib/dates";
 import { sendEmail } from "@/lib/email";
+import { demoReference, isDemoCompany } from "@/lib/demo/guard";
 import { reportError } from "@/lib/errors/report";
 import { escapeHtml } from "@/lib/html";
 import { HmrcNotConfiguredError, hmrcEnvironment } from "@/lib/hmrc/config";
@@ -122,6 +123,32 @@ export async function submitQuarterlyUpdate(params: {
     // No books lock: later updates carry corrections to earlier quarters.
     lockThrough: null,
   };
+
+  // A demo company's update goes through every check above and is recorded
+  // like a real one, but nothing is sent: HMRC never sees it, no receipt is
+  // emailed and no calculation is asked for.
+  if (await isDemoCompany(companyId)) {
+    const claim = await beginTaxSubmission({ ...record, now });
+    if (!claim.ok) {
+      return {
+        ok: false,
+        error:
+          claim.reason === "in_flight"
+            ? "This update is already on its way. Wait a minute, then refresh the page."
+            : "This update has already been sent from Alfa.",
+      };
+    }
+    const receiptId = demoReference(claim.submissionId);
+    await recordTaxSubmission({
+      ...record,
+      submissionId: claim.submissionId,
+      response: { accepted: true, receivedAt: now.toISOString(), demo: true },
+      httpStatus: 204,
+      receiptId,
+    });
+    await markObligationFulfilled(companyId, businessId, period, todayIsoDate(now), userId);
+    return { ok: true, submissionId: claim.submissionId, receiptId };
+  }
 
   try {
     await getHmrcAccessToken(companyId, { now, fetchImpl: params.fetchImpl });

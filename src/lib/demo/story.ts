@@ -31,6 +31,96 @@ export const DEMO_DIRECTORS = {
 
 export const DEMO_ACCOUNTANT_NAME = "Jordan Ellis";
 
+/** Which demo business: the limited company or the sole trader. */
+export type DemoStoryKey = "ltd" | "sole_trader";
+
+/**
+ * Everything that differs between the two demo businesses. Both share the
+ * same clients, projects and everyday costs; the sole trader works at a
+ * fraction of the scale (`revenueScale`), takes drawings instead of a salary
+ * and dividends, pays Self Assessment instead of corporation tax, and files
+ * quarterly Income Tax updates under Making Tax Digital.
+ */
+export interface DemoProfile {
+  key: DemoStoryKey;
+  entityType: "limited_company" | "sole_trader";
+  /** Seeds the story's random choices, so each business has its own history. */
+  seed: string;
+  company: {
+    name: string;
+    legalName: string;
+    slugBase: string;
+    companyNumber: string | null;
+    vatNumber: string;
+    addressLines: string;
+    email: string;
+    bankName: string;
+    bankAccountName: string;
+    sortCode: string;
+    accountNumber: string;
+    invoiceNumberPrefix: string;
+    invoicePaymentTermsDays: number;
+    openingReservesPence: number;
+    openingCurrentAccountPence: number;
+    openingSavingsPence: number;
+  };
+  /** The owner (lead director, or the sole trader) and the second person on the team. */
+  lead: { name: string; shares: number };
+  second: { name: string; shares: number; email: string };
+  /** Multiplies day rates, retainers and associate costs. */
+  revenueScale: number;
+}
+
+export const LTD_PROFILE: DemoProfile = {
+  key: "ltd",
+  entityType: "limited_company",
+  seed: "brightwater",
+  company: DEMO_COMPANY,
+  lead: DEMO_DIRECTORS.lead,
+  second: DEMO_DIRECTORS.second,
+  revenueScale: 1,
+};
+
+export const SOLE_TRADER_PROFILE: DemoProfile = {
+  key: "sole_trader",
+  entityType: "sole_trader",
+  seed: "morgan-strategy",
+  company: {
+    name: "Morgan Strategy",
+    legalName: "Alex Morgan trading as Morgan Strategy",
+    slugBase: "morgan-strategy-demo",
+    companyNumber: null,
+    vatNumber: "GB 274 5518 32",
+    addressLines: "Studio 2, The Paintworks\nBath Road\nBristol\nBS4 3EH",
+    email: "alex@morgan-strategy.example.com",
+    bankName: "Starling Bank",
+    bankAccountName: "Alex Morgan",
+    sortCode: "60-83-71",
+    accountNumber: "52917384",
+    invoiceNumberPrefix: "MS",
+    invoicePaymentTermsDays: 30,
+    openingReservesPence: 0,
+    openingCurrentAccountPence: 1_400_000,
+    openingSavingsPence: 800_000,
+  },
+  lead: { name: "Alex Morgan", shares: 0 },
+  second: { name: "Jamie Fox", shares: 0, email: "jamie.fox@morgan-strategy.example.com" },
+  revenueScale: 0.3,
+};
+
+export const DEMO_PROFILES: Record<DemoStoryKey, DemoProfile> = {
+  ltd: LTD_PROFILE,
+  sole_trader: SOLE_TRADER_PROFILE,
+};
+
+/** The profile for a demo company, from its entity type. */
+export function demoProfileFor(entityType: string | null | undefined): DemoProfile {
+  return entityType === "sole_trader" ? SOLE_TRADER_PROFILE : LTD_PROFILE;
+}
+
+/** A made-up National Insurance number in HMRC's format, for the sole trader. */
+export const DEMO_NINO = "ZY999999A";
+
 export type PayHabit = "prompt" | "average" | "slow";
 
 export type DemoClientSpec = {

@@ -5,9 +5,10 @@ import { companies, companyMemberships, users } from "@/db/schema";
 import { writeAudit } from "@/lib/audit";
 import { collectBlobPaths } from "@/lib/companies/blob-paths";
 import { todayIsoDate } from "@/lib/dates";
-import { DEMO_LOGO_FILENAME, drawLogoPng, receiptFilename, renderReceiptPdf } from "@/lib/demo/files";
+import { demoLogo, drawLogoPng, receiptFilename, renderReceiptPdf } from "@/lib/demo/files";
 import { generateDemoBooks, type DemoBooks, type DemoPeople } from "@/lib/demo/generate";
-import { DEMO_DIRECTORS } from "@/lib/demo/story";
+import { demoProfileFor, type DemoProfile } from "@/lib/demo/story";
+import { writeDemoItsaHistory } from "@/lib/demo/itsa-history";
 import { writeDemoVatHistory } from "@/lib/demo/vat-history";
 import { NotDemoCompanyError, wipeDemoCompanyData } from "@/lib/demo/wipe";
 import { writeDemoBooks, type StoredReceipt } from "@/lib/demo/write";
@@ -45,7 +46,7 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
  * lead director, the second director is found by email, and the earliest
  * accountant is the accountant.
  */
-export async function findDemoPeople(companyId: string): Promise<DemoPeople> {
+export async function findDemoPeople(companyId: string, profile: DemoProfile): Promise<DemoPeople> {
   const members = await getDb()
     .select({ id: users.id, email: users.email, role: companyMemberships.role })
     .from(companyMemberships)
@@ -54,7 +55,7 @@ export async function findDemoPeople(companyId: string): Promise<DemoPeople> {
     .orderBy(asc(companyMemberships.createdAt));
   const lead = members.find((m) => m.role === "admin");
   const second = members.find(
-    (m) => m.email.toLowerCase() === DEMO_DIRECTORS.second.email.toLowerCase(),
+    (m) => m.email.toLowerCase() === profile.second.email.toLowerCase(),
   );
   const accountant = members.find((m) => m.role === "accountant");
   if (!lead || !second || !accountant) {
@@ -65,10 +66,11 @@ export async function findDemoPeople(companyId: string): Promise<DemoPeople> {
   return { leadId: lead.id, secondId: second.id, accountantId: accountant.id };
 }
 
-async function storeFiles(companyId: string, books: DemoBooks) {
+async function storeFiles(companyId: string, books: DemoBooks, profile: DemoProfile) {
   const storage = getStorage();
   const batch = `demo/${companyId}/${Date.now().toString(36)}`;
-  const logo = await storage.put(`${batch}/${DEMO_LOGO_FILENAME}`, drawLogoPng(), "image/png");
+  const { filename, colour } = demoLogo(profile);
+  const logo = await storage.put(`${batch}/${filename}`, drawLogoPng(256, colour), "image/png");
   const receipts = await mapLimit(books.receipts, UPLOAD_CONCURRENCY, async (r): Promise<StoredReceipt> => {
     const bytes = await renderReceiptPdf(r);
     const filename = receiptFilename(r);
@@ -117,16 +119,18 @@ export async function resetDemoCompany(options: {
   const db = getDb();
 
   const [company] = await db
-    .select({ isDemo: companies.isDemo })
+    .select({ isDemo: companies.isDemo, entityType: companies.entityType })
     .from(companies)
     .where(eq(companies.id, companyId))
     .limit(1);
   if (!company?.isDemo) throw new NotDemoCompanyError();
 
-  const people = await findDemoPeople(companyId);
-  const books = generateDemoBooks({ companyId, today, people });
+  // Which story to rebuild follows from the company: a sole trader gets Morgan Strategy.
+  const profile = demoProfileFor(company.entityType);
+  const people = await findDemoPeople(companyId, profile);
+  const books = generateDemoBooks({ companyId, today, people, profile });
   const oldPaths = await collectBlobPaths(companyId);
-  const files = await storeFiles(companyId, books);
+  const files = await storeFiles(companyId, books, profile);
   const newPaths = [files.logoPath, ...files.receipts.map((r) => r.blobPath)];
 
   try {
@@ -144,6 +148,7 @@ export async function resetDemoCompany(options: {
   // HMRC's side of the VAT story, from the app's own figures for the books
   // just written. A failure leaves the books in place, without the history.
   await writeDemoVatHistory({ companyId, quarters: books.vatQuarters, submittedByUserId: people.leadId, today });
+  await writeDemoItsaHistory({ companyId, profile, submittedByUserId: people.leadId, today });
 
   const kept = new Set(newPaths);
   await deletePaths(oldPaths.filter((p) => !kept.has(p)), companyId);
