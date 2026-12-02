@@ -1,6 +1,6 @@
 import "server-only";
-import { and, eq } from "drizzle-orm";
-import { companies, directorLoanEntries } from "@/db/schema";
+import { and, eq, inArray } from "drizzle-orm";
+import { bankAccounts, companies, directorLoanEntries, openingBalanceLines } from "@/db/schema";
 import { formatIsoDateUk } from "@/lib/dates";
 import type { Tx } from "@/lib/invoices/allocate";
 
@@ -10,6 +10,32 @@ import type { Tx } from "@/lib/invoices/allocate";
  * set. A null date clears them. Shared by the opening balances form and the
  * trial balance import, so both leave the books the same way.
  */
+/**
+ * Remove an imported trial balance: its stored lines, and the opening
+ * balance it set on each bank account, except those in `keepBankAccountIds`
+ * (which the caller is about to set again). Used when a new import replaces
+ * it, and when the opening balances form changes the position it set.
+ */
+export async function clearImportedTrialBalance(
+  tx: Tx,
+  companyId: string,
+  keepBankAccountIds: readonly string[] = [],
+): Promise<void> {
+  const earlier = await tx
+    .selectDistinct({ id: openingBalanceLines.bankAccountId })
+    .from(openingBalanceLines)
+    .where(and(eq(openingBalanceLines.companyId, companyId), eq(openingBalanceLines.kind, "bank")));
+  const keep = new Set(keepBankAccountIds);
+  const dropped = earlier.flatMap((r) => (r.id && !keep.has(r.id) ? [r.id] : []));
+  if (dropped.length > 0) {
+    await tx
+      .update(bankAccounts)
+      .set({ openingBalancePence: null, openingBalanceDate: null })
+      .where(and(inArray(bankAccounts.id, dropped), eq(bankAccounts.companyId, companyId)));
+  }
+  await tx.delete(openingBalanceLines).where(eq(openingBalanceLines.companyId, companyId));
+}
+
 export async function writeOpeningBalances(
   tx: Tx,
   input: {

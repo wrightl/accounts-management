@@ -9,7 +9,7 @@ import { mutate } from "@/lib/mutate";
 import { formatIsoDateUk, todayIsoDate } from "@/lib/dates";
 import { poundsToPence } from "@/lib/money";
 import { getLedgerSettings, isFinancialYearEnd } from "@/lib/ledger/queries";
-import { writeOpeningBalances } from "@/lib/ledger/opening-balances";
+import { clearImportedTrialBalance, writeOpeningBalances } from "@/lib/ledger/opening-balances";
 import { checkPeriodOpen } from "@/lib/period-lock-queries";
 import { FORM_FIELD_ERROR_SUMMARY } from "@/lib/validation/field-errors";
 import type { ActionResult } from "@/actions/result";
@@ -79,16 +79,34 @@ export async function saveOpeningBalances(formData: FormData): Promise<ActionRes
         }
       }
 
-      await db.transaction((tx) =>
-        writeOpeningBalances(tx, {
+      // A trial balance imported earlier only describes the position it set. When this form
+      // changes that position, its lines and the bank balances it set no longer match, so they go.
+      const earlierDirectors = await db
+        .select({ userId: directorLoanEntries.directorUserId, pence: directorLoanEntries.amountPence })
+        .from(directorLoanEntries)
+        .where(and(eq(directorLoanEntries.companyId, companyId), eq(directorLoanEntries.kind, "opening")));
+      const directorKey = (rows: readonly { userId: string; pence: number }[]) =>
+        rows
+          .filter((r) => r.pence !== 0)
+          .map((r) => `${r.userId}:${r.pence}`)
+          .sort()
+          .join(",");
+      const positionChanged =
+        asAt !== settings.openingBalancesAsAt ||
+        (asAt !== null && reservesPence !== settings.openingReservesPence) ||
+        directorKey(asAt ? directorBalances : []) !== directorKey(earlierDirectors);
+
+      await db.transaction(async (tx) => {
+        await writeOpeningBalances(tx, {
           companyId,
           userId: localUserId,
           asAt,
           reservesPence,
           associatedCompanies: associated,
           directorBalances: asAt ? directorBalances : [],
-        }),
-      );
+        });
+        if (positionChanged) await clearImportedTrialBalance(tx, companyId);
+      });
 
       await writeAudit({
         companyId,

@@ -125,6 +125,23 @@ describe("parseTrialBalance", () => {
     expect(parseTrialBalance("Account,Note\nBank,hello", context)).toMatchObject({ ok: false });
   });
 
+  it("counts a negative figure against its column, but not a Cr or Dr label", () => {
+    const parsed = parseTrialBalance(
+      [
+        "Account,Debit,Credit",
+        "Starling Business,100.00,",
+        "Sales,,(50.00)",
+        "Rent,-20.00,",
+        "Retained earnings,,30.00 Cr",
+      ].join("\n"),
+      context,
+    );
+    if (!parsed.ok) throw new Error(parsed.error);
+    expect(parsed.lines.find((l) => l.accountName === "Sales")).toMatchObject({ debitPence: 5_000, creditPence: 0 });
+    expect(parsed.lines.find((l) => l.accountName === "Rent")).toMatchObject({ debitPence: 0, creditPence: 2_000 });
+    expect(parsed.lines.find((l) => l.accountName === "Retained earnings")).toMatchObject({ creditPence: 3_000 });
+  });
+
   it("reads a single signed balance column", () => {
     const parsed = parseTrialBalance("Account,Balance\nStarling Business,100.00\nRetained earnings,-100.00", context);
     if (!parsed.ok) throw new Error(parsed.error);

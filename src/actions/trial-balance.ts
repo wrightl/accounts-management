@@ -1,12 +1,12 @@
 "use server";
 
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { bankAccounts, openingBalanceLines } from "@/db/schema";
 import { writeAudit } from "@/lib/audit";
 import { todayIsoDate } from "@/lib/dates";
 import { getLedgerSettings, isFinancialYearEnd } from "@/lib/ledger/queries";
-import { writeOpeningBalances } from "@/lib/ledger/opening-balances";
+import { clearImportedTrialBalance, writeOpeningBalances } from "@/lib/ledger/opening-balances";
 import { mutate, mutateWide } from "@/lib/mutate";
 import { invoicesOwedAt, trialBalanceContext } from "@/lib/opening-balances/queries";
 import {
@@ -144,25 +144,17 @@ export async function importTrialBalance(formData: FormData): Promise<ActionResu
         });
         // A bank account the last import set but this file leaves out goes back to having no
         // opening balance, rather than keeping one for a different date.
-        const earlier = await tx
-          .selectDistinct({ id: openingBalanceLines.bankAccountId })
-          .from(openingBalanceLines)
-          .where(and(eq(openingBalanceLines.companyId, companyId), eq(openingBalanceLines.kind, "bank")));
-        const keep = new Set(summary.bankBalances.map((b) => b.bankAccountId));
-        const dropped = earlier.flatMap((r) => (r.id && !keep.has(r.id) ? [r.id] : []));
-        if (dropped.length > 0) {
-          await tx
-            .update(bankAccounts)
-            .set({ openingBalancePence: null, openingBalanceDate: null })
-            .where(and(inArray(bankAccounts.id, dropped), eq(bankAccounts.companyId, companyId)));
-        }
+        await clearImportedTrialBalance(
+          tx,
+          companyId,
+          summary.bankBalances.map((b) => b.bankAccountId),
+        );
         for (const bank of summary.bankBalances) {
           await tx
             .update(bankAccounts)
             .set({ openingBalancePence: bank.pence, openingBalanceDate: asAt })
             .where(and(eq(bankAccounts.id, bank.bankAccountId), eq(bankAccounts.companyId, companyId)));
         }
-        await tx.delete(openingBalanceLines).where(eq(openingBalanceLines.companyId, companyId));
         await tx.insert(openingBalanceLines).values(
           lines.map((l, position) => ({
             companyId,

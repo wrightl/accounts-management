@@ -70,6 +70,17 @@ function find(headers: string[], aliases: readonly string[]): number {
   return -1;
 }
 
+/**
+ * An amount in a Debit or Credit column. The column already says the side,
+ * so a "Cr" or "Dr" after the figure only labels it; a minus sign or
+ * brackets is a reversal and counts against the column.
+ */
+function columnAmount(raw: string | undefined): number | null {
+  const amount = trialBalanceAmount(raw);
+  if (amount == null) return null;
+  return /\s*(cr|dr)\.?$/i.test((raw ?? "").trim()) ? Math.abs(amount) : amount;
+}
+
 /** Pence from "1,234.56", "(1,234.56)", "£1,234.56 CR" or "-12"; 0 when blank; null when unreadable. */
 export function trialBalanceAmount(raw: string | undefined): number | null {
   let value = (raw ?? "").trim();
@@ -234,9 +245,10 @@ export function parseTrialBalance(csvText: string, context: TrialBalanceContext)
     if (balanceCol >= 0) {
       net = trialBalanceAmount(cells[balanceCol]);
     } else {
-      const debit = trialBalanceAmount(cells[debitCol]);
-      const credit = trialBalanceAmount(cells[creditCol]);
-      net = debit == null || credit == null ? null : Math.abs(debit) - Math.abs(credit);
+      const debit = columnAmount(cells[debitCol]);
+      const credit = columnAmount(cells[creditCol]);
+      // Signs kept: a negative credit (a reversal, often written in brackets) is a debit.
+      net = debit == null || credit == null ? null : debit - credit;
     }
     if (net == null) {
       return { ok: false, error: `Row ${i + 1} (${accountName}) has an amount Alfa can't read.` };

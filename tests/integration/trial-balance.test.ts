@@ -14,6 +14,7 @@ import {
 } from "@/db/schema";
 import { seedCompany } from "@/lib/test/seed-company";
 import { importTrialBalance, previewTrialBalance } from "@/actions/trial-balance";
+import { saveOpeningBalances } from "@/actions/ledger";
 import { addDays } from "@/lib/ledger/corporation-tax";
 import { financialYearStartDate, todayIsoDate } from "@/lib/dates";
 
@@ -143,6 +144,32 @@ describe("importing a trial balance", () => {
     expect(afterSecond).toMatchObject({ openingBalancePence: null, openingBalanceDate: null });
     const [main] = await db.select().from(bankAccounts).where(eq(bankAccounts.id, bankId));
     expect(main.openingBalancePence).toBe(980_000);
+  });
+
+  it("is cleared when the opening balances form changes the position it set", async () => {
+    const preview = await previewTrialBalance(form(xero));
+    if (!preview.ok) throw new Error(preview.error);
+    const current = preview.lines.find((l) => l.accountName.startsWith("Business Current"))!;
+    const choices = [{ row: current.row, kind: "bank", bankAccountId: bankId, directorUserId: null }];
+    expect(await importTrialBalance(form(xero, lastYearEnd, choices))).toMatchObject({ ok: true });
+
+    const opening = (reservesPounds: string, associated = "0") => {
+      const f = new FormData();
+      f.set("openingBalancesAsAt", lastYearEnd);
+      f.set("openingReservesPounds", reservesPounds);
+      f.set("associatedCompanies", associated);
+      f.set(`opening_${userId}`, "1000.00");
+      return f;
+    };
+    // Saving the same position, here to change the associated companies, keeps the import.
+    expect(await saveOpeningBalances(opening("9500.00", "1"))).toMatchObject({ ok: true });
+    expect(await db.select().from(openingBalanceLines)).toHaveLength(14);
+
+    // New reserves mean the stored lines no longer describe the books.
+    expect(await saveOpeningBalances(opening("8000.00"))).toMatchObject({ ok: true });
+    expect(await db.select().from(openingBalanceLines)).toEqual([]);
+    const [bank] = await db.select().from(bankAccounts).where(eq(bankAccounts.id, bankId));
+    expect(bank).toMatchObject({ openingBalancePence: null, openingBalanceDate: null });
   });
 
   it("applies the review screen's choices but not another company's bank account", async () => {
