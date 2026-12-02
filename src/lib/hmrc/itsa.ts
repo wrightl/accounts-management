@@ -504,6 +504,8 @@ export async function companiesToSyncItsa(environment: HmrcEnvironment = hmrcEnv
         isNull(hmrcConnections.revokedAt),
         eq(companies.entityType, "sole_trader"),
         isNotNull(companies.nino),
+        // A demo company's connection is a stand-in with no tokens.
+        eq(companies.isDemo, false),
       ),
     );
   return rows

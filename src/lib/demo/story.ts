@@ -336,3 +336,57 @@ export const DEMO_TRIPS = [
   ["Bristol", "Gloucester", 37],
   ["Bristol", "Exeter", 83],
 ] as const;
+
+/**
+ * Clients abroad, billed in their own currency. Advice to a business outside
+ * the UK is outside the scope of UK VAT, so their invoices carry no VAT.
+ * `fxRate` is roughly what £1 buys in that currency; each invoice's rate
+ * wanders a little around it, and the client pays the exact foreign amount,
+ * so the pounds received differ slightly from the pounds booked.
+ */
+export const DEMO_FOREIGN_CLIENTS: ReadonlyArray<
+  DemoClientSpec & {
+    currency: "USD" | "EUR";
+    fxRate: number;
+    /** Invoice every this many months, from `from` to today. */
+    everyMonths: number;
+    /** Net amount per invoice, in the currency's minor units: [min, max]. */
+    amountMinor: readonly [number, number];
+    service: string;
+  }
+> = [
+  {
+    key: "lumen",
+    name: "Lumen Analytics Inc.",
+    contact: "Dana Whitfield",
+    email: "ap@lumen-analytics.example.com",
+    address: "455 Market Street, Suite 900\nSan Francisco, CA 94105\nUnited States",
+    from: { end: 14 },
+    until: null,
+    habit: "average",
+    termsDays: 30,
+    currency: "USD",
+    fxRate: 1.27,
+    everyMonths: 2,
+    amountMinor: [850_000, 1_250_000],
+    service: "UK market entry advisory",
+    notes: "US client entering the UK market. Invoiced in US dollars.",
+  },
+  {
+    key: "kessler",
+    name: "Kessler Beratung GmbH",
+    contact: "Jonas Kessler",
+    email: "buchhaltung@kessler-beratung.example.com",
+    address: "Friedrichstraße 120\n10117 Berlin\nGermany",
+    from: { end: 5 },
+    until: null,
+    habit: "prompt",
+    termsDays: 21,
+    currency: "EUR",
+    fxRate: 1.17,
+    everyMonths: 1,
+    amountMinor: [420_000, 560_000],
+    service: "Operating model review",
+    notes: "German partner firm. Invoiced in euros.",
+  },
+];

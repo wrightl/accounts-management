@@ -56,13 +56,14 @@ type Registration = { vatRegistered?: boolean | null };
  * The demo's lines with tax codes, from their rates. The demo books are made
  * up to be right, so nothing is flagged for review.
  */
-function coded<T extends { vatRate?: number | null }>(
+function coded<T extends { vatRate?: number | null; taxCode?: TaxCode | null }>(
   rows: T[],
   company: Registration,
 ): (T & { taxCode: TaxCode; taxCodeNeedsReview: boolean })[] {
   return rows.map((r) => ({
     ...r,
-    taxCode: inferStoredTaxCode(r.vatRate ?? 0, company).code,
+    // A line that says its code (advice to a client abroad is outside scope) keeps it.
+    taxCode: r.taxCode ?? inferStoredTaxCode(r.vatRate ?? 0, company).code,
     taxCodeNeedsReview: false,
   }));
 }
@@ -142,17 +143,19 @@ export async function writeDemoBooks(
   await insertAll(
     tx,
     expenses,
-    books.expenses.map((e) => ({
-      ...e,
-      taxCode:
+    books.expenses.map((e) => {
+      const guess =
         (e.vatRate ?? 0) === 0
-          ? inferExpenseTaxCode(
-              { vatRate: 0, category: e.category, currency: e.detectedCurrency },
-              company,
-            ).code
-          : inferStoredTaxCode(e.vatRate ?? 0, company).code,
-      taxCodeNeedsReview: false,
-    })),
+          ? inferExpenseTaxCode({ vatRate: 0, category: e.category, currency: e.detectedCurrency }, company)
+          : inferStoredTaxCode(e.vatRate ?? 0, company);
+      return {
+        ...e,
+        taxCode: guess.code,
+        // This quarter's uncertain guesses are left to check before the VAT
+        // return, as a real company's would be; older ones were checked then.
+        taxCodeNeedsReview: guess.needsReview && (e.spentAt ?? "") >= books.taxReviewFrom,
+      };
+    }),
   );
   for (const job of books.inboundEmailJobs) {
     if (!job.expenseId) continue;

@@ -173,17 +173,12 @@ describe("demo company", () => {
     expect(await db.select().from(clients).where(eq(clients.id, extra!.id))).toEqual([]);
   }, 120_000);
 
-  it("drops an HMRC link and a Stripe account a visitor connected", async () => {
-    const future = new Date(Date.now() + 86_400_000);
-    await db.insert(hmrcConnections).values({
-      companyId: demoId,
-      environment: "sandbox",
-      scopes: "read:vat write:vat",
-      accessTokenSealed: "sealed",
-      refreshTokenSealed: "sealed",
-      accessTokenExpiresAt: future,
-      grantExpiresAt: future,
-    });
+  it("replaces an HMRC link and drops a Stripe account a visitor connected", async () => {
+    // As if a visitor had connected their own HMRC login and Stripe account.
+    await db
+      .update(hmrcConnections)
+      .set({ accessTokenSealed: "visitor-token", refreshTokenSealed: "visitor-token" })
+      .where(eq(hmrcConnections.companyId, demoId));
     await db
       .update(companies)
       .set({ stripeConnectAccountId: "acct_visitor", stripeConnectChargesEnabled: true })
@@ -191,7 +186,9 @@ describe("demo company", () => {
 
     await resetDemoCompany({ companyId: demoId });
 
-    expect(await db.select().from(hmrcConnections).where(eq(hmrcConnections.companyId, demoId))).toEqual([]);
+    const links = await db.select().from(hmrcConnections).where(eq(hmrcConnections.companyId, demoId));
+    expect(links).toHaveLength(1);
+    expect(links[0]!.accessTokenSealed).not.toBe("visitor-token");
     const [company] = await db
       .select({ account: companies.stripeConnectAccountId, charges: companies.stripeConnectChargesEnabled })
       .from(companies)
