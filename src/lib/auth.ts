@@ -13,6 +13,7 @@ import { companies, type EntityType } from "@/db/schema";
 import { findLocalUser } from "@/lib/users";
 import { resolvePlatformAdmin } from "@/lib/bootstrap";
 import { clerkErrorMessage } from "@/lib/clerk-invite";
+import { DEMO_BLOCKED_PERMISSIONS, DEMO_REFUSAL } from "@/lib/demo/guard";
 
 type ClerkUser = Awaited<ReturnType<typeof currentUser>>;
 
@@ -31,6 +32,8 @@ export interface SessionUser {
   /** Null until onboarding completes. */
   companyId: string | null;
   entityType: EntityType | null;
+  /** The active company is a demo (`companies.is_demo`): outward actions are refused. */
+  isDemo: boolean;
 }
 
 export type ActionAuth =
@@ -81,6 +84,7 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
   let localUserId: string | null = null;
   let companyId: string | null = null;
   let entityType: EntityType | null = null;
+  let isDemo = false;
   let localEmail: string | null = null;
   let localName: string | null = null;
 
@@ -96,11 +100,12 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
         if (companyId) {
           const db = getDb();
           const [company] = await db
-            .select({ entityType: companies.entityType })
+            .select({ entityType: companies.entityType, isDemo: companies.isDemo })
             .from(companies)
             .where(eq(companies.id, companyId))
             .limit(1);
           entityType = company?.entityType ?? null;
+          isDemo = company?.isDemo ?? false;
         }
       }
     } catch (error) {
@@ -126,6 +131,7 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
     localUserId,
     companyId,
     entityType,
+    isDemo,
   };
 }
 
@@ -187,6 +193,9 @@ export async function requireActionPermission(
   const { user } = authz;
   if (!can(user.role, permission)) {
     return { ok: false, error: "You do not have permission to do that." };
+  }
+  if (user.isDemo && DEMO_BLOCKED_PERMISSIONS.has(permission)) {
+    return { ok: false, error: DEMO_REFUSAL };
   }
   return { ok: true, user };
 }

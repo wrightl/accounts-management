@@ -1,4 +1,5 @@
 import "server-only";
+import { aiCallAllowed } from "@/lib/demo/guard";
 import { and, count, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
@@ -578,9 +579,12 @@ async function deliverInboundEmail(
   const companyId = job.companyId;
   const ocr = await getReceiptOcrSettings();
   const providerRaw = ocr.provider ?? "local";
-  const provider: ReceiptOcrProvider = isReceiptOcrProvider(providerRaw)
+  const configured: ReceiptOcrProvider = isReceiptOcrProvider(providerRaw)
     ? providerRaw
     : "local";
+  // A demo company over its AI allowance reads receipts locally instead.
+  const provider: ReceiptOcrProvider =
+    configured === "local" || (await aiCallAllowed(companyId)) ? configured : "local";
 
   const subject = email.subject ?? job.subject ?? "";
   const bodyExtraction = parseEmailBodyText(subject, email.text ?? "");

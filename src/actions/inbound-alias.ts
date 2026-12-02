@@ -1,6 +1,7 @@
 "use server";
 
 import { writeAudit } from "@/lib/audit";
+import { refuseInDemo } from "@/lib/demo/guard";
 import { mutate } from "@/lib/mutate";
 import { setInboundAlias } from "@/lib/expenses/inbound-mailbox";
 import type { ActionResult } from "@/actions/result";
@@ -9,7 +10,9 @@ import type { ActionResult } from "@/actions/result";
 export async function updateMyInboundAlias(alias: string): Promise<ActionResult> {
   return mutate(
     "accounts:write",
-    async ({ companyId, localUserId }) => {
+    async ({ session, companyId, localUserId }) => {
+      const refused = refuseInDemo(session);
+      if (refused) return refused;
       const result = await setInboundAlias(localUserId, companyId, alias);
       if (!result.ok) return { ok: false, error: result.error, fieldErrors: { alias: result.error } };
       if (result.previous !== result.alias) {
