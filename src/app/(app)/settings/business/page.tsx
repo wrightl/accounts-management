@@ -17,7 +17,7 @@ import { getDb } from "@/db";
 import { bankAccounts, users } from "@/db/schema";
 
 export default async function BusinessSettingsPage() {
-  const { companyId } = await guardTenantPage("settings:manage");
+  const { companyId, isDemo } = await guardTenantPage("settings:manage");
 
   const db = getDb();
   const [settings, incomeCategories, accounts, members] = await Promise.all([
@@ -109,7 +109,7 @@ export default async function BusinessSettingsPage() {
           <IncomeCategoriesPanel categories={incomeCategories} />
         </div>
         <div id="danger-zone" className="scroll-mt-8">
-          <DeleteCompanyDangerZone companyName={settings.name} />
+          {isDemo ? null : <DeleteCompanyDangerZone companyName={settings.name} />}
         </div>
       </SettingsWithRail>
     </div>

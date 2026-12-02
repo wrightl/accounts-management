@@ -1,5 +1,6 @@
 "use server";
 
+import { refuseInDemo } from "@/lib/demo/guard";
 import { revalidatePath } from "next/cache";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
@@ -176,6 +177,8 @@ export async function deleteCompany(
 
   const authz = await requireActionPermission("settings:manage");
   if (!authz.ok) return authz;
+  const refused = refuseInDemo(authz.user);
+  if (refused) return refused;
   if (!authz.user.companyId) {
     return { ok: false, error: "Complete onboarding before using the dashboard." };
   }

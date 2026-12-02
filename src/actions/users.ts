@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { refuseInDemo } from "@/lib/demo/guard";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { clerkClient } from "@clerk/nextjs/server";
@@ -86,6 +87,8 @@ export async function updateUserRole(
   return mutate(
     "users:manage",
     async ({ session, companyId }) => {
+      const refused = refuseInDemo(session);
+      if (refused) return refused;
       if (!session.userId) return { ok: false, error: "Not signed in" };
       return changeCompanyMemberRole({
         companyId,
@@ -122,7 +125,9 @@ export async function inviteUser(formData: FormData): Promise<ActionResult> {
 
   return mutate(
     "users:manage",
-    async ({ companyId, localUserId }) => {
+    async ({ session, companyId, localUserId }) => {
+      const refused = refuseInDemo(session);
+      if (refused) return refused;
       if (isPlatformAdminEmail(email)) {
         return {
           ok: false,
@@ -251,7 +256,7 @@ export async function inviteUser(formData: FormData): Promise<ActionResult> {
 export async function revokeUserInvite(userId: string): Promise<ActionResult> {
   return mutate(
     "users:manage",
-    async ({ companyId }) => revokeCompanyInvite({ companyId, userId }),
+    async ({ session, companyId }) => refuseInDemo(session) ?? revokeCompanyInvite({ companyId, userId }),
     {
       audit: {
         action: "user.invite.revoke",
@@ -267,6 +272,7 @@ export async function deleteUser(userId: string): Promise<ActionResult> {
   return mutate(
     "users:manage",
     async ({ session, companyId }) =>
+      refuseInDemo(session) ??
       removeCompanyMember({
         companyId,
         userId,
@@ -307,6 +313,8 @@ export async function updateUser(userId: string, formData: FormData): Promise<Ac
   return mutate(
     "users:manage",
     async ({ session, companyId }) => {
+      const refused = refuseInDemo(session);
+      if (refused) return refused;
       const membership = await getMembership(parsed.data.userId, companyId);
       if (!membership) return { ok: false, error: "User not found" };
 

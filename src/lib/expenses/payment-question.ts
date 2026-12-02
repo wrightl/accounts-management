@@ -1,4 +1,5 @@
 import "server-only";
+import { isDemoCompany } from "@/lib/demo/guard";
 import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { expenses, inboundEmailJobs } from "@/db/schema";
@@ -72,6 +73,8 @@ export async function maybeAskHowPaid(params: {
 }): Promise<boolean> {
   const { job, senderEmail, expenseIds } = params;
   if (expenseIds.length === 0) return false;
+  // Whoever emailed a demo company's receipts address gets no reply from it.
+  if (await isDemoCompany(job.companyId)) return false;
 
   const suggestions = await getPaymentSourceSuggestions(job.companyId, expenseIds);
   const unknown = expenseIds.some((id) => {

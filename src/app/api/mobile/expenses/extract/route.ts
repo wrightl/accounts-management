@@ -9,7 +9,7 @@ export async function POST(request: NextRequest) {
     const authz = await requireMobileAuth("accounts:write", { checkSuspended: true });
     if (!authz.ok) return authz.response;
 
-    const result = await readReceiptFields(await request.formData(), "file");
+    const result = await readReceiptFields(await request.formData(), authz.user.companyId, "file");
     if (!result.ok) return mobileFailure(result);
     return NextResponse.json({ success: true, data: result.extraction });
   } catch (error) {

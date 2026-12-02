@@ -1,5 +1,6 @@
 "use server";
 
+import { aiCallAllowed } from "@/lib/demo/guard";
 import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq, isNotNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -188,7 +189,7 @@ async function readInvoicePdf(
   startedAt: number,
 ): Promise<PdfRead | null> {
   let overLimit: number | undefined;
-  if (aiGatewayConfigured()) {
+  if (aiGatewayConfigured() && (await aiCallAllowed(companyId))) {
     const limit = pdfImportMonthlyLimit(await getEntitlements(companyId));
     const month = todayIsoDate().slice(0, 7);
     if (await reservePdfRead(companyId, month, limit)) {

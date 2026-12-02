@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { DEMO_BLOCKED_PERMISSIONS } from "@/lib/demo/guard";
 import { hmrcConnectEnabled } from "@/lib/hmrc/config";
 import { redirect } from "next/navigation";
 import { hasDatabaseClient } from "@/db";
@@ -88,7 +89,9 @@ export default async function AppLayout({
       ? await getMenuFeatures(localUserId, user.companyId)
       : null;
   const navFilter: NavFilter = {
-    permissionCheck: (permission) => can(user.role, permission),
+    // A demo company hides what it refuses (see DEMO_BLOCKED_PERMISSIONS).
+    permissionCheck: (permission) =>
+      can(user.role, permission) && !(company.isDemo && DEMO_BLOCKED_PERMISSIONS.has(permission)),
     entityType: user.entityType ?? company.entityType,
     aiAvailable: aiGatewayConfigured(),
     enabledFeatures,
@@ -166,6 +169,7 @@ export default async function AppLayout({
           showPlatformLink={showPlatformLink}
           maintenanceBanner={maintenanceBanner}
           billingBanner={billingBanner}
+          demoBanner={company.isDemo ? { canReset: can(user.role, "settings:manage") } : null}
           suspendedReason={
             company.suspendedAt
               ? company.suspendedReason ??

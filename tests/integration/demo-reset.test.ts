@@ -9,6 +9,7 @@ import {
   companies,
   expenseReceipts,
   expenses,
+  hmrcConnections,
   invoices,
   payments,
   sendJobs,
@@ -170,6 +171,32 @@ describe("demo company", () => {
     expect(await countFor(demoId)).toEqual(before);
     expect(await countFor(otherId)).toEqual(otherBefore);
     expect(await db.select().from(clients).where(eq(clients.id, extra!.id))).toEqual([]);
+  }, 120_000);
+
+  it("drops an HMRC link and a Stripe account a visitor connected", async () => {
+    const future = new Date(Date.now() + 86_400_000);
+    await db.insert(hmrcConnections).values({
+      companyId: demoId,
+      environment: "sandbox",
+      scopes: "read:vat write:vat",
+      accessTokenSealed: "sealed",
+      refreshTokenSealed: "sealed",
+      accessTokenExpiresAt: future,
+      grantExpiresAt: future,
+    });
+    await db
+      .update(companies)
+      .set({ stripeConnectAccountId: "acct_visitor", stripeConnectChargesEnabled: true })
+      .where(eq(companies.id, demoId));
+
+    await resetDemoCompany({ companyId: demoId });
+
+    expect(await db.select().from(hmrcConnections).where(eq(hmrcConnections.companyId, demoId))).toEqual([]);
+    const [company] = await db
+      .select({ account: companies.stripeConnectAccountId, charges: companies.stripeConnectChargesEnabled })
+      .from(companies)
+      .where(eq(companies.id, demoId));
+    expect(company).toEqual({ account: null, charges: false });
   }, 120_000);
 
   it("refuses to reset or wipe a company that isn't a demo", async () => {
