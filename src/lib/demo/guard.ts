@@ -59,3 +59,11 @@ export async function aiCallAllowed(companyId: string): Promise<boolean> {
   });
   return allowed;
 }
+
+/**
+ * The reference a demo filing gets in place of HMRC's: DEMO- and twelve
+ * digits from the submission's id, so nobody can take it for a real one.
+ */
+export function demoReference(submissionId: string): string {
+  return `DEMO-${submissionId.replace(/[^0-9]/g, "").padEnd(12, "0").slice(0, 12)}`;
+}

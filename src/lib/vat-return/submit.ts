@@ -4,7 +4,7 @@ import { getDb } from "@/db";
 import { companies, users, vatObligations } from "@/db/schema";
 import { formatIsoDateLong, todayIsoDate } from "@/lib/dates";
 import { sendEmail } from "@/lib/email";
-import { isDemoCompany } from "@/lib/demo/guard";
+import { demoReference, isDemoCompany } from "@/lib/demo/guard";
 import { reportError } from "@/lib/errors/report";
 import { escapeHtml } from "@/lib/html";
 import { hmrcEnvironment } from "@/lib/hmrc/config";
@@ -251,10 +251,9 @@ export async function submitVatReturn(params: {
  * DEMO- so nobody can take it for a real one.
  */
 export function demoVatReceipt(submissionId: string, netVatPence: number, now: Date) {
-  const digits = submissionId.replace(/[^0-9]/g, "").padEnd(12, "0").slice(0, 12);
   return {
     processingDate: now.toISOString(),
-    formBundleNumber: `DEMO-${digits}`,
+    formBundleNumber: demoReference(submissionId),
     paymentIndicator: netVatPence < 0 ? "BANK" : "DD",
     demo: true,
   };

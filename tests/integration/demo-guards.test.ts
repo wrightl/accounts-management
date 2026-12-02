@@ -59,7 +59,7 @@ vi.mock("@/lib/notifications/push", async (original) => ({
 }));
 
 const { DEMO_REFUSAL, DEMO_AI_CALLS_PER_HOUR, aiCallAllowed } = await import("@/lib/demo/guard");
-const { requireActionPermission } = await import("@/lib/auth");
+const { hasPermission, requireActionPermission } = await import("@/lib/auth");
 const { inviteUser, deleteUser, updateUser, updateUserRole } = await import("@/actions/users");
 const { deleteCompany } = await import("@/actions/settings");
 const { startStripeConnectOnboarding } = await import("@/actions/online-payments");
@@ -113,8 +113,10 @@ afterEach(async () => {
 });
 
 describe("actions refused in a demo company", () => {
-  it("refuses to connect HMRC", async () => {
+  it("refuses to connect HMRC, and pages don't offer it", async () => {
     expect(await requireActionPermission("tax:connect")).toEqual({ ok: false, error: DEMO_REFUSAL });
+    expect(await hasPermission("tax:connect")).toBe(false);
+    expect(await hasPermission("tax:prepare")).toBe(true);
     expect(await connectHmrc()).toEqual({ ok: false, error: DEMO_REFUSAL });
   });
 

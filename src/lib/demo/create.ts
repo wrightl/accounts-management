@@ -2,7 +2,7 @@ import "server-only";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { companies, companyBilling, users } from "@/db/schema";
-import { DEMO_ACCOUNTANT_NAME, DEMO_COMPANY, DEMO_DIRECTORS } from "@/lib/demo/story";
+import { DEMO_ACCOUNTANT_NAME, DEMO_PROFILES, type DemoStoryKey } from "@/lib/demo/story";
 import { resetDemoCompany, type DemoResetResult } from "@/lib/demo/reset";
 import { findUserByEmail, normalizeEmail, upsertMembership } from "@/lib/users";
 import type { TenantRole } from "@/lib/roles";
@@ -40,25 +40,28 @@ export async function createDemoCompany(options: {
   adminEmail: string;
   accountantEmail: string;
   today?: string;
+  /** The limited company unless given. */
+  story?: DemoStoryKey;
 }): Promise<CreateDemoResult> {
+  const profile = DEMO_PROFILES[options.story ?? "ltd"];
   const db = getDb();
   let created = false;
   let [company] = await db
     .select({ id: companies.id, isDemo: companies.isDemo })
     .from(companies)
-    .where(eq(companies.slug, DEMO_COMPANY.slugBase))
+    .where(eq(companies.slug, profile.company.slugBase))
     .limit(1);
   if (company && !company.isDemo) {
-    throw new Error(`A company with the slug ${DEMO_COMPANY.slugBase} exists but isn't a demo company.`);
+    throw new Error(`A company with the slug ${profile.company.slugBase} exists but isn't a demo company.`);
   }
   if (!company) {
     [company] = await db
       .insert(companies)
       .values({
-        entityType: "limited_company",
-        name: DEMO_COMPANY.name,
-        legalName: DEMO_COMPANY.legalName,
-        slug: DEMO_COMPANY.slugBase,
+        entityType: profile.entityType,
+        name: profile.company.name,
+        legalName: profile.company.legalName,
+        slug: profile.company.slugBase,
         isDemo: true,
       })
       .returning({ id: companies.id, isDemo: companies.isDemo });
@@ -89,8 +92,8 @@ export async function createDemoCompany(options: {
       },
     });
 
-  await ensureDemoUser(options.adminEmail, DEMO_DIRECTORS.lead.name, "admin", companyId);
-  await ensureDemoUser(DEMO_DIRECTORS.second.email, DEMO_DIRECTORS.second.name, "user", companyId);
+  await ensureDemoUser(options.adminEmail, profile.lead.name, "admin", companyId);
+  await ensureDemoUser(profile.second.email, profile.second.name, "user", companyId);
   await ensureDemoUser(options.accountantEmail, DEMO_ACCOUNTANT_NAME, "accountant", companyId);
 
   const reset = await resetDemoCompany({ companyId, today: options.today });

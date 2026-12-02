@@ -1,5 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   hmrcConnections,
@@ -10,6 +11,7 @@ import {
   vatPayments,
 } from "@/db/schema";
 import { at } from "@/lib/demo/calendar";
+import { lockDemoReset } from "@/lib/demo/wipe";
 import type { DemoVatQuarter } from "@/lib/demo/generate";
 import { hmrcEnvironment } from "@/lib/hmrc/config";
 import { hmrcVatReturnBody } from "@/lib/vat-return/calc";
@@ -70,6 +72,17 @@ export async function writeDemoVatHistory(params: {
   grantExpires.setUTCMonth(grantExpires.getUTCMonth() + 18);
 
   await getDb().transaction(async (tx) => {
+    // Under the reset's lock, and starting clean, so a second reset running
+    // at the same time takes its turn and the last one leaves one history.
+    await lockDemoReset(tx, companyId);
+    await tx.delete(hmrcConnections).where(eq(hmrcConnections.companyId, companyId));
+    await tx.delete(vatObligations).where(eq(vatObligations.companyId, companyId));
+    await tx.delete(vatFiledReturns).where(eq(vatFiledReturns.companyId, companyId));
+    await tx.delete(vatLiabilities).where(eq(vatLiabilities.companyId, companyId));
+    await tx.delete(vatPayments).where(eq(vatPayments.companyId, companyId));
+    await tx
+      .delete(taxSubmissions)
+      .where(and(eq(taxSubmissions.companyId, companyId), eq(taxSubmissions.kind, "vat_return")));
     await tx.insert(hmrcConnections).values({
       companyId,
       environment,

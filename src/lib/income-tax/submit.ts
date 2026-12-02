@@ -4,6 +4,7 @@ import { getDb } from "@/db";
 import { companies, itsaObligations, taxSubmissions, users } from "@/db/schema";
 import { formatIsoDateLong, todayIsoDate } from "@/lib/dates";
 import { sendEmail } from "@/lib/email";
+import { demoReference, isDemoCompany } from "@/lib/demo/guard";
 import { reportError } from "@/lib/errors/report";
 import { escapeHtml } from "@/lib/html";
 import { HmrcNotConfiguredError, hmrcEnvironment } from "@/lib/hmrc/config";
@@ -88,7 +89,12 @@ export async function submitQuarterlyUpdate(params: {
   const [settings, stored] = await Promise.all([getIncomeTaxSettings(companyId), getStoredItsa(companyId)]);
   const businessId = stored?.businesses.find((b) => b.linked)?.businessId;
   if (!businessId) return { ok: false, error: "Choose which of your businesses these books are for on the Income Tax page." };
-  if (!settings.nino) return { ok: false, error: "Add your National Insurance number on the Income Tax page first." };
+  // A demo company sends nothing, so it doesn't need a number: where this
+  // server can't seal one, the demo has none and can't be given one.
+  const demo = await isDemoCompany(companyId);
+  if (!settings.nino && !demo) {
+    return { ok: false, error: "Add your National Insurance number on the Income Tax page first." };
+  }
 
   const result = await getItsaPeriodSummary(companyId, period);
   if (!result.ok) return { ok: false, error: "Choose cash basis or traditional accounting in Settings first." };
@@ -102,7 +108,8 @@ export async function submitQuarterlyUpdate(params: {
   const environment = hmrcEnvironment();
   const periodKey = quarterlyPeriodKey(businessId, period.periodEnd);
   const call = {
-    nino: settings.nino,
+    // Only a demo gets this far without one, and a demo never makes the call.
+    nino: settings.nino ?? "",
     businessId,
     taxYear: period.taxYear,
     fraud: params.fraud,
@@ -122,6 +129,32 @@ export async function submitQuarterlyUpdate(params: {
     // No books lock: later updates carry corrections to earlier quarters.
     lockThrough: null,
   };
+
+  // A demo company's update goes through every check above and is recorded
+  // like a real one, but nothing is sent: HMRC never sees it, no receipt is
+  // emailed and no calculation is asked for.
+  if (demo) {
+    const claim = await beginTaxSubmission({ ...record, now });
+    if (!claim.ok) {
+      return {
+        ok: false,
+        error:
+          claim.reason === "in_flight"
+            ? "This update is already on its way. Wait a minute, then refresh the page."
+            : "This update has already been sent from Alfa.",
+      };
+    }
+    const receiptId = demoReference(claim.submissionId);
+    await recordTaxSubmission({
+      ...record,
+      submissionId: claim.submissionId,
+      response: { accepted: true, receivedAt: now.toISOString(), demo: true },
+      httpStatus: 204,
+      receiptId,
+    });
+    await markObligationFulfilled(companyId, businessId, period, todayIsoDate(now), userId);
+    return { ok: true, submissionId: claim.submissionId, receiptId };
+  }
 
   try {
     await getHmrcAccessToken(companyId, { now, fetchImpl: params.fetchImpl });

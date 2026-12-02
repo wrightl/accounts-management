@@ -79,9 +79,7 @@ import {
   ASSOCIATES_CATEGORY,
   DEMO_ASSOCIATES,
   DEMO_CLIENTS,
-  DEMO_COMPANY,
   DEMO_DECLINE_REASONS,
-  DEMO_DIRECTORS,
   DEMO_FOREIGN_CLIENTS,
   DEMO_LABELS,
   DEMO_MEALS,
@@ -91,6 +89,8 @@ import {
   DEMO_SPECIALS,
   DEMO_TRAVEL,
   DEMO_TRIPS,
+  LTD_PROFILE,
+  type DemoProfile,
   SPENDING_CATEGORY,
   type DemoClientSpec,
   type DemoLabelKey,
@@ -116,6 +116,8 @@ export type DemoInput = {
   people: DemoPeople;
   /** Changes the story; leave it alone to get the usual one. */
   seed?: string;
+  /** Which business to build: the limited company unless given. */
+  profile?: DemoProfile;
 };
 
 /** A receipt image to draw for an expense. */
@@ -332,9 +334,11 @@ class DemoBuilder {
   private eventOrder = 0;
 
   private readonly out: DemoBooks;
+  private readonly profile: DemoProfile;
 
   constructor(input: DemoInput) {
-    const seed = input.seed ?? "brightwater";
+    this.profile = input.profile ?? LTD_PROFILE;
+    const seed = input.seed ?? this.profile.seed;
     this.rng = createRandom(`story:${seed}`);
     this.ids = createRandom(`ids:${input.companyId}:${input.today}:${seed}`);
     this.today = input.today;
@@ -399,7 +403,7 @@ class DemoBuilder {
   /** Day rate in pence, rising each April. */
   private dayRate(date: string): number {
     const years = Number(fyStart(date).slice(0, 4)) - Number(this.start.slice(0, 4));
-    return 85_000 + years * 5_000;
+    return Math.round(((85_000 + years * 5_000) * this.profile.revenueScale) / 500) * 500;
   }
 
   private clientActive(c: ClientState, m: number): boolean {
@@ -441,7 +445,7 @@ class DemoBuilder {
         provider: "starling",
         currency: "GBP",
         cardLast4s: ["4417", "9023"],
-        openingBalancePence: DEMO_COMPANY.openingCurrentAccountPence,
+        openingBalancePence: this.profile.company.openingCurrentAccountPence,
         openingBalanceDate: this.openingAsAt,
         createdAt: created,
       },
@@ -451,26 +455,28 @@ class DemoBuilder {
         name: "Business Savings",
         provider: "other",
         currency: "GBP",
-        openingBalancePence: DEMO_COMPANY.openingSavingsPence,
+        openingBalancePence: this.profile.company.openingSavingsPence,
         openingBalanceDate: this.openingAsAt,
         createdAt: created,
       },
     );
+    // A sole trader has no shares or shareholders.
+    if (this.profile.entityType !== "limited_company") return;
     const lead = this.out.shareholders;
     lead.push(
       {
         id: this.id(),
         companyId: c,
-        name: DEMO_DIRECTORS.lead.name,
-        shareCount: DEMO_DIRECTORS.lead.shares,
+        name: this.profile.lead.name,
+        shareCount: this.profile.lead.shares,
         userId: this.people.leadId,
         createdAt: created,
       },
       {
         id: this.id(),
         companyId: c,
-        name: DEMO_DIRECTORS.second.name,
-        shareCount: DEMO_DIRECTORS.second.shares,
+        name: this.profile.second.name,
+        shareCount: this.profile.second.shares,
         userId: this.people.secondId,
         createdAt: created,
       },
@@ -543,13 +549,14 @@ class DemoBuilder {
       const scheduleId = this.id();
       let count = 0;
       let lastIssue: string | null = null;
-      let price = client.retainerPence;
+      const retainer = Math.round((client.retainerPence * this.profile.revenueScale) / 1000) * 1000;
+      let price = retainer;
       for (let m = client.fromMonth; m <= client.untilMonth; m++) {
         const month = this.months[m]!;
         const issue = dayOfMonth(month, 1);
         if (issue > this.today) break;
         const years = Number(fyStart(issue).slice(0, 4)) - Number(fyStart(this.months[client.fromMonth]!).slice(0, 4));
-        price = Math.round((client.retainerPence * 1.05 ** years) / 1000) * 1000;
+        price = Math.round((retainer * 1.05 ** years) / 1000) * 1000;
         this.newInvoice(client, issue, [this.line(`Monthly advisory retainer — ${monthLabel(month)}`, 1, price)], "retainer", {
           recurringId: scheduleId,
         });
@@ -609,7 +616,7 @@ class DemoBuilder {
             supplier: associate,
             category: "Professional fees",
             spentAt: nextWorkday(dayOfMonth(addMonths(month, 1), 6)),
-            amountPence: Math.round(associateDays * (50_000 + 2_500 * Math.floor(m / 12)) * 1.2),
+            amountPence: Math.round(associateDays * (50_000 + 2_500 * Math.floor(m / 12)) * this.profile.revenueScale * 1.2),
             vatRate: 20,
             paidBy: "company",
             via: "transfer",
@@ -1037,7 +1044,7 @@ class DemoBuilder {
         this.expenses.push({
           id: this.id(),
           description: `Mileage: ${from} to ${to} and back`,
-          supplier: lead ? DEMO_DIRECTORS.lead.name : DEMO_DIRECTORS.second.name,
+          supplier: lead ? this.profile.lead.name : this.profile.second.name,
           category: "Travel",
           spentAt: nextWorkday(dayOfMonth(month, this.rng.int(2, 27))),
           amountPence: total * 45,
@@ -1221,7 +1228,7 @@ class DemoBuilder {
 
     // 2. Number the invoices by issue date, once everything is raised.
     this.invoices.sort((a, b) => a.issueDate.localeCompare(b.issueDate));
-    assignNumbers(this.invoices, DEMO_COMPANY.invoiceNumberPrefix);
+    assignNumbers(this.invoices, this.profile.company.invoiceNumberPrefix);
     if (late) {
       for (const inv of this.invoices) {
         for (const l of inv.lines) l.description = l.description.replace("{late}", late.number);
@@ -1421,13 +1428,13 @@ class DemoBuilder {
     const [from, to, miles] = DEMO_TRIPS[1]!;
     const claimed = pendingMonth === currentMonth ? previousWorkday(addDays(this.today, -2)) : addDays(lastWorkdayOfMonth(pendingMonth), -3);
     this.expenses.push({
-      id: this.id(), description: `Mileage: ${from} to ${to} and back`, supplier: DEMO_DIRECTORS.lead.name,
+      id: this.id(), description: `Mileage: ${from} to ${to} and back`, supplier: this.profile.lead.name,
       category: "Travel", spentAt: claimed < pendingMonth ? pendingMonth : claimed, amountPence: miles * 2 * 45,
       vatRate: 0, paidBy: "lead", via: "card", mileageMiles: miles * 2, labels: [], noReceipt: true,
     });
     const people = [
-      { key: "lead" as const, userId: this.people.leadId, name: DEMO_DIRECTORS.lead.name },
-      { key: "second" as const, userId: this.people.secondId, name: DEMO_DIRECTORS.second.name },
+      { key: "lead" as const, userId: this.people.leadId, name: this.profile.lead.name },
+      { key: "second" as const, userId: this.people.secondId, name: this.profile.second.name },
     ];
     for (const month of this.months) {
       for (const p of people) {
@@ -1526,16 +1533,43 @@ class DemoBuilder {
   // --- payroll, tax, dividends -----------------------------------------------------
 
   private buildPayroll() {
+    if (this.profile.entityType === "sole_trader") return this.buildDrawings();
     for (const month of this.months) {
       const payday = previousWorkday(dayOfMonth(month, 25));
       for (const [userId, name] of [
-        [this.people.leadId, DEMO_DIRECTORS.lead.name],
-        [this.people.secondId, DEMO_DIRECTORS.second.name],
+        [this.people.leadId, this.profile.lead.name],
+        [this.people.secondId, this.profile.second.name],
       ] as const) {
         this.event({
           date: payday, account: "current", amountPence: -104_750, counterparty: name,
           reference: "Salary", type: "FASTER PAYMENT", category: "STAFF",
           match: { matchType: "salary", personUserId: userId, confirmed: true, note: `Director's salary ${monthLabel(month)}` },
+        });
+      }
+    }
+  }
+
+  /**
+   * A sole trader pays themselves by taking money out: a regular monthly
+   * drawing that grows with the business, and an extra one now and then.
+   */
+  private buildDrawings() {
+    for (const [m, month] of this.months.entries()) {
+      const date = previousWorkday(dayOfMonth(month, 28));
+      if (date > this.today) continue;
+      const amount = Math.round((250_000 + 125_000 * this.progress(date)) / 5_000) * 5_000;
+      this.event({
+        date, account: "current", amountPence: -amount, counterparty: this.profile.lead.name,
+        reference: "Drawings", type: "FASTER PAYMENT", category: "OTHER",
+        match: { matchType: "drawings", confirmed: true, note: `Drawings ${monthLabel(month)}` },
+      });
+      if (m % 7 === 3) {
+        const extra = nextWorkday(dayOfMonth(month, 14));
+        if (extra > this.today) continue;
+        this.event({
+          date: extra, account: "current", amountPence: -150_000, counterparty: this.profile.lead.name,
+          reference: "Drawings", type: "FASTER PAYMENT", category: "OTHER",
+          match: { matchType: "drawings", confirmed: true, note: "Extra drawings" },
         });
       }
     }
@@ -1607,13 +1641,18 @@ class DemoBuilder {
       this.out.vatQuarters.push({ periodStart: q.start, periodEnd: q.end, dueDate: due, paidOn: paid, paidPence: amount });
       this.event({
         date: paid, account: "current", amountPence: -amount, counterparty: "HMRC VAT",
-        reference: `${DEMO_COMPANY.vatNumber.replace(/\s/g, "")} ${q.end.slice(0, 7)}`, type: "FASTER PAYMENT", category: "TAX",
+        reference: `${this.profile.company.vatNumber.replace(/\s/g, "")} ${q.end.slice(0, 7)}`, type: "FASTER PAYMENT", category: "TAX",
         match: { matchType: "tax_or_loan", confirmed: true, note: `VAT return for the quarter ended ${q.end}` },
       });
       this.out.deadlineFilings.push({
         id: this.id(), companyId: this.companyId, kind: "vat_return", dueDate: due, filedOn: paid,
         filedByUserId: this.people.leadId, createdAt: at(paid, 11),
       });
+    }
+
+    if (this.profile.entityType === "sole_trader") {
+      this.buildSelfAssessment();
+      return;
     }
 
     // Dividends twice a year, sized from the reserves at the time.
@@ -1626,7 +1665,7 @@ class DemoBuilder {
     const reservesAt = (date: string): number => {
       const ys = years().filter((y) => y.start <= date);
       const schedule = buildReservesSchedule({
-        openingReservesPence: DEMO_COMPANY.openingReservesPence,
+        openingReservesPence: this.profile.company.openingReservesPence,
         years: ys.map((y) => {
           const current = date <= y.end;
           return {
@@ -1658,7 +1697,7 @@ class DemoBuilder {
       });
       const payOn = nextWorkday(addDays(date, 1));
       for (const [i, sh] of this.out.shareholders.entries()) {
-        const portion = i === 0 ? Math.round((amount * DEMO_DIRECTORS.lead.shares) / 100) : amount - Math.round((amount * DEMO_DIRECTORS.lead.shares) / 100);
+        const portion = i === 0 ? Math.round((amount * this.profile.lead.shares) / 100) : amount - Math.round((amount * this.profile.lead.shares) / 100);
         this.out.dividendPayouts.push({
           id: this.id(), declarationId: declId, shareholderId: sh.id!, shareholderName: sh.name,
           shareCount: sh.shareCount, amountPence: portion, createdAt: at(date, 15),
@@ -1674,7 +1713,7 @@ class DemoBuilder {
     // Corporation tax for each finished year, paid before the deadline.
     const finished = this.fyEnds();
     const schedule = buildReservesSchedule({
-      openingReservesPence: DEMO_COMPANY.openingReservesPence,
+      openingReservesPence: this.profile.company.openingReservesPence,
       years: finished.map((end) => {
         const start = fyStart(end);
         return {
@@ -1690,13 +1729,55 @@ class DemoBuilder {
       if (paid > t || year.tax.taxPence <= 0) continue;
       this.event({
         date: paid, account: "current", amountPence: -year.tax.taxPence, counterparty: "HMRC Corporation Tax",
-        reference: `${DEMO_COMPANY.companyNumber} CT ${year.end.slice(0, 4)}`, type: "FASTER PAYMENT", category: "TAX",
+        reference: `${this.profile.company.companyNumber} CT ${year.end.slice(0, 4)}`, type: "FASTER PAYMENT", category: "TAX",
         match: { matchType: "tax_or_loan", confirmed: true, note: `Corporation tax for the year ended ${year.end}` },
       });
     }
   }
 
+  /**
+   * A sole trader's Income Tax through Self Assessment: the balance and first
+   * payment on account each 31 January, the second payment on account each
+   * 31 July, roughly a quarter of the tax year's profit in all.
+   */
+  private buildSelfAssessment() {
+    const t = this.today;
+    const taxOn = (startYear: number) => {
+      const from = `${startYear}-04-06`;
+      const to = `${startYear + 1}-04-05`;
+      return Math.max(0, Math.round((this.profit(from, to) * 0.25) / 100) * 100);
+    };
+    const first = Number(this.start.slice(0, 4));
+    for (let year = first; year <= Number(t.slice(0, 4)); year++) {
+      // 31 January `year`: balance for the tax year that ended last April plus the first payment on account.
+      const jan = previousWorkday(`${year}-01-29`);
+      const lastYear = year - 2;
+      if (jan <= t && lastYear >= first) {
+        const tax = taxOn(lastYear);
+        if (tax > 0) {
+          this.event({
+            date: jan, account: "current", amountPence: -Math.round(tax * 0.75 / 100) * 100, counterparty: "HMRC Self Assessment",
+            reference: `UTR 7421983650K ${lastYear}-${String((lastYear + 1) % 100).padStart(2, "0")}`, type: "FASTER PAYMENT", category: "TAX",
+            match: { matchType: "drawings", confirmed: true, note: `Self Assessment balancing payment and first payment on account` },
+          });
+        }
+      }
+      const jul = previousWorkday(`${year}-07-29`);
+      if (jul <= t && year - 2 >= first) {
+        const tax = taxOn(year - 2);
+        if (tax > 0) {
+          this.event({
+            date: jul, account: "current", amountPence: -Math.round(tax * 0.5 / 100) * 100, counterparty: "HMRC Self Assessment",
+            reference: `UTR 7421983650K POA ${year}`, type: "FASTER PAYMENT", category: "TAX",
+            match: { matchType: "drawings", confirmed: true, note: "Self Assessment second payment on account" },
+          });
+        }
+      }
+    }
+  }
+
   private buildDirectorLoan() {
+    if (this.profile.entityType === "sole_trader") return;
     const c = this.companyId;
     this.out.directorLoanEntries.push({
       id: this.id(), companyId: c, directorUserId: this.people.leadId, kind: "opening",
@@ -1716,7 +1797,7 @@ class DemoBuilder {
         createdByUserId: this.people.leadId, createdAt: at(date, 12),
       });
       this.event({
-        date, account: "current", amountPence: amount, counterparty: DEMO_DIRECTORS.second.name,
+        date, account: "current", amountPence: amount, counterparty: this.profile.second.name,
         reference: kind === "drawing" ? "Director loan" : "Loan repayment", type: "FASTER PAYMENT", category: "OTHER",
         match: { matchType: "transfer", confirmed: true, note: `Director's loan — ${kind === "drawing" ? "drawing" : "repayment"}` },
       });
@@ -1884,7 +1965,7 @@ class DemoBuilder {
           id: e.pending.jobId,
           companyId: c,
           resendEmailId: `demo-${c}-${e.id}`,
-          fromEmail: e.pending.submittedBy === this.people.leadId ? "sam@brightwater-advisory.example.com" : DEMO_DIRECTORS.second.email,
+          fromEmail: e.pending.submittedBy === this.people.leadId ? this.profile.lead.email : this.profile.second.email,
           toEmail: "receipts@inbound.example.com",
           subject: `Receipt: ${e.description}`,
           status: "processed",
@@ -1937,7 +2018,7 @@ class DemoBuilder {
 
   private runBank() {
     const [current, savings] = this.out.bankAccounts;
-    const balance: Record<BankEvent["account"], number> = { current: DEMO_COMPANY.openingCurrentAccountPence, savings: DEMO_COMPANY.openingSavingsPence };
+    const balance: Record<BankEvent["account"], number> = { current: this.profile.company.openingCurrentAccountPence, savings: this.profile.company.openingSavingsPence };
     const ordered = [...this.events].sort((a, b) => a.date.localeCompare(b.date) || a.order - b.order);
     const final: BankEvent[] = [];
     let i = 0;
@@ -1956,11 +2037,12 @@ class DemoBuilder {
       const isMonthEnd = day === lastWorkdayOfMonth(day) && weekday(day) !== 0 && weekday(day) !== 6;
       let move = 0;
       let first = false;
-      if (lowest < 2_500_000 && balance.savings > 1_000_000) {
-        move = -Math.min(balance.savings - 500_000, Math.ceil((4_000_000 - lowest) / 500_000) * 500_000);
+      const k = this.profile.revenueScale;
+      if (lowest < 2_500_000 * k && balance.savings > 1_000_000 * k) {
+        move = -Math.min(balance.savings - 500_000 * k, Math.ceil((4_000_000 * k - lowest) / 500_000) * 500_000);
         first = true;
-      } else if (isMonthEnd && balance.current + net.current > 8_500_000) {
-        move = Math.floor((balance.current + net.current - 5_500_000) / 500_000) * 500_000;
+      } else if (isMonthEnd && balance.current + net.current > 8_500_000 * k) {
+        move = Math.floor((balance.current + net.current - 5_500_000 * k) / 500_000) * 500_000;
       }
       balance.current += net.current;
       balance.savings += net.savings;
@@ -1985,7 +2067,7 @@ class DemoBuilder {
       }
     }
 
-    const running: Record<BankEvent["account"], number> = { current: DEMO_COMPANY.openingCurrentAccountPence, savings: DEMO_COMPANY.openingSavingsPence };
+    const running: Record<BankEvent["account"], number> = { current: this.profile.company.openingCurrentAccountPence, savings: this.profile.company.openingSavingsPence };
     // Within a day: top-ups first, then money in, then money out.
     final.sort(
       (a, b) =>
@@ -2049,12 +2131,13 @@ class DemoBuilder {
     const t = this.today;
     const all = listDeadlines(
       {
-        entityType: "limited_company",
+        entityType: this.profile.entityType,
+        mtdIncomeTaxFrom: this.mtdIncomeTaxFrom(),
         financialYearEndMonth: DEMO_FY_END_MONTH,
         // VAT returns are filed in buildTaxAndDividends, on the day they're paid.
         vatRegistered: false,
         vatQuarterEndMonth: DEMO_VAT_QUARTER_END_MONTH,
-        incorporatedOn: this.incorporatedOn,
+        incorporatedOn: this.profile.entityType === "limited_company" ? this.incorporatedOn : null,
         accountsDue: null,
         confirmationStatementDue: null,
       },
@@ -2203,46 +2286,75 @@ class DemoBuilder {
     };
   }
 
+  /**
+   * The sole trader's turnover in each tax year MTD for Income Tax tests,
+   * as the in-scope check on the Income Tax page asks for it.
+   */
+  private qualifyingIncome(): Record<string, number> | null {
+    if (this.profile.entityType !== "sole_trader") return null;
+    const out: Record<string, number> = {};
+    for (let y = 2024; ; y++) {
+      const to = `${y + 1}-04-05`;
+      if (to >= this.today) break;
+      const from = `${y}-04-06`;
+      if (from < this.start) continue;
+      let net = 0;
+      for (const i of this.invoices) if (i.status === "sent" && i.issueDate >= from && i.issueDate <= to) net += i.net;
+      out[`${y}-${String((y + 1) % 100).padStart(2, "0")}`] = net;
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
+  /** When MTD for Income Tax applies to the sole trader: April 2026, when the rules start. */
+  private mtdIncomeTaxFrom(): string | null {
+    return this.profile.entityType === "sole_trader" && this.today >= "2026-04-06" ? "2026-04-06" : null;
+  }
+
   private buildCompany() {
+    const p = this.profile;
+    const ltd = p.entityType === "limited_company";
     this.out.company = {
       ...this.out.company,
-      entityType: "limited_company",
-      name: DEMO_COMPANY.name,
-      legalName: DEMO_COMPANY.legalName,
-      companyNumber: DEMO_COMPANY.companyNumber,
-      vatNumber: DEMO_COMPANY.vatNumber,
+      entityType: p.entityType,
+      name: p.company.name,
+      legalName: p.company.legalName,
+      companyNumber: p.company.companyNumber,
+      vatNumber: p.company.vatNumber,
       vatRegistered: true,
       defaultVatRate: 20,
-      addressLines: DEMO_COMPANY.addressLines,
-      email: DEMO_COMPANY.email,
+      addressLines: p.company.addressLines,
+      email: p.company.email,
       bankProvider: "starling",
-      bankName: DEMO_COMPANY.bankName,
-      bankAccountName: DEMO_COMPANY.bankAccountName,
-      sortCode: DEMO_COMPANY.sortCode,
-      accountNumber: DEMO_COMPANY.accountNumber,
+      bankName: p.company.bankName,
+      bankAccountName: p.company.bankAccountName,
+      sortCode: p.company.sortCode,
+      accountNumber: p.company.accountNumber,
       financialYearEndMonth: DEMO_FY_END_MONTH,
       vatQuarterEndMonth: DEMO_VAT_QUARTER_END_MONTH,
-      invoiceNumberPrefix: DEMO_COMPANY.invoiceNumberPrefix,
+      invoiceNumberPrefix: p.company.invoiceNumberPrefix,
       quoteNumberPrefix: "Q",
       orderNumberPrefix: "O",
       creditNoteNumberPrefix: "CN",
-      invoicePaymentTermsDays: DEMO_COMPANY.invoicePaymentTermsDays,
+      invoicePaymentTermsDays: p.company.invoicePaymentTermsDays,
       openingCashPence: null,
       openingCashAsAt: null,
-      totalShares: DEMO_DIRECTORS.lead.shares + DEMO_DIRECTORS.second.shares,
+      totalShares: ltd ? p.lead.shares + p.second.shares : null,
       invoiceCutoverDate: null,
       openingBalancesAsAt: this.openingAsAt,
-      openingReservesPence: DEMO_COMPANY.openingReservesPence,
+      openingReservesPence: ltd ? p.company.openingReservesPence : null,
       associatedCompanies: 0,
       aiAssistantEnabled: true,
       remindersEnabled: true,
       latePaymentCharges: true,
       safeToPayBufferMonths: 2,
-      incorporatedOn: this.incorporatedOn,
-      directorNames: `${DEMO_DIRECTORS.lead.name}\n${DEMO_DIRECTORS.second.name}`,
-      accountsDue: this.accountsDue(),
-      confirmationStatementDue: this.confirmationStatementDue(),
-      companiesHouseSyncedAt: at(addDays(this.today, -3), 6),
+      incorporatedOn: ltd ? this.incorporatedOn : null,
+      directorNames: ltd ? `${p.lead.name}\n${p.second.name}` : null,
+      accountsDue: ltd ? this.accountsDue() : null,
+      confirmationStatementDue: ltd ? this.confirmationStatementDue() : null,
+      companiesHouseSyncedAt: ltd ? at(addDays(this.today, -3), 6) : null,
+      // Income Tax under Making Tax Digital works from cash receipts for a sole trader.
+      accountingBasis: ltd ? this.out.company.accountingBasis : "cash",
+      itsaQualifyingIncome: this.qualifyingIncome(),
       // Deadlines worked out before the company "joined" are hidden, so it joined when the records start.
       createdAt: at(this.start, 9),
     };
