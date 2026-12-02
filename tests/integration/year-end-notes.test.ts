@@ -8,6 +8,7 @@ import {
   dividendDeclarations,
   dividendPayouts,
   expenses,
+  openingBalanceLines,
   payments,
   reconciliationMatches,
   yearEndResponses,
@@ -134,6 +135,23 @@ const SPLIT_HEADERS = [
 ];
 
 describe("the Notes for the accountant tab", () => {
+  it("lists an imported trial balance under the position at the period start", async () => {
+    const seeded = await limited();
+    await db.insert(openingBalanceLines).values([
+      { companyId: seeded.companyId, asAt: addDays(LTD_YEAR.from, -1), position: 0, accountName: "VAT Control", debitPence: 0, creditPence: 150_000, kind: "vat" },
+      { companyId: seeded.companyId, asAt: addDays(LTD_YEAR.from, -1), position: 1, accountName: "Business Current Account", debitPence: 150_000, creditPence: 0, kind: "bank" },
+      // A trial balance for another date is not this period's opening.
+      { companyId: seeded.companyId, asAt: "2020-03-31", position: 0, accountName: "Old line", debitPence: 1, creditPence: 0, kind: "other_asset" },
+    ]);
+    const { notes } = await packFor(seeded.companyId, LTD_YEAR);
+    const rows = section(notes, "b");
+    expect(rows.some((t) => t.startsWith(`A trial balance at ${formatIsoDateUk(addDays(LTD_YEAR.from, -1))} was imported`))).toBe(true);
+    expect(rows).toContain("VAT Control");
+    expect(rows).toContain("VAT");
+    expect(rows).toContain("Business Current Account");
+    expect(rows).not.toContain("Old line");
+  });
+
   it("sits straight after the cover, replaces Items to review, and states the period at the top", async () => {
     const { companyId } = await limited();
     const { sheets, notes } = await packFor(companyId, LTD_YEAR);

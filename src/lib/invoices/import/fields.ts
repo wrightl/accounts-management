@@ -1,3 +1,6 @@
+import { normaliseHeader } from "@/lib/csv/headers";
+import type { ImportSource } from "@/lib/imports/sources";
+
 export const IMPORT_FIELDS = {
   number: { label: "Invoice number", aliases: ["number", "invoice number", "invoice no", "invoice"] },
   issueDate: { label: "Issue date", aliases: ["issue date", "invoice date", "date"] },
@@ -15,16 +18,27 @@ export const IMPORT_FIELDS = {
   lineNet: { label: "Line net amount", aliases: ["line net", "line amount", "line net gbp"] },
   lineVat: { label: "Line VAT amount", aliases: ["line vat", "line vat gbp", "line tax", "tax amount"] },
   vatRate: { label: "Line VAT rate %", aliases: ["vat rate", "tax rate"] },
-  net: { label: "Invoice net total", aliases: ["net", "net gbp", "net total", "subtotal"] },
-  vat: { label: "Invoice VAT total", aliases: ["vat", "vat gbp", "vat total", "total vat", "tax"] },
+  taxCode: { label: "Line VAT code", aliases: ["tax type", "tax code", "vat code", "vat type"] },
+  net: { label: "Invoice net total", aliases: ["net", "net gbp", "net total", "subtotal", "sub total"] },
+  vat: { label: "Invoice VAT total", aliases: ["vat", "vat gbp", "vat total", "total vat", "tax", "tax total", "vat amount"] },
   gross: { label: "Invoice gross total", aliases: ["gross", "gross gbp", "total", "invoice total"] },
-  amountPaid: { label: "Amount paid", aliases: ["amount paid", "amount paid gbp", "paid"] },
-  amountDue: { label: "Amount still due", aliases: ["amount due", "balance", "open balance", "outstanding"] },
+  amountPaid: { label: "Amount paid", aliases: ["amount paid", "amount paid gbp", "paid", "invoice amount paid"] },
+  amountDue: { label: "Amount still due", aliases: ["amount due", "balance", "open balance", "outstanding", "invoice amount due"] },
   paidDate: { label: "Paid date", aliases: ["paid date", "paid at", "payment date", "date paid"] },
   paymentReference: { label: "Payment reference", aliases: ["payment reference", "payment ref"] },
 } as const;
 
 export type ImportField = keyof typeof IMPORT_FIELDS;
+
+/**
+ * Headers that only mean one thing in a known source's export: QuickBooks'
+ * Invoice List calls the invoice number "No." and the gross "Amount", which
+ * stay unmapped for other files.
+ */
+const SOURCE_ALIASES: Record<ImportSource, Partial<Record<ImportField, string[]>>> = {
+  xero: {},
+  quickbooks: { number: ["no", "num"], gross: ["amount"] },
+};
 export type ColumnMapping = Partial<Record<ImportField, string>>;
 export type ImportDateFormat = "dmy" | "mdy";
 
@@ -33,13 +47,12 @@ export type ImportDateFormat = "dmy" | "mdy";
  * unmapped: the first could be net or gross, and the second is an invoice
  * reference in some systems and a payment reference in others.
  */
-export function suggestMapping(headers: string[]): ColumnMapping {
+export function suggestMapping(headers: string[], source: ImportSource | null = null): ColumnMapping {
   const mapping: ColumnMapping = {};
-  const normalized = headers.map((h) =>
-    h.trim().toLowerCase().replace(/[_\s]+/g, " "),
-  );
-  for (const [field, { aliases }] of Object.entries(IMPORT_FIELDS)) {
-    for (const alias of aliases) {
+  const normalized = headers.map(normaliseHeader);
+  for (const [field, { aliases: common }] of Object.entries(IMPORT_FIELDS)) {
+    const extra = source ? (SOURCE_ALIASES[source][field as ImportField] ?? []) : [];
+    for (const alias of [...extra, ...common]) {
       const index = normalized.indexOf(alias);
       if (index >= 0) {
         mapping[field as ImportField] = headers[index];

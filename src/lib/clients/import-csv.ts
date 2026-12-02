@@ -1,3 +1,7 @@
+import { detectImportSource, type ImportSource } from "@/lib/imports/sources";
+import { normaliseHeader } from "@/lib/csv/headers";
+import { parseCsv } from "@/lib/csv/parse";
+
 export type ParsedClientImportRow = {
   rowNumber: number;
   name: string;
@@ -11,53 +15,50 @@ export type ParsedClientImportRow = {
   errors: string[];
 };
 
-const HEADER_ALIASES: Record<string, string> = {
-  name: "name",
-  contact: "name",
-  contact_name: "name",
-  company_name: "company_name",
-  company: "company_name",
-  email: "email",
-  address: "address_lines",
-  address_lines: "address_lines",
-  notes: "notes",
-  note: "notes",
-};
+/**
+ * Header aliases, as {@link normaliseHeader} writes them, in priority order.
+ * They cover Alfa's template, Xero's contacts export ("*ContactName",
+ * "EmailAddress", "POAddressLine1") and QuickBooks' Customer Contact List
+ * ("Customer", "Full name", "Billing address").
+ */
+const FIELD_ALIASES = {
+  name: ["name", "contact name", "full name", "contact", "display name", "customer"],
+  company_name: ["company name", "company", "customer"],
+  email: ["email", "email address", "e mail"],
+  address_lines: ["address lines", "address", "billing address"],
+  notes: ["notes", "note"],
+} as const;
 
-function parseCsvLine(line: string): string[] {
-  const out: string[] = [];
-  let cur = "";
-  let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (inQuotes) {
-      if (ch === '"' && line[i + 1] === '"') {
-        cur += '"';
-        i++;
-      } else if (ch === '"') {
-        inQuotes = false;
-      } else {
-        cur += ch;
-      }
-    } else if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ",") {
-      out.push(cur);
-      cur = "";
-    } else {
-      cur += ch;
-    }
+type ClientField = keyof typeof FIELD_ALIASES;
+
+/**
+ * The ways an export splits an address over columns, in order of preference,
+ * each with its parts in the order they're joined. Xero gives a postal (PO)
+ * and a street (SA) address; each row uses the first style it has filled in,
+ * so a contact with only a street address keeps it.
+ */
+const ADDRESS_STYLES: readonly (readonly (readonly string[])[])[] = [
+  ["po address line 1", "po address line 2", "po address line 3", "po address line 4", "po city", "po region", "po postal code", "po country"].map((h) => [h]),
+  ["sa address line 1", "sa address line 2", "sa address line 3", "sa address line 4", "sa city", "sa region", "sa postal code", "sa country"].map((h) => [h]),
+  [["billing street"], ["billing city"], ["billing county", "billing state"], ["billing postcode", "billing zip"], ["billing country"]],
+  [
+    ["address line 1", "street"],
+    ["address line 2"],
+    ["address line 3"],
+    ["address line 4"],
+    ["city", "town"],
+    ["county", "region"],
+    ["postcode", "post code", "postal code"],
+    ["country"],
+  ],
+];
+
+function columnFor(headers: string[], aliases: readonly string[]): number | null {
+  for (const alias of aliases) {
+    const index = headers.indexOf(alias);
+    if (index >= 0) return index;
   }
-  out.push(cur);
-  return out;
-}
-
-function normalizeHeader(h: string): string {
-  return h.trim().toLowerCase().replace(/\s+/g, "_");
-}
-
-function mapHeader(raw: string): string | null {
-  return HEADER_ALIASES[normalizeHeader(raw)] ?? null;
+  return null;
 }
 
 function isValidEmail(value: string): boolean {
@@ -73,33 +74,37 @@ Jane Smith,Acme Ltd,jane@acme.example,"1 High Street, London",Preferred contact
  * Later duplicates are marked skip_duplicate_in_file.
  */
 export function parseClientImportCsv(csvText: string): ParsedClientImportRow[] {
-  const lines = csvText
-    .replace(/^\uFEFF/, "")
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-  if (lines.length < 2) return [];
+  const table = parseCsv(csvText);
+  if (table.length < 2) return [];
 
-  const rawHeaders = parseCsvLine(lines[0]);
-  const colIndex = new Map<string, number>();
-  for (let i = 0; i < rawHeaders.length; i++) {
-    const mapped = mapHeader(rawHeaders[i]);
-    if (mapped && !colIndex.has(mapped)) colIndex.set(mapped, i);
+  const headers = table[0].map(normaliseHeader);
+  const colIndex = new Map<ClientField, number>();
+  for (const field of Object.keys(FIELD_ALIASES) as ClientField[]) {
+    const index = columnFor(headers, FIELD_ALIASES[field]);
+    // QuickBooks' "Customer" is the company when a person's name sits elsewhere.
+    if (index != null && !(field === "company_name" && index === colIndex.get("name"))) colIndex.set(field, index);
   }
+  // A single address column wins; otherwise join the parts an export splits it into.
+  const addressStyles = colIndex.has("address_lines")
+    ? []
+    : ADDRESS_STYLES.map((parts) =>
+        parts.map((aliases) => columnFor(headers, aliases)).filter((i): i is number => i != null),
+      ).filter((columns) => columns.length > 0);
 
   const seenEmails = new Set<string>();
   const seenKeys = new Set<string>();
   const rows: ParsedClientImportRow[] = [];
 
-  for (let lineIdx = 1; lineIdx < lines.length; lineIdx++) {
-    const cols = parseCsvLine(lines[lineIdx]);
-    const get = (key: string) => {
+  for (let lineIdx = 1; lineIdx < table.length; lineIdx++) {
+    const cols = table[lineIdx];
+    const get = (key: ClientField) => {
       const idx = colIndex.get(key);
       return idx == null ? "" : (cols[idx] ?? "").trim();
     };
 
     const errors: string[] = [];
-    const name = get("name");
+    // A business with no contact person goes in under its company name.
+    const name = get("name") || get("company_name");
     if (!name) errors.push("Missing name");
     else if (name.length > 200) errors.push("Name is too long");
 
@@ -113,7 +118,11 @@ export function parseClientImportCsv(csvText: string): ParsedClientImportRow[] {
       else email = emailRaw.toLowerCase();
     }
 
-    const addressLines = get("address_lines") || null;
+    const addressCells = (columns: number[]) => columns.map((i) => (cols[i] ?? "").trim()).filter(Boolean);
+    const addressLines =
+      get("address_lines") ||
+      addressCells(addressStyles.find((columns) => addressCells(columns).length > 0) ?? []).join(", ") ||
+      null;
     const notes = get("notes") || null;
 
     let action: ParsedClientImportRow["action"] = "create";
@@ -144,6 +153,12 @@ export function parseClientImportCsv(csvText: string): ParsedClientImportRow[] {
   }
 
   return rows;
+}
+
+/** The software a clients file came from, when it's recognised. */
+export function clientImportSource(csvText: string): ImportSource | null {
+  const table = parseCsv(csvText);
+  return table.length ? detectImportSource("clients", table[0]) : null;
 }
 
 export function clientImportHasErrors(rows: ParsedClientImportRow[]): boolean {

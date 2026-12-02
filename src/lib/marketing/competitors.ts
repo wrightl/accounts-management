@@ -7,7 +7,7 @@
  */
 
 /** When the competitor details below were checked against public vendor pages. */
-export const COMPETITORS_CHECKED = "18 September 2026";
+export const COMPETITORS_CHECKED = "28 November 2026";
 
 export type Support = "yes" | "partial" | "no" | "n/a";
 
@@ -61,8 +61,10 @@ export type Competitor = {
   kind: string;
   /** One sentence on what it is, neutral in tone. */
   summary: string;
-  /** Entry pricing as published at COMPETITORS_CHECKED, ex VAT. */
+  /** Entry pricing as published at COMPETITORS_CHECKED (or `checked`), ex VAT. */
   pricing: string;
+  /** When this competitor was checked, if later than COMPETITORS_CHECKED. */
+  checked?: string;
   pricingModel: string;
   chooseAlfaIf: readonly string[];
   chooseThemIf: readonly string[];
@@ -76,7 +78,7 @@ export const COMPETITORS: readonly Competitor[] = [
     kind: "UK accounting suite",
     summary:
       "Xero is the accounting platform many UK accountants default to, with bank feeds, Making Tax Digital filing, payroll on some plans and a large app marketplace.",
-    pricing: "Ignite £18 a month, Grow £39 a month (from 1 September 2026); Simple £7 a month for light, non-VAT use.",
+    pricing: "Ignite £18 a month, Grow £39 a month, Comprehensive £55 a month (adds multi-currency), Ultimate £70 a month (from 1 September 2026); Simple £7 a month for light, non-VAT use.",
     pricingModel: "Per organisation, tiered by plan limits.",
     chooseAlfaIf: [
       "You bill by project or milestone and want quote, order and milestone invoice in one flow",
@@ -111,12 +113,54 @@ export const COMPETITORS: readonly Competitor[] = [
     },
   },
   {
+    slug: "quickbooks",
+    name: "QuickBooks",
+    kind: "UK accounting suite",
+    summary:
+      "QuickBooks Online is Intuit's accounting software, with bank feeds, Making Tax Digital VAT filing from Simple Start, multi-currency from Essentials, projects, proposals and e-signatures on Plus, and payroll as an add-on.",
+    pricing:
+      "Billed yearly: Sole Trader Plus £108 a year (£9 a month, 1 user, no VAT returns), Simple Start £194.40 (£16.20 a month, 1 user), Essentials £432 (£36 a month, 3 users), Plus £648 (£54 a month, 5 users). Payroll from £5 a month plus £1.50 per employee. New customers are often offered large first-year discounts.",
+    pricingModel: "Per business, tiered by plan, with a user limit on each plan.",
+    checked: "1 December 2026",
+    chooseAlfaIf: [
+      "You bill by project or milestone and want quote, order and milestone invoice in one flow",
+      "Co-founders pay for things personally and you want receipt email and reimbursement runs",
+      "You are a limited company and want dividends, board minutes and a one-click accountant pack",
+      "You want up to 5 users on the entry paid plan rather than 1",
+    ],
+    chooseThemIf: [
+      "You need live bank feeds or payroll",
+      "You want to file Making Tax Digital VAT returns from your bookkeeping software",
+      "You need stock, purchase orders or a large range of connected apps",
+      "Your accountant runs their practice on QuickBooks",
+    ],
+    support: {
+      quotes: "partial",
+      milestones: "partial",
+      invoices: "yes",
+      recurring: "partial",
+      time: "partial",
+      esign: "partial",
+      receipts: "yes",
+      receiptEmail: "partial",
+      mileage: "yes",
+      reimbursements: "partial",
+      bankFeed: "yes",
+      bankCsv: "yes",
+      dividends: "partial",
+      vatRecords: "yes",
+      mtdFiling: "yes",
+      accountantInvite: "yes",
+      accountantPack: "partial",
+    },
+  },
+  {
     slug: "freeagent",
     name: "FreeAgent",
     kind: "UK accounting for freelancers and micro companies",
     summary:
       "FreeAgent is tax-led bookkeeping for UK freelancers and small limited companies, with bank feeds, time tracking, payroll and Making Tax Digital, Self Assessment and corporation tax filing.",
-    pricing: "Sole trader £19 a month, limited company £33 a month (introductory discounts are common). Free with a NatWest, RBS, Ulster or Mettle business account.",
+    pricing: "Sole trader £19 a month, limited company £33 a month (50% off for the first six months is common). Free with a NatWest, RBS, Ulster or Mettle business account.",
     pricingModel: "Per business, priced by business type.",
     chooseAlfaIf: [
       "You run a consultancy, studio or agency and quote, take deposits and invoice against milestones",
@@ -155,7 +199,7 @@ export const COMPETITORS: readonly Competitor[] = [
     kind: "Bank-linked bookkeeping",
     summary:
       "Starling Accounting (formerly Ember) is bookkeeping inside a Starling business account, with invoicing, Making Tax Digital for Income Tax and VAT filing on its Plus plan.",
-    pricing: "Essentials free; Plus £7 a month until April 2027, then £14 a month (adds VAT filing).",
+    pricing: "Essentials free; Plus £7 a month until April 2027, then £14 a month (adds VAT filing). Starling's own terms describe the £14 as including VAT.",
     pricingModel: "Tied to a Starling business account.",
     chooseAlfaIf: [
       "You bank with more than one provider, or not with Starling",
@@ -192,7 +236,7 @@ export const COMPETITORS: readonly Competitor[] = [
     kind: "Software with an accountancy service",
     summary:
       "Crunch combines free invoicing and expenses software with paid packages that include named accountants and tax filing.",
-    pricing: "Free software tier; sole trader Pro about £27 a month; limited company packages from about £94 a month.",
+    pricing: "Free software tier; sole trader Pro about £27 a month; limited company Pro about £90 to £94 a month and Premium about £137 to £145 a month, with introductory discounts.",
     pricingModel: "Software free; you pay for the accountancy service.",
     chooseAlfaIf: [
       "You already have an accountant you want to keep",
@@ -229,7 +273,7 @@ export const COMPETITORS: readonly Competitor[] = [
     kind: "Client workflow for freelancers and agencies",
     summary:
       "Bonsai covers proposals, contracts with e-signatures, client portals and invoicing for freelancers and small agencies, and syncs to Xero or QuickBooks for the books on higher tiers.",
-    pricing: "Essentials about $25 per user a month (about £19); the $15 Basic plan has no invoicing.",
+    pricing: "Essentials $25 per user a month (about £19), or $19 billed annually; Premium $39 per user a month; the $15 Basic plan has no invoicing.",
     pricingModel: "Per user.",
     chooseAlfaIf: [
       "You want UK books, VAT, dividends and an accountant pack in the same product as your quotes",
@@ -266,7 +310,7 @@ export const COMPETITORS: readonly Competitor[] = [
     kind: "Time tracking and invoicing",
     summary:
       "Harvest is time tracking, project budgets and invoicing for studios and agencies, usually synced to Xero or QuickBooks for the accounts.",
-    pricing: "Free for 1 seat and 2 projects; Teams from $9 per seat a month on annual billing, plus 2026 usage fees.",
+    pricing: "Free for 1 seat and 2 projects; Teams from $9 per seat a month on annual billing ($11 monthly), plus Flex usage fees from the second renewal: $20 to $960 a month for each of projects, tasks, clients and amount invoiced over its allowance.",
     pricingModel: "Per seat plus usage.",
     chooseAlfaIf: [
       "You price by quote and milestone rather than by the hour",
@@ -334,6 +378,11 @@ export const COMPETITORS: readonly Competitor[] = [
     },
   },
 ] as const;
+
+/** When a competitor's details were last checked. */
+export function competitorChecked(c: Competitor): string {
+  return c.checked ?? COMPETITORS_CHECKED;
+}
 
 export function competitorBySlug(slug: string): Competitor | undefined {
   return COMPETITORS.find((c) => c.slug === slug);

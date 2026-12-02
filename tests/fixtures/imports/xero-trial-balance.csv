@@ -1,0 +1,26 @@
+Trial Balance
+Demo Consulting Ltd
+As at 31 March 2026
+,,,,
+Account,Debit,Credit,YTD Debit,YTD Credit
+Revenue,,,,
+Sales (200),,"1,400.00",,"16,000.00"
+Total Revenue,,"1,400.00",,"16,000.00"
+Expenses,,,,
+Rent (469),500.00,,"6,000.00",
+Software (485),100.00,,"1,200.00",
+Depreciation (416),,,500.00,
+Assets,,,,
+Business Current Account (090),"1,200.00",,"9,800.00",
+Accounts Receivable (610),,,"2,400.00",
+Office Equipment (710),,,"3,000.00",
+Less Accumulated Depreciation on Office Equipment (711),,,,500.00
+Liabilities,,,,
+Accounts Payable (800),,,,600.00
+VAT (820),,,,"1,500.00"
+Corporation Tax (830),,,,"2,000.00"
+Director's Loan Account - Ada Director (835),,,,"1,000.00"
+Equity,,,,
+Share Capital (970),,,,100.00
+Retained Earnings (960),,,,"1,200.00"
+Total,"1,800.00","1,400.00","22,900.00","22,900.00"
