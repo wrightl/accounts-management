@@ -1396,6 +1396,53 @@ export const directorLoanEntries = pgTable(
   (t) => [index("idx_director_loan_entries_company").on(t.companyId)],
 );
 
+/**
+ * What a trial balance line was taken as, when one is imported for the
+ * opening position. Alfa has no balance sheet, so only bank, director's loan
+ * and retained earnings (with the year's profit and loss lines) feed figures;
+ * the rest are kept for the accountant in the year-end pack.
+ */
+export const openingBalanceLineKindEnum = pgEnum("opening_balance_line_kind", [
+  "bank",
+  "debtors",
+  "creditors",
+  "vat",
+  "corporation_tax",
+  "paye",
+  "director_loan",
+  "share_capital",
+  "retained_earnings",
+  "profit_and_loss",
+  "fixed_assets",
+  "other_asset",
+  "other_liability",
+]);
+
+export type OpeningBalanceLineKind = (typeof openingBalanceLineKindEnum.enumValues)[number];
+
+/** The lines of the trial balance imported for companies.opening_balances_as_at. */
+export const openingBalanceLines = pgTable(
+  "opening_balance_lines",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    asAt: date("as_at").notNull(),
+    position: integer("position").notNull(),
+    accountName: text("account_name").notNull(),
+    accountCode: text("account_code"),
+    debitPence: integer("debit_pence").notNull().default(0),
+    creditPence: integer("credit_pence").notNull().default(0),
+    kind: openingBalanceLineKindEnum("kind").notNull(),
+    bankAccountId: uuid("bank_account_id").references(() => bankAccounts.id, { onDelete: "set null" }),
+    directorUserId: uuid("director_user_id").references(() => users.id, { onDelete: "set null" }),
+    importedByUserId: uuid("imported_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("idx_opening_balance_lines_company").on(t.companyId, t.asAt)],
+);
+
 export const dividendDeclarations = pgTable(
   "dividend_declarations",
   {
