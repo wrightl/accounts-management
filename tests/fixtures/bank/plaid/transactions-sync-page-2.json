@@ -1,0 +1,28 @@
+{
+  "added": [
+    {
+      "account_id": "acc_savings",
+      "amount": 25,
+      "iso_currency_code": "EUR",
+      "unofficial_currency_code": null,
+      "date": "2026-11-06",
+      "authorized_date": null,
+      "name": "SNCF",
+      "merchant_name": "SNCF",
+      "original_description": null,
+      "pending": false,
+      "pending_transaction_id": null,
+      "payment_channel": "online",
+      "transaction_code": null,
+      "transaction_id": "tx_sncf",
+      "payment_meta": null,
+      "counterparties": null,
+      "personal_finance_category": { "primary": "TRAVEL", "detailed": "TRAVEL_OTHER_TRAVEL" }
+    }
+  ],
+  "modified": [],
+  "removed": [{ "transaction_id": "tx_old_pending", "account_id": "acc_current" }],
+  "next_cursor": "cursor-page-2",
+  "has_more": false,
+  "request_id": "req_page_2"
+}

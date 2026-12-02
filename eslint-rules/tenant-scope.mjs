@@ -81,6 +81,8 @@ export const COMPANY_TABLES = [
   "assistantDraftRequests",
   "auditLog",
   "bankAccounts",
+  "bankConnections",
+  "bankSyncRuns",
   "bankSpendingCategories",
   "billingEmailLog",
   "clients",

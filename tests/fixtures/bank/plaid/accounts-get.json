@@ -1,0 +1,29 @@
+{
+  "accounts": [
+    {
+      "account_id": "acc_current",
+      "name": "Business Current Account",
+      "official_name": "Business Current Account",
+      "mask": "4821",
+      "type": "depository",
+      "subtype": "checking",
+      "balances": { "iso_currency_code": "GBP", "unofficial_currency_code": null }
+    },
+    {
+      "account_id": "acc_savings",
+      "name": "",
+      "official_name": "Business Saver",
+      "mask": null,
+      "type": "depository",
+      "subtype": "savings",
+      "balances": { "iso_currency_code": "GBP", "unofficial_currency_code": null }
+    }
+  ],
+  "item": {
+    "item_id": "item_123",
+    "institution_id": "ins_117181",
+    "institution_name": "Starling Bank",
+    "consent_expiration_time": "2027-03-02T09:00:00Z"
+  },
+  "request_id": "req_accounts"
+}
