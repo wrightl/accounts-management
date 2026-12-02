@@ -9,6 +9,7 @@ import {
   ilike,
   inArray,
   isNotNull,
+  isNull,
   or,
   sql,
   type SQL,
@@ -27,6 +28,7 @@ import {
   sendJobs,
   users,
 } from "@/db/schema";
+import { DEMO_COPY_CREATED_ACTION } from "@/lib/demo/story";
 
 export type PlatformCompanyListItem = {
   id: string;
@@ -36,6 +38,9 @@ export type PlatformCompanyListItem = {
   createdAt: Date;
   suspendedAt: Date | null;
   isDemo: boolean;
+  /** A prospect's demo copy: when it goes, and who it was built for (null once they're deleted). */
+  demoExpiresAt: Date | null;
+  demoOwnerEmail: string | null;
   memberCount: number;
   failedInbound: number;
   failedSend: number;
@@ -52,6 +57,8 @@ export const COMPANY_LIST_FILTERS = [
   "past_due",
   "canceled",
   "complimentary",
+  "demo",
+  "demo_copies",
 ] as const;
 export type CompanyListFilter = (typeof COMPANY_LIST_FILTERS)[number];
 
@@ -88,6 +95,12 @@ function companyListWhere(opts?: CompanyListOptions): SQL | undefined {
       break;
     case "complimentary":
       conditions.push(eq(companyBilling.access, "complimentary_unlimited"));
+      break;
+    case "demo":
+      conditions.push(eq(companies.isDemo, true), isNull(companies.demoExpiresAt));
+      break;
+    case "demo_copies":
+      conditions.push(eq(companies.isDemo, true), isNotNull(companies.demoExpiresAt));
       break;
     case "canceled":
       conditions.push(inArray(companyBilling.status, ["canceled", "unpaid"]));
@@ -130,6 +143,11 @@ export async function listPlatformCompanies(
       createdAt: companies.createdAt,
       suspendedAt: companies.suspendedAt,
       isDemo: companies.isDemo,
+      demoExpiresAt: companies.demoExpiresAt,
+      demoOwnerEmail: sql<string | null>`(
+        select ${users.email} from ${users}
+        where ${users.id} = ${companies}.${sql.identifier(companies.demoOwnerUserId.name)}
+      )`,
       memberCount: sql<number>`(
         select count(*)::int from ${companyMemberships}
         where ${companyMemberships.companyId} = ${companyId}
@@ -162,6 +180,7 @@ export async function listPlatformCompanies(
   return rows.map(({ billingAccess, ...r }) => ({
     ...r,
     lastAuditAt: r.lastAuditAt ? new Date(r.lastAuditAt) : null,
+    demoExpiresAt: r.demoExpiresAt ? new Date(r.demoExpiresAt) : null,
     complimentary: billingAccess === "complimentary_unlimited",
     memberCount: Number(r.memberCount) || 0,
     failedInbound: Number(r.failedInbound) || 0,
@@ -257,8 +276,17 @@ export async function getPlatformCompanyDetail(companyId: string) {
     .from(sendJobs)
     .where(eq(sendJobs.companyId, companyId));
 
+  const [demoOwner] = company.demoOwnerUserId
+    ? await db
+        .select({ email: users.email, name: users.name })
+        .from(users)
+        .where(eq(users.id, company.demoOwnerUserId))
+        .limit(1)
+    : [];
+
   return {
     company,
+    demoOwner: demoOwner ?? null,
     members,
     recentAudit,
     inboundCounts: inboundCounts ?? {
@@ -612,4 +640,70 @@ export async function getLatestCronRuns() {
     latest("cron.inbound-email"),
   ]);
   return { daily, inbound };
+}
+
+export type DemoFunnel = {
+  /** Demo copies prospects started in the period. */
+  started: number;
+  /** Different people who started one. */
+  prospects: number;
+  /** Of those, how many went on to set up a business of their own (as its admin) afterwards. */
+  ownBusiness: number;
+  /** Of those, how many are paying now. */
+  paying: number;
+  /** Prospects' copies that exist right now. */
+  liveCopies: number;
+};
+
+/**
+ * How prospects move from the demo to a business of their own, for people who
+ * started a demo copy in the last `days` days. Counted from the `demo.copy.created`
+ * audit entries, which are kept after the copies themselves expire.
+ */
+export async function getDemoFunnel(days: number, now: Date = new Date()): Promise<DemoFunnel> {
+  const since = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+  const db = getDb();
+  const result = await db.execute<{
+    started: number;
+    prospects: number;
+    own_business: number;
+    paying: number;
+  }>(sql`
+    with starts as (
+      select ${auditLog.actorUserId} as user_id, min(${auditLog.createdAt}) as first_at, count(*)::int as n
+      from ${auditLog}
+      where ${auditLog.action} = ${DEMO_COPY_CREATED_ACTION}
+        and ${auditLog.companyId} is null
+        and ${auditLog.createdAt} >= ${since.toISOString()}
+        and ${auditLog.actorUserId} is not null
+      group by ${auditLog.actorUserId}
+    ),
+    own as (
+      select s.user_id, bool_or(${companyBilling.status} = 'active') as paying
+      from starts s
+      join ${companyMemberships} on ${companyMemberships.userId} = s.user_id and ${companyMemberships.role} = 'admin'
+      join ${companies} on ${companies.id} = ${companyMemberships.companyId}
+        and not ${companies.isDemo}
+        and ${companies.createdAt} >= s.first_at
+      left join ${companyBilling} on ${companyBilling.companyId} = ${companies.id}
+      group by s.user_id
+    )
+    select
+      (select coalesce(sum(n), 0)::int from starts) as started,
+      (select count(*)::int from starts) as prospects,
+      (select count(*)::int from own) as own_business,
+      (select count(*)::int from own where paying) as paying
+  `);
+  const row = result.rows[0];
+  const [live] = await db
+    .select({ n: count() })
+    .from(companies)
+    .where(and(eq(companies.isDemo, true), isNotNull(companies.demoExpiresAt)));
+  return {
+    started: Number(row?.started ?? 0),
+    prospects: Number(row?.prospects ?? 0),
+    ownBusiness: Number(row?.own_business ?? 0),
+    paying: Number(row?.paying ?? 0),
+    liveCopies: Number(live?.n ?? 0),
+  };
 }

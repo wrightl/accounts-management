@@ -14,6 +14,7 @@ import { getCompanyBillingDetail } from "@/lib/platform/billing-queries";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
 import {
   CompanyDeleteForm,
+  CompanyDemoCopyForm,
   CompanyDemoResetForm,
   CompanyInviteAdminForm,
   CompanySupportNoteForm,
@@ -50,7 +51,7 @@ export default async function PlatformCompanyDetailPage({
   const detail = await getPlatformCompanyDetail(id);
   if (!detail) notFound();
 
-  const { company, members, recentAudit, inboundCounts, sendCounts } = detail;
+  const { company, demoOwner, members, recentAudit, inboundCounts, sendCounts } = detail;
   const [{ billing, entitlements }, { rows: notes, ...notesPaging }] = await Promise.all([
     getCompanyBillingDetail(id),
     fetchPage(
@@ -72,7 +73,12 @@ export default async function PlatformCompanyDetailPage({
           </p>
         </div>
         {company.isDemo ? (
-          <StatusPill status="demo" label="Demo company" tone="info" className="!text-sm normal-case" />
+          <StatusPill
+            status="demo"
+            label={company.demoExpiresAt ? "Prospect's demo copy" : "Demo company"}
+            tone="info"
+            className="!text-sm normal-case"
+          />
         ) : null}
         {company.suspendedAt ? (
           <StatusPill
@@ -246,6 +252,14 @@ export default async function PlatformCompanyDetailPage({
       </section>
 
       <div className="mt-8 grid gap-6 lg:grid-cols-2">
+        {company.isDemo && company.demoExpiresAt ? (
+          <CompanyDemoCopyForm
+            companyId={company.id}
+            ownerLabel={demoOwner ? (demoOwner.name ? `${demoOwner.name} (${demoOwner.email})` : demoOwner.email) : null}
+            expiresAt={company.demoExpiresAt.toISOString()}
+            readyAt={company.demoReadyAt ? company.demoReadyAt.toISOString() : null}
+          />
+        ) : null}
         {company.isDemo ? (
           <CompanyDemoResetForm companyId={company.id} companyName={company.name} />
         ) : null}

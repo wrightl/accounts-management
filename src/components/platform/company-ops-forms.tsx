@@ -10,6 +10,7 @@ import { useFieldErrors } from '@/components/ui/use-field-errors';
 import {
     addCompanySupportNote,
     deleteCompanyAsPlatform,
+    extendDemoCopyAsPlatform,
     platformInviteCompanyAdmin,
     resetDemoCompanyAsPlatform,
     suspendCompany,
@@ -25,6 +26,7 @@ import {
 } from '@/lib/platform/schema';
 import { useAlert } from '@/components/ui/alert-dialog';
 import { Card, cardClasses } from "@/components/ui/card";
+import { DisplayDate } from '@/components/date-format-provider';
 
 export function CompanySuspendForm({
     companyId,
@@ -484,6 +486,87 @@ export function CompanyDemoResetForm({
             >
                 {pending ? 'Resetting…' : 'Reset demo data'}
             </Button>
+        </Card>
+    );
+}
+
+/** A prospect's demo copy: who it's for, when it goes, and keeping it for longer. */
+export function CompanyDemoCopyForm({
+    companyId,
+    ownerLabel,
+    expiresAt,
+    readyAt,
+}: {
+    companyId: string;
+    /** The owner's name and email, or null once their account is gone. */
+    ownerLabel: string | null;
+    expiresAt: string;
+    readyAt: string | null;
+}) {
+    const router = useRouter();
+    const { alert } = useAlert();
+    const [pending, start] = useTransition();
+
+    return (
+        <Card>
+            <h2 className="font-display text-lg font-semibold">
+                Prospect’s demo copy
+            </h2>
+            <dl className="mt-3 space-y-2 text-sm">
+                <div className="flex justify-between gap-4">
+                    <dt className="text-muted">Built for</dt>
+                    <dd>{ownerLabel ?? 'Account since deleted'}</dd>
+                </div>
+                <div className="flex justify-between gap-4">
+                    <dt className="text-muted">Finished building</dt>
+                    <dd>
+                        {readyAt ? (
+                            <DisplayDate value={readyAt} withTime />
+                        ) : (
+                            'Not finished'
+                        )}
+                    </dd>
+                </div>
+                <div className="flex justify-between gap-4">
+                    <dt className="text-muted">Deleted on</dt>
+                    <dd>
+                        <DisplayDate value={expiresAt} />
+                    </dd>
+                </div>
+            </dl>
+            <p className="mt-3 text-sm text-muted">
+                Keep it for longer, for example while a prospect is still
+                deciding. Deleting it below keeps the prospect’s own account.
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2">
+                {[7, 14, 30].map((days) => (
+                    <Button
+                        key={days}
+                        type="button"
+                        variant="secondary"
+                        disabled={pending}
+                        onClick={() =>
+                            start(async () => {
+                                const result = await extendDemoCopyAsPlatform(
+                                    companyId,
+                                    days,
+                                );
+                                if (result.ok) {
+                                    toast(`Kept for ${days} more days.`);
+                                    router.refresh();
+                                    return;
+                                }
+                                void alert({
+                                    title: "Couldn't extend the demo copy",
+                                    message: result.error,
+                                });
+                            })
+                        }
+                    >
+                        +{days} days
+                    </Button>
+                ))}
+            </div>
         </Card>
     );
 }

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requirePlatformAdmin } from "@/lib/platform";
 import { hasDatabaseClient } from "@/db";
-import { getPlatformOverviewStats } from "@/lib/platform/queries";
+import { getDemoFunnel, getPlatformOverviewStats } from "@/lib/platform/queries";
 import { getPlatformSettings } from "@/lib/platform-settings";
 import { cn } from "@/lib/utils";
 import { DisplayDate } from "@/components/date-format-provider";
@@ -18,7 +18,8 @@ export default async function PlatformOverviewPage() {
     );
   }
 
-  const [stats, settings, billingStats] = await Promise.all([
+  const funnelDays = 90;
+  const [stats, settings, billingStats, funnel] = await Promise.all([
     getPlatformOverviewStats(),
     getPlatformSettings(),
     hasDatabaseClient()
@@ -26,6 +27,7 @@ export default async function PlatformOverviewPage() {
           m.getPlatformBillingStats(),
         )
       : null,
+    getDemoFunnel(funnelDays),
   ]);
 
   const cards = [
@@ -113,6 +115,40 @@ export default async function PlatformOverviewPage() {
           </Link>
         ))}
       </div>
+
+      <section className="mt-10">
+        <h2 className="font-display text-lg font-semibold">Demo to customer</h2>
+        <p className="mt-1 text-sm text-muted">
+          People who started a demo copy in the last {funnelDays} days, and what they did next.{" "}
+          <Link href="/platform/companies?filter=demo_copies" className="text-navy hover:underline">
+            {funnel.liveCopies} {funnel.liveCopies === 1 ? "copy" : "copies"} live now
+          </Link>
+          .
+        </p>
+        <dl className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            { label: "Demo copies started", value: funnel.started },
+            { label: "People", value: funnel.prospects },
+            {
+              label: "Set up their own business",
+              value: funnel.ownBusiness,
+              note: percentOf(funnel.ownBusiness, funnel.prospects),
+            },
+            { label: "Paying now", value: funnel.paying, note: percentOf(funnel.paying, funnel.ownBusiness) },
+          ].map((step) => (
+            <div key={step.label} className="rounded-2xl border border-border bg-white p-5 shadow-sm">
+              <dt className="text-sm text-muted">{step.label}</dt>
+              <dd className="mt-2 font-display text-3xl font-semibold">{step.value}</dd>
+              {step.note ? <dd className="mt-1 text-xs text-muted">{step.note}</dd> : null}
+            </div>
+          ))}
+        </dl>
+      </section>
     </div>
   );
+}
+
+/** "40% of the step before", or nothing when there's nothing to divide by. */
+function percentOf(part: number, whole: number): string | undefined {
+  return whole > 0 ? `${Math.round((part / whole) * 100)}% of the step before` : undefined;
 }
