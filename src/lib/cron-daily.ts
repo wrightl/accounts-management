@@ -21,6 +21,7 @@ export async function runDailyCron() {
   let weeklyClose: Record<string, unknown> = { skipped: "no database" };
   let vatObligations: Record<string, unknown> = { skipped: "no database" };
   let incomeTax: Record<string, unknown> = { skipped: "no database" };
+  let demoCopies: Record<string, unknown> = { skipped: "no database" };
 
   if (process.env.DATABASE_URL) {
     const queued = await enqueueOverdueReminders();
@@ -31,6 +32,9 @@ export async function runDailyCron() {
     rateLimitBuckets = await purgeOldRateLimitBuckets();
     const { purgeAbandonedImports } = await import("@/lib/invoices/import/purge");
     abandonedImports = await purgeAbandonedImports();
+    // Prospects' demo copies past their expiry; the people keep their accounts.
+    const { expireDemoCopies } = await import("@/lib/demo/copy");
+    demoCopies = await expireDemoCopies();
     const { processBillingLifecycleEmails } = await import("@/lib/billing/emails");
     billingEmails = await processBillingLifecycleEmails();
     // Before the notification scanners, so deadline reminders use HMRC's VAT and Income Tax dates.
@@ -55,5 +59,6 @@ export async function runDailyCron() {
     weeklyClose,
     vatObligations,
     incomeTax,
+    demoCopies,
   };
 }

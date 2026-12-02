@@ -480,3 +480,19 @@ export const DEMO_FOREIGN_CLIENTS: ReadonlyArray<
     notes: "German partner firm. Invoiced in euros.",
   },
 ];
+
+/**
+ * A demo's made-up people (the second person and the accountant) get an
+ * address here: `.invalid` can never receive mail, and nobody can verify one
+ * at sign-up, so no real person can ever claim their rows.
+ */
+export const DEMO_CHARACTER_DOMAIN = "demo.invalid";
+
+/** The address a copy's made-up person has, unique to the copy. */
+export function demoCharacterEmail(companyId: string, who: "second" | "accountant"): string {
+  return `${who}.${companyId.replace(/-/g, "")}@${DEMO_CHARACTER_DOMAIN}`;
+}
+
+export function isDemoCharacterEmail(email: string | null | undefined): boolean {
+  return !!email && email.toLowerCase().endsWith(`@${DEMO_CHARACTER_DOMAIN}`);
+}

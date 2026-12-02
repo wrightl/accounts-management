@@ -2,7 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/result";
-import { requireActionPermission } from "@/lib/auth";
+import { redirect } from "next/navigation";
+import { writeAudit } from "@/lib/audit";
+import { requireActionPermission, requireActionUser } from "@/lib/auth";
+import { createDemoCopy, openDemoCopy } from "@/lib/demo/copy";
+import { isPlatformAdmin } from "@/lib/platform";
 import { NotDemoCompanyError, resetDemoCompany } from "@/lib/demo/reset";
 import { ensureLocalUser } from "@/lib/users";
 import { hitRateLimit } from "@/lib/rate-limit";
@@ -42,4 +46,34 @@ export async function resetCurrentDemoCompany(): Promise<ActionResult> {
   }
   revalidatePath("/", "layout");
   return { ok: true, id: user.companyId };
+}
+
+/**
+ * Build the signed-in person's own copy of a demo business (or find the one
+ * they have), open it and take them to its dashboard. Anyone signed in can,
+ * except platform operators, who don't join companies.
+ */
+export async function startDemoCopy(story: string): Promise<ActionResult> {
+  if (story !== "ltd" && story !== "sole_trader") return { ok: false, error: "Choose one of the demo businesses." };
+  const authz = await requireActionUser();
+  if (!authz.ok) return authz;
+  if (isPlatformAdmin(authz.user)) {
+    return { ok: false, error: "Platform operators can't join a company. Use the shared demo from the platform portal." };
+  }
+  const localUserId = await ensureLocalUser(authz.user);
+  const result = await createDemoCopy({ ownerUserId: localUserId, story });
+  if (!result.ok) return result;
+  await openDemoCopy(localUserId, result.companyId);
+  if (result.created) {
+    await writeAudit({
+      companyId: result.companyId,
+      actorUserId: localUserId,
+      action: "demo.copy.created",
+      entityType: "company",
+      entityId: result.companyId,
+      meta: { story },
+    });
+  }
+  revalidatePath("/", "layout");
+  redirect("/dashboard");
 }

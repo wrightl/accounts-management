@@ -6,7 +6,7 @@ import { parseSignupPlanQuery } from "@/lib/signup-plan";
 export default async function SignUpPage({
   searchParams,
 }: {
-  searchParams: Promise<{ plan?: string; __clerk_ticket?: string }>;
+  searchParams: Promise<{ plan?: string; __clerk_ticket?: string; demo?: string }>;
 }) {
   const params = await searchParams;
   // Invitees join an existing company, so skip the plan picker and onboarding.
@@ -14,6 +14,14 @@ export default async function SignUpPage({
     return (
       <AuthFrame>
         <ClerkSignUp forceRedirectUrl="/dashboard" />
+      </AuthFrame>
+    );
+  }
+  // Exploring the demo comes before choosing a plan: straight back to the demo picker.
+  if (params.demo !== undefined) {
+    return (
+      <AuthFrame>
+        <ClerkSignUp forceRedirectUrl="/demo" prompt="Create an account to explore a demo business of your own." />
       </AuthFrame>
     );
   }

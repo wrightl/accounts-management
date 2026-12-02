@@ -163,13 +163,22 @@ export default async function AppLayout({
             companyId: m.companyId,
             companyName: m.companyName,
             logoUrl: m.logoUrl,
+            isDemo: m.isDemo,
           }))}
           navCollapsed={navCollapsed}
           overdueInvoiceCount={overdueInvoiceCount}
           showPlatformLink={showPlatformLink}
           maintenanceBanner={maintenanceBanner}
           billingBanner={billingBanner}
-          demoBanner={company.isDemo ? { canReset: can(user.role, "settings:manage") } : null}
+          demoBanner={
+            company.isDemo
+              ? {
+                  canReset: can(user.role, "settings:manage"),
+                  expiresAt: company.demoExpiresAt ? company.demoExpiresAt.toISOString() : null,
+                  ownCompany: memberships.some((m) => !m.isDemo),
+                }
+              : null
+          }
           suspendedReason={
             company.suspendedAt
               ? company.suspendedReason ??

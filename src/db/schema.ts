@@ -318,13 +318,22 @@ export const companies = pgTable("companies", {
   suspendedReason: text("suspended_reason"),
   /**
    * A fictional company for sales demos (see `src/lib/demo`). Only the demo
-   * script sets it. Its data can be wiped and rebuilt, and it never emails clients.
+   * code sets it. Its data can be wiped and rebuilt, and it never emails clients.
    */
   isDemo: boolean("is_demo").notNull().default(false),
+  /**
+   * A prospect's own copy of a demo (`src/lib/demo/copy.ts`): who asked for
+   * it. Null for the shared demos the demo script sets up.
+   */
+  demoOwnerUserId: uuid("demo_owner_user_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+  /** When a prospect's demo copy is deleted by the daily cron; null keeps it. */
+  demoExpiresAt: timestamp("demo_expires_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [
   uniqueIndex("companies_stripe_connect_account_id_unique").on(t.stripeConnectAccountId),
+  index("idx_companies_demo_expires").on(t.demoExpiresAt).where(sql`${t.demoExpiresAt} is not null`),
+  index("idx_companies_demo_owner").on(t.demoOwnerUserId).where(sql`${t.demoOwnerUserId} is not null`),
 ]);
 
 /** Invoice, quote and credit note designs a company made in the template designer. */

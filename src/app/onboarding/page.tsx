@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { hasRealCompany } from "@/lib/demo/copy";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { isPlatformAdmin } from "@/lib/platform";
@@ -32,7 +33,8 @@ export default async function OnboardingPage() {
   if (isPlatformAdmin(user)) {
     redirect("/platform");
   }
-  if (user.companyId) {
+  // Someone exploring only a demo copy still sets up their own business here.
+  if (user.companyId && (!user.localUserId || (await hasRealCompany(user.localUserId)))) {
     redirect("/dashboard");
   }
 

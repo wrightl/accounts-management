@@ -1,18 +1,30 @@
 'use client';
 
+import Link from 'next/link';
 import { useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { resetCurrentDemoCompany } from '@/actions/demo';
 import { useAlert } from '@/components/ui/alert-dialog';
 import { calloutTones } from '@/components/ui/callout';
 import { toast } from '@/components/ui/toast';
+import { DisplayDate } from '@/components/date-format-provider';
 import { cn } from '@/lib/utils';
 
 /**
  * Shown across the top of every page in a demo company, so nobody mistakes
  * its made-up books for real ones. Admins can rebuild the sample data.
  */
-export function DemoBanner({ canReset }: { canReset: boolean }) {
+export function DemoBanner({
+    canReset,
+    expiresAt = null,
+    ownCompany = true,
+}: {
+    canReset: boolean;
+    /** A prospect's own copy: when it's deleted. */
+    expiresAt?: string | null;
+    /** Whether the person has a real business of their own to go back to. */
+    ownCompany?: boolean;
+}) {
     const router = useRouter();
     const { confirm, alert } = useAlert();
     const [pending, start] = useTransition();
@@ -28,7 +40,19 @@ export function DemoBanner({ canReset }: { canReset: boolean }) {
             <span>
                 You&apos;re exploring a demo company. The books are made up, and
                 nothing here is sent to HMRC, clients or anyone else.
+                {expiresAt ? (
+                    <>
+                        {' '}
+                        This copy is yours until <DisplayDate value={expiresAt} />.
+                    </>
+                ) : null}
             </span>
+            <span className="flex flex-wrap items-center gap-4">
+            {expiresAt && !ownCompany ? (
+                <Link href="/onboarding" className="font-medium underline underline-offset-2">
+                    Set up your own business
+                </Link>
+            ) : null}
             {canReset ? (
                 <button
                     type="button"
@@ -60,6 +84,7 @@ export function DemoBanner({ canReset }: { canReset: boolean }) {
                     {pending ? 'Resetting…' : 'Reset demo data'}
                 </button>
             ) : null}
+            </span>
         </div>
     );
 }

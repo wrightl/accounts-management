@@ -27,6 +27,12 @@ export type DeleteCompanyOptions = {
   actorUserId?: string | null;
   /** When set, writes a durable audit row (companyId null) before purging users. */
   auditAction?: string;
+  /**
+   * For a prospect's demo copy: anyone with a Clerk account keeps it and
+   * their user row, even if this was their only company, and the copy's
+   * made-up people (no Clerk account) are removed without asking Clerk.
+   */
+  keepSignedUpUsers?: boolean;
 };
 
 async function revokePendingInvitations(email: string): Promise<void> {
@@ -239,6 +245,10 @@ export async function deleteCompanyById(
   for (const user of usersToPurge) {
     const remaining = await countUserMemberships(user.id);
     if (remaining > 0) continue;
+    if (options?.keepSignedUpUsers) {
+      if (!user.clerkUserId) await db.delete(users).where(eq(users.id, user.id));
+      continue;
+    }
 
     if (user.clerkUserId) {
       await deleteClerkUser(user.clerkUserId);

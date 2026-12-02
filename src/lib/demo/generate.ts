@@ -2254,7 +2254,7 @@ class DemoBuilder {
       const when = at(addDays(t, -daysAgo), 7, 30);
       this.out.notifications.push({
         id: this.id(), companyId: c, userId: this.people.leadId, type, title, body, href,
-        dedupeKey: `demo:${n}`, readAt: read ? at(addDays(t, -daysAgo), 12) : null, createdAt: when,
+        dedupeKey: `demo:${this.companyId}:${n}`, readAt: read ? at(addDays(t, -daysAgo), 12) : null, createdAt: when,
       });
     });
 
