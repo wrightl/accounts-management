@@ -108,6 +108,30 @@ describe("the block-dangerous hook and the GitHub API", () => {
     expect(allowed(`gh api ${R}/pulls/12 && gh api ${R}/pulls/12/files`)).toBe(true);
   });
 
+  it("refuses endpoints and flags the shell would expand", () => {
+    for (const command of [
+      `X=../../../actions/secrets; gh api ${R}/pulls/1/comments/$X`,
+      `X=..; gh api ${R}/pulls/1/comments/\${X}/secrets`,
+      `gh api "${R}/pulls/1/comments/$X"`,
+      `gh api ${R}/pulls/1/comments/$(echo ..)`,
+      "gh api " + R + "/pulls/1/comments/`echo ..`",
+      `gh api ${R}/pulls/1/ccr/*`,
+      `gh api ${R}/pulls/1/comments/~`,
+      `gh api ${R}/pulls/1 $FLAGS`,
+      `gh api -X "$M" ${R}/pulls/1`,
+      `gh api ${R}/pulls/1/reviews -f event="$E"`,
+      `gh api ${R}/pulls/1/reviews -f "$N=APPROVE"`,
+    ]) {
+      expect(allowed(command), command).toBe(false);
+    }
+  });
+
+  it("lets a quoted body use the shell, and single quotes stay literal", () => {
+    expect(allowed(`gh api ${R}/issues/12/comments -f body="$(cat notes.md)"`)).toBe(true);
+    expect(allowed(`gh api ${R}/pulls/12/comments --jq '.[] | {id, body}'`)).toBe(true);
+    expect(allowed(`gh api '${R}/pulls/12/comments/$X'`)).toBe(true);
+  });
+
   it("keeps its other rules", () => {
     expect(allowed("git push origin main")).toBe(false);
     expect(allowed("gh pr merge 12")).toBe(false);

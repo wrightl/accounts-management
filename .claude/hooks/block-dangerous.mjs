@@ -40,28 +40,41 @@ const GH_API_ALLOWED = [
   /^repos\/[^/]+\/[^/]+\/actions\/(runs|jobs)(\/\d+(\/(logs|jobs|rerun|rerun-failed-jobs))?)?$/,
 ];
 
-/** Split arguments as a shell would: quotes and backslashes. Null when a quote is left open. */
+/**
+ * Split arguments as a shell would: quotes and backslashes. Null when a quote
+ * is left open. The hook sees the command before the shell expands it, so each
+ * word also says whether the shell would change it: `bare` for an expansion or
+ * glob outside quotes, which can also split into more words, and `quoted` for
+ * `$` or a backtick inside double quotes.
+ */
 function shellWords(text) {
   const words = [];
   let word = null;
   let quote = null;
+  const start = () => (word ??= { text: "", bare: false, quoted: false });
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (quote === "'") {
       if (ch === "'") quote = null;
-      else word += ch;
+      else word.text += ch;
     } else if (quote === '"') {
       if (ch === '"') quote = null;
-      else if (ch === "\\" && i + 1 < text.length) word += text[++i];
-      else word += ch;
+      else if (ch === "\\" && i + 1 < text.length) word.text += text[++i];
+      else {
+        if (ch === "$" || ch === "`") word.quoted = true;
+        word.text += ch;
+      }
     } else if (/\s/.test(ch)) {
       if (word !== null) words.push(word);
       word = null;
     } else {
-      word ??= "";
+      start();
       if (ch === "'" || ch === '"') quote = ch;
-      else if (ch === "\\" && i + 1 < text.length) word += text[++i];
-      else word += ch;
+      else if (ch === "\\" && i + 1 < text.length) word.text += text[++i];
+      else {
+        if (/[$`*?[\]{}~]/.test(ch)) word.bare = true;
+        word.text += ch;
+      }
     }
   }
   if (quote) return null;
@@ -82,19 +95,26 @@ const NO_VALUE_FLAGS = new Set(["--paginate", "--slurp", "-i", "--include", "--s
  * flag or form it doesn't parse is refused.
  */
 export function ghApiProblem(args) {
-  const words = shellWords(args);
-  if (!words) return "calling the GitHub API with a quote left open";
+  const parsed = shellWords(args);
+  if (!parsed) return "calling the GitHub API with a quote left open";
+  // An expansion or glob outside quotes could become any endpoint, flag or extra word.
+  if (parsed.some((w) => w.bare)) return "calling the GitHub API with words the shell would expand";
+  const words = parsed.map((w) => w.text);
+  const expands = (i) => parsed[i].quoted;
+  const EXPANDED = "calling the GitHub API with an endpoint, method or review event the shell would expand";
   const positional = [];
   const fields = [];
   let method = null;
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
+    const at = i;
     if (/^\d*[<>]/.test(w)) {
       // A redirection such as 2>/dev/null, or 2> followed by its file.
       if (/^\d*[<>]+&?$/.test(w)) i++;
       continue;
     }
     if (!w.startsWith("-")) {
+      if (expands(i)) return EXPANDED;
       positional.push(w);
       continue;
     }
@@ -113,11 +133,19 @@ export function ghApiProblem(args) {
       value = w.length > 2 ? w.slice(2) : (words[++i] ?? null);
     }
     if (value === null) return "calling the GitHub API with a flag missing its value";
+    // The value is in the flag's own word, or in the next one.
+    const valueExpands = expands(i) || expands(at);
     if (flag === "--input") return "sending a request body from a file the hook can't check";
-    if (flag === "--method") method = value.toUpperCase();
+    if (flag === "--method") {
+      if (valueExpands) return EXPANDED;
+      method = value.toUpperCase();
+    }
     if (flag === "--raw-field" || flag === "--field") {
       const eq = value.indexOf("=");
-      fields.push({ name: (eq < 0 ? value : value.slice(0, eq)).trim(), value: eq < 0 ? "" : value.slice(eq + 1), typed: flag === "--field" });
+      const name = (eq < 0 ? value : value.slice(0, eq)).trim();
+      // A body may quote "$(cat notes.md)", but a field name or review event must be literal.
+      if (valueExpands && (/[$`]/.test(name) || name === "event")) return EXPANDED;
+      fields.push({ name, value: eq < 0 ? "" : value.slice(eq + 1), typed: flag === "--field" });
     }
   }
   if (positional.length !== 1) return "calling the GitHub API without exactly one endpoint it can check";
