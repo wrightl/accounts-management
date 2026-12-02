@@ -1,5 +1,6 @@
 "use client";
 
+import { IMPORT_SOURCE_LABELS, type ImportSource } from "@/lib/imports/sources";
 import { Upload } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
@@ -33,6 +34,7 @@ export function ClientImportButton({
   const router = useRouter();
   const [open, setOpen] = useState(defaultOpen);
   const [rows, setRows] = useState<ParsedClientImportRow[] | null>(null);
+  const [source, setSource] = useState<ImportSource | null>(null);
   const {
     fieldErrors,
     error,
@@ -74,6 +76,7 @@ export function ClientImportButton({
         return;
       }
       setRows(result.rows);
+      setSource(result.source);
     });
   }
 
@@ -119,8 +122,15 @@ export function ClientImportButton({
       >
         <p className="text-sm text-muted">
           Columns: name (required), company_name, email, address_lines, notes.
-          Matching email updates an existing client.
+          Matching email updates an existing client. A contacts export from Xero or
+          QuickBooks works as it is.
         </p>
+        {source && rows ? (
+          <p className="mt-2 text-sm text-muted">
+            This looks like a {IMPORT_SOURCE_LABELS[source]} export, so its columns and addresses
+            are matched for you. Check the rows below.
+          </p>
+        ) : null}
         <p className="mt-2 text-sm">
           <a
             href={`data:text/csv;charset=utf-8,${encodeURIComponent(CLIENT_IMPORT_TEMPLATE_CSV)}`}

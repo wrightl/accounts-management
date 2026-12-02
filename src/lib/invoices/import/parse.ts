@@ -6,6 +6,8 @@ import type {
 } from "@/lib/invoices/import/fields";
 import { isDocumentCurrency, STERLING } from "@/lib/currency";
 import { invoiceTotals, lineNetPence, poundsToPence } from "@/lib/money";
+import { sourceTaxCode } from "@/lib/imports/sources";
+import type { TaxCode } from "@/lib/tax-codes";
 
 export const MAX_IMPORT_ROWS = 20_000;
 export const MAX_IMPORT_INVOICES = 5_000;
@@ -16,6 +18,8 @@ export interface ParsedLine {
   unitPricePence: number;
   vatRate: number;
   discountPercent: number;
+  /** From the source's VAT code column, when it names one Alfa knows. */
+  taxCode?: TaxCode;
 }
 
 export interface ParsedClient {
@@ -279,7 +283,9 @@ function buildDraft(
     const discount = num("discount", "Discount") ?? 0;
     const explicitNet = amount("lineNet", "Line net");
     const explicitVat = amount("lineVat", "Line VAT");
-    const explicitRate = num("vatRate", "VAT rate");
+    const sourceCode = sourceTaxCode(row.get("taxCode"));
+    // A VAT code such as "20% (VAT on Income)" gives the rate when no column does.
+    const explicitRate = num("vatRate", "VAT rate") ?? (explicitVat == null ? (sourceCode?.rate ?? null) : null);
 
     const shaped = { quantity, unitPricePence: unitPrice ?? 0, discountPercent: discount };
     let net =
@@ -316,6 +322,7 @@ function buildDraft(
       unitPricePence: keepShape ? (unitPrice as number) : net,
       vatRate: rate,
       discountPercent: keepShape ? discount : 0,
+      ...(sourceCode ? { taxCode: sourceCode.code } : {}),
     });
     lineNets.push(net);
     lineVats.push(vat);
@@ -457,7 +464,7 @@ export const UNREGISTERED_VAT_LINE = "VAT shown on the original invoice (not VAT
  */
 export function withoutVat(invoice: ParsedInvoice): ParsedInvoice {
   if (invoice.vatPence === 0 && invoice.lines.every((l) => l.vatRate === 0)) return invoice;
-  const lines = invoice.lines.map((l) => ({ ...l, vatRate: 0 }));
+  const lines = invoice.lines.map(({ taxCode: _code, ...l }) => ({ ...l, vatRate: 0 }));
   if (invoice.vatPence !== 0) {
     lines.push({
       description: UNREGISTERED_VAT_LINE,

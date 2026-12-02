@@ -8,6 +8,7 @@ import { mutate, mutateWide } from "@/lib/mutate";
 import {
   clientImportCommitRows,
   clientImportHasErrors,
+  clientImportSource,
   parseClientImportCsv,
   parseClientImportCsvFile,
   type ParsedClientImportRow,
@@ -17,9 +18,10 @@ import {
   parseClientInput,
 } from "@/lib/clients/schema";
 import type { ActionResult } from "@/actions/result";
+import type { ImportSource } from "@/lib/imports/sources";
 
 export type ClientImportPreviewResult =
-  | { ok: true; rows: ParsedClientImportRow[] }
+  | { ok: true; rows: ParsedClientImportRow[]; source: ImportSource | null }
   | { ok: false; error: string; fieldErrors?: Record<string, string> };
 
 export async function createClient(formData: FormData): Promise<ActionResult> {
@@ -173,7 +175,7 @@ export async function previewClientImport(
       return { ...row, action: "create" as const, existingClientId: null };
     });
 
-    return { ok: true, rows: annotated };
+    return { ok: true, rows: annotated, source: clientImportSource(text) };
   });
 }
 
