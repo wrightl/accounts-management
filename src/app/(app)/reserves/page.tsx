@@ -198,6 +198,19 @@ export default async function ReservesPage({
             last filed accounts. Records dated on or before this date are then left out of the
             reserves and director&apos;s loan figures. Clear the date to remove them.
           </p>
+          <p className="mb-4 max-w-2xl text-sm">
+            <Link
+              href={`/reserves/trial-balance${sp.from ? `?from=${encodeURIComponent(sp.from)}` : ""}`}
+              className="font-medium text-navy underline underline-offset-2 hover:no-underline"
+            >
+              Upload a trial balance instead
+            </Link>
+            <span className="text-muted">
+              {" "}
+              from Xero, QuickBooks or your accountant, and Alfa fills these in, with each bank
+              account&apos;s balance.
+            </span>
+          </p>
           <OpeningBalancesForm
             openingBalancesAsAt={settings.openingBalancesAsAt}
             openingReservesPence={settings.openingReservesPence}
