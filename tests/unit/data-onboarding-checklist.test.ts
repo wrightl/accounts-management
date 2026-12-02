@@ -5,7 +5,8 @@ import {
   type OnboardingRecord,
 } from "@/lib/data-onboarding/checklist";
 import type { StepId } from "@/lib/data-onboarding/steps";
-import { MOVE_GUIDES } from "@/lib/data-onboarding/sources";
+import { MOVE_GUIDES, moveIntro } from "@/lib/data-onboarding/sources";
+import { stepsFor } from "@/lib/data-onboarding/steps";
 
 const empty: OnboardingFacts = {
   bankAccounts: [],
@@ -207,5 +208,14 @@ describe("moving guides", () => {
       expect(guide.exports.map((e) => e.step)).toEqual(["bank", "clients", "invoices", "opening_balances"]);
       expect(guide.beforeYouCancel).toBeTruthy();
     }
+  });
+
+  it("only mentions opening balances when the checklist asks for them", () => {
+    const ltd = moveIntro(stepsFor("limited_company").map((s) => s.id));
+    const sole = moveIntro(stepsFor("sole_trader").map((s) => s.id));
+    expect(ltd).toContain("four things");
+    expect(ltd).toContain("opening balances");
+    expect(sole).toContain("three things");
+    expect(sole).not.toContain("opening balances");
   });
 });

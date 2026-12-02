@@ -71,5 +71,14 @@ export const MOVE_GUIDES: readonly MoveGuide[] = [
   },
 ];
 
-export const MOVE_INTRO =
-  "You only need four things: your bank statements from your start date, the clients you still work with, unpaid invoices from before it, and your opening balances.";
+/** What moving takes. Opening balances are only asked of limited companies, so they're named only when that step is in the checklist. */
+export function moveIntro(stepIds: readonly string[]): string {
+  const things = [
+    "your bank statements from your start date",
+    "the clients you still work with",
+    "unpaid invoices from before it",
+    ...(stepIds.includes("opening_balances") ? ["your opening balances"] : []),
+  ];
+  const count = things.length === 4 ? "four" : "three";
+  return `You only need ${count} things: ${things.slice(0, -1).join(", ")}, and ${things[things.length - 1]}.`;
+}
