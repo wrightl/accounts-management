@@ -7,7 +7,7 @@ import { collectBlobPaths } from "@/lib/companies/blob-paths";
 import { todayIsoDate } from "@/lib/dates";
 import { demoLogo, drawLogoPng, receiptFilename, renderReceiptPdf } from "@/lib/demo/files";
 import { generateDemoBooks, type DemoBooks, type DemoPeople } from "@/lib/demo/generate";
-import { demoProfileFor, type DemoProfile } from "@/lib/demo/story";
+import { demoCharacterEmail, demoProfileFor, type DemoProfile } from "@/lib/demo/story";
 import { writeDemoItsaHistory } from "@/lib/demo/itsa-history";
 import { writeDemoVatHistory } from "@/lib/demo/vat-history";
 import { lockDemoReset, NotDemoCompanyError, wipeDemoCompanyData } from "@/lib/demo/wipe";
@@ -54,8 +54,10 @@ export async function findDemoPeople(companyId: string, profile: DemoProfile): P
     .where(eq(companyMemberships.companyId, companyId))
     .orderBy(asc(companyMemberships.createdAt));
   const lead = members.find((m) => m.role === "admin");
-  const second = members.find(
-    (m) => m.email.toLowerCase() === profile.second.email.toLowerCase(),
+  // The shared demo's second person has the story's address; a copy's has its own.
+  const copyEmail = demoCharacterEmail(companyId, "second");
+  const second = members.find((m) =>
+    [profile.second.email.toLowerCase(), copyEmail].includes(m.email.toLowerCase()),
   );
   const accountant = members.find((m) => m.role === "accountant");
   if (!lead || !second || !accountant) {

@@ -67,7 +67,7 @@ export function DashboardShell({
   maintenanceBanner?: string | null;
   suspendedReason?: string | null;
   /** Set in a demo company; `canReset` shows the reset button to admins. */
-  demoBanner?: { canReset: boolean } | null;
+  demoBanner?: { canReset: boolean; expiresAt?: string | null; ownCompany?: boolean } | null;
   billingBanner?: {
     tone: "info" | "warn" | "danger";
     message: string;
@@ -196,7 +196,7 @@ export function DashboardShell({
         />
         {(maintenanceBanner || suspendedReason || billingBanner || demoBanner) && (
           <div className="shrink-0 space-y-0 border-b border-border">
-            {demoBanner ? <DemoBanner canReset={demoBanner.canReset} /> : null}
+            {demoBanner ? <DemoBanner {...demoBanner} /> : null}
             {maintenanceBanner ? (
               <div className={cn("px-6 py-2 text-sm text-foreground", calloutTones.warning)}>
                 {maintenanceBanner}

@@ -162,10 +162,13 @@ export async function inviteUser(formData: FormData): Promise<ActionResult> {
           };
         }
 
-        const memberships = await listUserMemberships(existing.id);
+        // A demo copy someone explored doesn't count as belonging elsewhere.
+        const all = await listUserMemberships(existing.id);
+        const memberships = all.filter((m) => !m.isDemo);
+        const demoOnly = all.length > 0 && memberships.length === 0;
         const belongsElsewhere =
           memberships.length > 0 ||
-          (existing.companyId != null && existing.companyId !== companyId);
+          (!demoOnly && existing.companyId != null && existing.companyId !== companyId);
         const accountantOnly =
           existing.role === "accountant" &&
           memberships.every((m) => m.role === "accountant");
@@ -234,6 +237,10 @@ export async function inviteUser(formData: FormData): Promise<ActionResult> {
         await upsertMembership(userId, companyId, role);
       }
 
+      // Someone who has only explored a demo already has an account: no sign-up invitation.
+      if (existing?.clerkUserId && (await listUserMemberships(existing.id)).some((m) => m.isDemo)) {
+        return { ok: true, id: userId };
+      }
       const invited = await sendClerkInvitation(email, {
         companyId,
         invitedByUserId: localUserId,

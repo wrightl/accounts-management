@@ -10,6 +10,8 @@ export type CompanySwitcherOption = {
   companyId: string;
   companyName: string;
   logoUrl: string | null;
+  /** A demo company: labelled so it isn't mistaken for a real one. */
+  isDemo?: boolean;
 };
 
 function CompanyAvatar({
@@ -209,6 +211,11 @@ export function CompanyNavBrand({
                   <span className="min-w-0 flex-1 truncate">
                     {option.companyName}
                   </span>
+                  {option.isDemo ? (
+                    <span className="shrink-0 rounded bg-white/15 px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-wide">
+                      Demo
+                    </span>
+                  ) : null}
                   {selected ? (
                     <Check className="h-4 w-4 shrink-0 opacity-80" aria-hidden />
                   ) : null}

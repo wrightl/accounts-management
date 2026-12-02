@@ -1,5 +1,6 @@
 "use server";
 
+import { hasRealCompany } from "@/lib/demo/copy";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { getDb } from "@/db";
@@ -61,7 +62,8 @@ export async function completeOnboarding(
       error: "Platform operators cannot join a company. Use the platform portal.",
     };
   }
-  if (session.companyId) {
+  // A demo copy doesn't count: its owner still sets up their own business.
+  if (session.companyId && (await hasRealCompany(localUserId))) {
     redirect("/dashboard");
   }
 
