@@ -1,3 +1,4 @@
+import { Plus } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -8,6 +9,9 @@ import { formatGBP } from "@/lib/money";
 import { getSafeToPay } from "@/lib/safe-to-pay/queries";
 import { DisplayDate } from "@/components/date-format-provider";
 import { getDateFormat } from "@/lib/date-format.server";
+import { Callout } from "@/components/ui/callout";
+import { PageHeader } from "@/components/ui/page-header";
+import { Card, cardClasses } from "@/components/ui/card";
 
 export const metadata: Metadata = { title: "Safe to pay yourself" };
 
@@ -42,9 +46,13 @@ function Parts({ parts }: { parts: Array<{ label: string; pence: number }> }) {
   const shown = parts.filter((p) => p.pence !== 0);
   if (shown.length < 2) return null;
   return (
-    <span className="block text-xs">
-      {shown.map((p) => `${p.label}: ${formatGBP(p.pence)}`).join(" · ")}
-    </span>
+    <ul className="text-xs">
+      {shown.map((p) => (
+        <li key={p.label}>
+          {p.label}: {formatGBP(p.pence)}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -59,15 +67,14 @@ export default async function SafeToPayPage() {
   const { result, cash } = data;
 
   return (
-    <div className="max-w-3xl">
-      <h1 className="font-display text-2xl font-semibold">Safe to pay yourself</h1>
-      <p className="mt-1 text-muted">
-        How much the company could pay out in dividends today without running short of cash or
-        paying more than its profits allow.
-      </p>
+    <div>
+      <PageHeader
+        title="Safe to pay yourself"
+        description="How much the company could pay out in dividends today without running short of cash or paying more than its profits allow."
+      />
 
       {!cash.known ? (
-        <p className="mt-6 rounded-xl bg-wash px-4 py-3 text-sm">
+        <Callout className="mt-6 max-w-2xl">
           Alfa doesn&apos;t know the company&apos;s bank balance yet.{" "}
           <Link href="/transactions" className="underline">
             Import a bank statement
@@ -77,11 +84,11 @@ export default async function SafeToPayPage() {
             Settings
           </Link>
           .
-        </p>
+        </Callout>
       ) : null}
 
-      <section className="mt-6 grid gap-4 sm:grid-cols-2">
-        <div className="rounded-2xl border border-border bg-surface p-5">
+      <section className="mt-6 grid gap-4 sm:grid-cols-2 xl:max-w-5xl">
+        <Card>
           <p className="text-sm text-muted">Safe to pay today</p>
           <p className="mt-1 font-display text-4xl font-semibold tabular-nums">
             {formatGBP(result.safeNowPence)}
@@ -96,11 +103,12 @@ export default async function SafeToPayPage() {
               href={`/dividends/new?amount=${(result.safeNowPence / 100).toFixed(2)}`}
               className={`${buttonClasses("primary")} mt-4`}
             >
+              <Plus className="h-4 w-4" />
               Declare a dividend
             </Link>
           ) : null}
-        </div>
-        <div className="rounded-2xl border border-border bg-surface p-5">
+        </Card>
+        <Card>
           <p className="text-sm text-muted">By <DisplayDate value={data.until} />, if clients pay on time</p>
           <p className="mt-1 font-display text-4xl font-semibold tabular-nums">
             {formatGBP(result.safeLaterPence)}
@@ -109,7 +117,7 @@ export default async function SafeToPayPage() {
             Adds {formatGBP(result.expectedInPence)} expected in.
             {result.laterLimitedBy === "reserves" ? " Limited by profits available." : ""}
           </p>
-        </div>
+        </Card>
       </section>
 
       {data.split.length > 1 ? (
@@ -119,81 +127,91 @@ export default async function SafeToPayPage() {
         </p>
       ) : null}
 
-      <section className="mt-10">
-        <h2 className="font-display text-lg font-semibold">How it&apos;s worked out</h2>
-        <dl className="mt-3 grid grid-cols-[1fr_auto] gap-x-6 gap-y-2 text-sm">
-          <Row label="Cash at bank" pence={cash.known ? cash.cashPence : 0}>
-            {cash.known ? (
-              <span className="block text-xs">
-                {cash.source === "statement"
-                  ? <>From the latest statement balance, <DisplayDate value={cash.asOf} /></>
-                  : <>Opening cash plus transactions to <DisplayDate value={cash.asOf} /></>}
-              </span>
-            ) : null}
-          </Row>
-          {data.vatRegistered ? (
-            <Row label="VAT owed" pence={result.vatOwedPence} sign="−">
-              <Parts parts={data.vatParts} />
+      <div className="mt-10 grid gap-10 lg:grid-cols-[minmax(0,36rem)_minmax(0,28rem)] lg:items-start">
+        <section>
+          <h2 className="font-display text-lg font-semibold">How it&apos;s worked out</h2>
+          <dl className="mt-3 grid grid-cols-[1fr_auto] gap-x-6 gap-y-2 text-sm">
+            <Row label="Cash at bank" pence={cash.known ? cash.cashPence : 0}>
+              {cash.known ? (
+                <span className="block text-xs">
+                  {cash.source === "statement"
+                    ? <>From the latest statement balance, <DisplayDate value={cash.asOf} /></>
+                    : <>Opening cash plus transactions to <DisplayDate value={cash.asOf} /></>}
+                </span>
+              ) : null}
             </Row>
-          ) : null}
-          <Row label="Corporation tax" pence={result.corporationTaxPence} sign="−">
-            <Parts parts={data.taxParts} />
-          </Row>
-          <Row label="Reimbursements owed to the team" pence={result.billsDuePence} sign="−" />
-          <Row
-            label={`Buffer: ${data.bufferMonths} month${data.bufferMonths === 1 ? "" : "s"} of spending`}
-            pence={result.bufferPence}
-            sign="−"
-          >
-            <span className="block text-xs">
-              Average {formatGBP(data.monthlySpendPence)} a month over the last 3 months
-            </span>
-          </Row>
-          <Row label="Free cash" pence={result.freeCashPence} strong />
-          <Row label="Profits available to distribute" pence={result.reservesPence}>
-            <span className="block text-xs">
-              <Link href="/reserves" className="underline">
-                Tax &amp; reserves
-              </Link>
-              {data.hasOpeningBalances ? "" : " (add opening balances if you traded before Alfa)"}
-            </span>
-          </Row>
-          <Row label="Safe to pay today" pence={result.safeNowPence} strong>
-            <span className="block text-xs font-normal text-muted">The lower of the two</span>
-          </Row>
-        </dl>
+            {data.vatRegistered ? (
+              <Row label="VAT owed" pence={result.vatOwedPence} sign="−">
+                <Parts parts={data.vatParts} />
+                {data.vatCheckedWithHmrcAt ? (
+                  <span className="block text-xs">
+                    What&apos;s owed for filed returns is HMRC&apos;s figure, checked{" "}
+                    <DisplayDate value={data.vatCheckedWithHmrcAt.toISOString().slice(0, 10)} />
+                  </span>
+                ) : null}
+              </Row>
+            ) : null}
+            <Row label="Corporation tax" pence={result.corporationTaxPence} sign="−">
+              <Parts parts={data.taxParts} />
+            </Row>
+            <Row label="Reimbursements owed to the team" pence={result.billsDuePence} sign="−" />
+            <Row
+              label={`Buffer: ${data.bufferMonths} month${data.bufferMonths === 1 ? "" : "s"} of spending`}
+              pence={result.bufferPence}
+              sign="−"
+            >
+              <span className="block text-xs">
+                Average {formatGBP(data.monthlySpendPence)} a month over the last 3 months
+              </span>
+            </Row>
+            <Row label="Free cash" pence={result.freeCashPence} strong />
+            <Row label="Profits available to distribute" pence={result.reservesPence}>
+              <span className="block text-xs">
+                <Link href="/reserves" className="underline">
+                  Tax &amp; reserves
+                </Link>
+                {data.hasOpeningBalances ? "" : " (add opening balances if you traded before Alfa)"}
+              </span>
+            </Row>
+            <Row label="Safe to pay today" pence={result.safeNowPence} strong>
+              <span className="block text-xs font-normal text-muted">The lower of the two</span>
+            </Row>
+          </dl>
 
-        <h3 className="mt-8 text-sm font-medium">
-          Expected in by <DisplayDate value={data.until} />
-        </h3>
-        <dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-6 gap-y-1 text-sm">
-          {data.expectedParts.map((p) => (
-            <Row key={p.label} label={p.label} pence={p.pence} />
-          ))}
-        </dl>
+          <h3 className="mt-8 text-sm font-medium">
+            Expected in by <DisplayDate value={data.until} />
+          </h3>
+          <dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-6 gap-y-1 text-sm">
+            {data.expectedParts.map((p) => (
+              <Row key={p.label} label={p.label} pence={p.pence} />
+            ))}
+          </dl>
 
-        <p className="mt-6 text-xs text-muted">
-          An estimate to help you decide, not advice. It assumes last quarter&apos;s VAT and last
-          year&apos;s corporation tax are unpaid until their deadlines, and doesn&apos;t include
-          PAYE, supplier bills not yet in Alfa, or money the company owes directors. Check with
-          your accountant before paying a large dividend. See the{" "}
-          <Link href="/forecast" className="underline">
-            cash forecast
-          </Link>{" "}
-          for how cash moves over the next 13 weeks.
-        </p>
-      </section>
-
-      {canManage ? (
-        <section className="mt-10 rounded-2xl border border-border bg-surface p-5">
-          <h2 className="mb-4 font-display text-lg font-semibold">Assumptions</h2>
-          <SafeToPayAssumptionsForm
-            vatRegistered={data.vatRegistered}
-            vatQuarterEndMonth={data.vatQuarterEndMonth}
-            bufferMonths={data.bufferMonths}
-          />
+          <p className="mt-6 text-xs text-muted">
+            An estimate to help you decide, not advice. It assumes{" "}
+            {data.vatRegistered ? <>last quarter&apos;s VAT and </> : null}last year&apos;s
+            corporation tax {data.vatRegistered ? "are" : "is"} unpaid until{" "}
+            {data.vatRegistered ? "their deadlines" : "its deadline"}, and doesn&apos;t include
+            PAYE, supplier bills not yet in Alfa, or money the company owes directors. Check with
+            your accountant before paying a large dividend. See the{" "}
+            <Link href="/forecast" className="underline">
+              cash forecast
+            </Link>{" "}
+            for how cash moves over the next 13 weeks.
+          </p>
         </section>
-      ) : null}
+
+        {canManage ? (
+          <section className={cardClasses()}>
+            <h2 className="mb-4 font-display text-lg font-semibold">Assumptions</h2>
+            <SafeToPayAssumptionsForm
+              vatRegistered={data.vatRegistered}
+              vatQuarterEndMonth={data.vatQuarterEndMonth}
+              bufferMonths={data.bufferMonths}
+            />
+          </section>
+        ) : null}
+      </div>
     </div>
   );
 }

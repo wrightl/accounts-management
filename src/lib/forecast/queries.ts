@@ -1,4 +1,6 @@
 import "server-only";
+import { latestStoredRates } from "@/lib/document-rate";
+import { toSterlingPence } from "@/lib/currency";
 import { and, eq, gt, gte, inArray, isNotNull, lte, ne, sum } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
@@ -12,17 +14,18 @@ import {
   payments,
   recurringInvoices,
 } from "@/db/schema";
+import { rowOfCompany } from "@/lib/tenant-scope";
 import { listMilestonesReadyToBill } from "@/lib/close/checklist";
 import { clientDisplayNameSql } from "@/lib/clients/sql";
 import { creditAdjustmentsByInvoice } from "@/lib/credit-notes/adjustments";
-import { todayIsoDate } from "@/lib/dates";
+import { formatIsoDateLong, todayIsoDate } from "@/lib/dates";
 import {
   FORECAST_WEEKS,
   shiftDays,
   weekStart,
   type ForecastEvent,
 } from "@/lib/forecast/engine";
-import { invoiceAmountDuePence } from "@/lib/invoices/balance";
+import { invoiceAmountDue, settlementPence } from "@/lib/invoices/balance";
 import { addDays, addMonths, ctPaymentDueDate, daysInclusive } from "@/lib/ledger/corporation-tax";
 import { getReservesPosition } from "@/lib/ledger/queries";
 import { invoiceTotals, type LineItem } from "@/lib/money";
@@ -30,6 +33,8 @@ import { getReimbursementBalances } from "@/lib/reimbursements/queries";
 import { getVatSummary } from "@/lib/reports/queries";
 import { vatDueDate, vatQuarterFor } from "@/lib/safe-to-pay/calc";
 import { getCashAtBank } from "@/lib/safe-to-pay/queries";
+import { getStoredVatAccount } from "@/lib/hmrc/vat-account";
+import { hmrcChargesPeriod, liabilityLabel, outstandingLiabilities } from "@/lib/vat-return/hmrc-account";
 
 /** Unpaid invoices, paid on their due date (overdue ones flagged). */
 async function invoiceEvents(companyId: string, today: string): Promise<ForecastEvent[]> {
@@ -44,7 +49,7 @@ async function invoiceEvents(companyId: string, today: string): Promise<Forecast
       grossPence: invoices.grossPence,
     })
     .from(invoices)
-    .innerJoin(clients, eq(invoices.clientId, clients.id))
+    .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
     .where(and(eq(invoices.companyId, companyId), eq(invoices.status, "sent")));
   if (open.length === 0) return [];
   const ids = open.map((i) => i.id);
@@ -52,17 +57,18 @@ async function invoiceEvents(companyId: string, today: string): Promise<Forecast
     db
       .select({ invoiceId: payments.invoiceId, total: sum(payments.amountPence).mapWith(Number) })
       .from(payments)
-      .where(inArray(payments.invoiceId, ids))
+      .where(
+        and(
+          inArray(payments.invoiceId, ids),
+          rowOfCompany(payments.invoiceId, invoices, companyId),
+        ),
+      )
       .groupBy(payments.invoiceId),
-    creditAdjustmentsByInvoice(db, ids),
+    creditAdjustmentsByInvoice(db, companyId, ids),
   ]);
   const paid = new Map(paidRows.map((r) => [r.invoiceId, r.total ?? 0]));
   return open.flatMap((inv) => {
-    const balance = invoiceAmountDuePence({
-      grossPence: inv.grossPence,
-      paidPence: paid.get(inv.id) ?? 0,
-      ...credits.get(inv.id),
-    });
+    const balance = invoiceAmountDue(settlementPence(inv, paid.get(inv.id) ?? 0, credits.get(inv.id)));
     if (balance <= 0) return [];
     const date = inv.dueDate ?? today;
     return [
@@ -89,6 +95,7 @@ async function recurringEvents(
       name: recurringInvoices.name,
       clientId: recurringInvoices.clientId,
       lines: recurringInvoices.lineTemplate,
+      currency: recurringInvoices.currency,
       nextRunOn: recurringInvoices.nextRunOn,
       endsOn: recurringInvoices.endsOn,
       maxOccurrences: recurringInvoices.maxOccurrences,
@@ -102,8 +109,23 @@ async function recurringEvents(
         isNotNull(recurringInvoices.nextRunOn),
       ),
     );
+  // Template prices are in its currency; the forecast is in sterling.
+  const rates = await latestStoredRates(rows.map((r) => r.currency));
   return rows.flatMap((r) => {
-    const gross = invoiceTotals((r.lines as LineItem[]) ?? []).grossPence;
+    const rate = rates.get(r.currency);
+    if (rate == null) {
+      console.warn(
+        JSON.stringify({
+          level: "warn",
+          msg: "forecast.recurring_unpriced",
+          companyId,
+          template: r.name,
+          currency: r.currency,
+        }),
+      );
+      return [];
+    }
+    const gross = toSterlingPence(invoiceTotals((r.lines as LineItem[]) ?? []).grossPence, rate);
     if (gross <= 0) return [];
     const remaining =
       r.maxOccurrences != null ? Math.max(0, r.maxOccurrences - r.occurrenceCount) : Infinity;
@@ -126,7 +148,9 @@ async function recurringEvents(
 
 /**
  * VAT payments falling in the window: last quarter's when not yet due, and
- * this quarter's projected from the VAT so far.
+ * this quarter's projected from the VAT so far. Once Alfa has checked with
+ * HMRC, what HMRC says is still owed takes the place of the estimate for any
+ * quarter it has charged, on HMRC's due date (overdue VAT lands this week).
  */
 async function vatEvents(
   companyId: string,
@@ -137,8 +161,17 @@ async function vatEvents(
   const current = vatQuarterFor(today, firstQuarterEndMonth);
   const previous = vatQuarterFor(addDays(current.start, -1), firstQuarterEndMonth);
   const events: ForecastEvent[] = [];
+  const account = await getStoredVatAccount(companyId);
+  for (const l of account ? outstandingLiabilities(account.liabilities) : []) {
+    events.push({
+      date: l.dueDate ?? today,
+      amountPence: -l.outstandingAmountPence!,
+      kind: "vat",
+      label: `${liabilityLabel(l, formatIsoDateLong)} (owed to HMRC)`,
+    });
+  }
   const previousDue = vatDueDate(previous.end);
-  if (previousDue >= today) {
+  if (previousDue >= today && !(account && hmrcChargesPeriod(account.liabilities, previous))) {
     const vat = await getVatSummary(companyId, previous.start, previous.end);
     if (vat.netVatPence > 0) {
       events.push({ date: previousDue, amountPence: -vat.netVatPence, kind: "vat", label: "VAT return" });
@@ -291,6 +324,7 @@ export async function getForecastInputs(companyId: string, today: string = today
     events: events.filter((e) => e.date <= until),
     weeklySpendPence: spend.pence,
     spendBasis: spend.basis,
+    vatRegistered: company.vatRegistered,
     clients: clientRows.sort((a, b) => a.name.localeCompare(b.name)),
   };
 }
@@ -316,19 +350,20 @@ export async function getBroughtForwardDebtsPence(companyId: string): Promise<nu
     db
       .select({ invoiceId: payments.invoiceId, total: sum(payments.amountPence).mapWith(Number) })
       .from(payments)
-      .where(inArray(payments.invoiceId, ids))
+      .where(
+        and(
+          inArray(payments.invoiceId, ids),
+          rowOfCompany(payments.invoiceId, invoices, companyId),
+        ),
+      )
       .groupBy(payments.invoiceId),
-    creditAdjustmentsByInvoice(db, ids),
+    creditAdjustmentsByInvoice(db, companyId, ids),
   ]);
   const paid = new Map(paidRows.map((r) => [r.invoiceId, r.total ?? 0]));
   return open.reduce(
     (acc, inv) =>
       acc +
-      invoiceAmountDuePence({
-        grossPence: inv.grossPence,
-        paidPence: paid.get(inv.id) ?? 0,
-        ...credits.get(inv.id),
-      }),
+      invoiceAmountDue(settlementPence(inv, paid.get(inv.id) ?? 0, credits.get(inv.id))),
     0,
   );
 }

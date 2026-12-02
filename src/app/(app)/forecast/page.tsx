@@ -5,6 +5,8 @@ import { ForecastView } from "@/components/forecast/forecast-view";
 import { getBroughtForwardDebtsPence, getForecastInputs } from "@/lib/forecast/queries";
 import { formatGBP } from "@/lib/money";
 import { DisplayDate } from "@/components/date-format-provider";
+import { Callout } from "@/components/ui/callout";
+import { PageHeader } from "@/components/ui/page-header";
 
 export const metadata: Metadata = { title: "Cash forecast" };
 
@@ -23,22 +25,26 @@ export default async function ForecastPage() {
   const isLtd = entityType === "limited_company";
 
   return (
-    <div className="max-w-4xl">
-      <h1 className="font-display text-2xl font-semibold">Cash forecast</h1>
-      <p className="mt-1 text-muted">
-        Cash at the end of each of the next 13 weeks, from the money you&apos;re owed and the
-        bills you know about.
-      </p>
+    <div>
+      <PageHeader
+        title="Cash forecast"
+        description={
+          <>
+            Cash at the end of each of the next 13 weeks, from the money you&apos;re owed and the
+            bills you know about.
+          </>
+        }
+      />
 
       {oldDebtsPence > 0 ? (
-        <p className="mt-6 rounded-xl bg-wash px-4 py-3 text-sm">
+        <Callout className="mt-6 max-w-2xl">
           Week one includes {formatGBP(oldDebtsPence)} still owed on invoices brought forward from
           before your cutover. These may be slow to collect, so treat that week as optimistic.
-        </p>
+        </Callout>
       ) : null}
 
       {!inputs.cash.known ? (
-        <p className="mt-6 rounded-xl bg-wash px-4 py-3 text-sm">
+        <Callout className="mt-6 max-w-2xl">
           Alfa doesn&apos;t know the bank balance yet, so this starts from £0.{" "}
           <Link href="/transactions" className="underline">
             Import a bank statement
@@ -48,7 +54,7 @@ export default async function ForecastPage() {
             Settings
           </Link>
           .
-        </p>
+        </Callout>
       ) : null}
 
       <div className="mt-6">
@@ -67,18 +73,24 @@ export default async function ForecastPage() {
         <ul className="mt-2 list-disc space-y-1 pl-5">
           <li>
             Starting cash:{" "}
-            {inputs.cash.known
-              ? `${formatGBP(inputs.cash.cashPence)} ${
-                  inputs.cash.source === "statement"
-                    ? <>from the latest statement balance on <DisplayDate value={inputs.cash.asOf} /></>
-                    : <>from opening cash plus transactions to <DisplayDate value={inputs.cash.asOf} /></>
-                }`
-              : "unknown"}
+            {inputs.cash.known ? (
+              <>
+                {formatGBP(inputs.cash.cashPence)}{" "}
+                {inputs.cash.source === "statement"
+                  ? "from the latest statement balance on "
+                  : "from opening cash plus transactions to "}
+                <DisplayDate value={inputs.cash.asOf} />
+              </>
+            ) : (
+              "unknown"
+            )}
             .
           </li>
           <li>Unpaid invoices, on their due date. Overdue ones are counted in the first week.</li>
           <li>Order milestones and recurring invoices, paid after your usual payment terms.</li>
-          <li>VAT returns, with this quarter projected from the VAT so far.</li>
+          {inputs.vatRegistered ? (
+            <li>VAT returns, with this quarter projected from the VAT so far.</li>
+          ) : null}
           {isLtd ? <li>Corporation tax and dividends declared for future dates.</li> : null}
           <li>Reimbursements owed to the team, in the first week.</li>
           <li>

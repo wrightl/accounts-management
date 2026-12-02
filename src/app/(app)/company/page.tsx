@@ -42,11 +42,11 @@ export default async function CompanyPage() {
     <div>
       <SettingsPageHeader
         title="Company profile"
-        description="Registered details used for year-end, the accountant pack, and filing deadlines. Only admins can change these."
+        description="Registered details used for year end and filing deadlines, which only admins can change."
       />
 
       <div className={SETTINGS_FORM_WIDTH}>
-        <Card className="p-6">
+        <Card>
           <h2 className="font-display text-lg font-semibold">Identity</h2>
           <dl className="mt-4 grid gap-4 sm:grid-cols-2">
             <Field label="Entity type" value={entityLabel} />
@@ -63,6 +63,7 @@ export default async function CompanyPage() {
             />
             <Field label="VAT number" value={settings.vatNumber} />
             <Field label="Email" value={settings.email} />
+            <Field label="Accounts email" value={settings.accountsEmail} />
             <Field label="Financial year end" value={yearEnd} />
             <div className="sm:col-span-2">
               <Field label="Address" value={settings.addressLines} />
@@ -71,7 +72,7 @@ export default async function CompanyPage() {
         </Card>
 
         {settings.entityType === "limited_company" ? (
-          <Card id="companies-house" className="mt-6 scroll-mt-6 p-6">
+          <Card id="companies-house" className="mt-6 scroll-mt-6">
             <h2 className="font-display text-lg font-semibold">Companies House</h2>
             <p className="mt-1 text-sm text-muted">
               Directors appear on board minutes and dividend vouchers. The dates
@@ -96,7 +97,7 @@ export default async function CompanyPage() {
           </Card>
         ) : null}
 
-        <Card className="mt-6 p-6">
+        <Card className="mt-6">
           <h2 className="font-display text-lg font-semibold">
             Invoice bank details
           </h2>

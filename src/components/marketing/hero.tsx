@@ -23,10 +23,19 @@ export function MarketingHero() {
               Sign up
             </Link>
             <Link
+              href="/demo"
+              className={buttonClasses(
+                "ghost",
+                "border-white/30 bg-transparent text-white hover:border-white/60 hover:bg-white/10",
+              )}
+            >
+              Explore the demo
+            </Link>
+            <Link
               href="#product"
               className={buttonClasses(
                 "ghost",
-                "border border-white/30 text-white hover:bg-white/10",
+                "border-white/30 bg-transparent text-white hover:border-white/60 hover:bg-white/10",
               )}
             >
               See how it works

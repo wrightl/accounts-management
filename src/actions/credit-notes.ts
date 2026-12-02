@@ -1,6 +1,10 @@
 "use server";
 
 import { and, eq, sql, sum } from "drizzle-orm";
+import { storedLineTax } from "@/lib/documents/schema";
+import { isRatedTaxCode } from "@/lib/tax-codes";
+import { documentTotals, isForeignDocumentCurrency, toSterlingPence } from "@/lib/currency";
+import { documentRate } from "@/lib/document-rate";
 import { getDb, type Database } from "@/db";
 import {
   creditNoteLineItems,
@@ -10,14 +14,11 @@ import {
 } from "@/db/schema";
 import { writeAudit } from "@/lib/audit";
 import { mutate } from "@/lib/mutate";
-import { formatGBP, invoiceTotals, poundsToPence } from "@/lib/money";
-import { parseVatRate } from "@/lib/vat";
+import { formatMoney, poundsToPence } from "@/lib/money";
 import { allocateCreditNoteNumber } from "@/lib/invoices/allocate";
-import {
-  invoiceRefundDuePence,
-  isInvoiceSettled,
-} from "@/lib/invoices/balance";
-import { storedStatus } from "@/lib/invoices/status";
+import { invoiceRefundDue, isInvoiceSettled, settlementMinor } from "@/lib/invoices/balance";
+import { syncFxDifference } from "@/lib/invoices/fx-difference";
+import { storedStatus, todayIsoDate } from "@/lib/invoices/status";
 import { creditAdjustmentForInvoice } from "@/lib/credit-notes/adjustments";
 import { getCreditNoteDetail } from "@/lib/credit-notes/queries";
 import { canVoidCreditNote } from "@/lib/credit-notes/status";
@@ -27,11 +28,11 @@ import {
   parseCreditNoteInput,
   parseCreditNoteRefundInput,
 } from "@/lib/credit-notes/schema";
-import { renderCreditNotePdf } from "@/lib/invoices/pdf-v2";
-import { sendEmail } from "@/lib/email";
+import { renderCompanyCreditNotePdf } from "@/lib/pdf/templates/company-render";
+import { sendClientEmail } from "@/lib/email/client-email";
 import { resolveClientEmailSender } from "@/lib/email/resolve-client-sender";
 import { escapeHtml } from "@/lib/html";
-import { getCompanySettings } from "@/lib/settings/queries";
+import { getCompanySettings, getOrCreateCompanySettings } from "@/lib/settings/queries";
 import { FORM_FIELD_ERROR_SUMMARY } from "@/lib/validation/field-errors";
 import { getBooksLockedThrough } from "@/lib/period-lock-queries";
 import { periodLockError } from "@/lib/period-lock";
@@ -68,11 +69,13 @@ async function lockInvoice(tx: Tx, companyId: string, invoiceId: string) {
   return inv;
 }
 
-async function paidTotal(tx: Tx, invoiceId: string): Promise<number> {
+/** Paid so far on a company invoice, in the invoice's currency. */
+async function paidTotal(tx: Tx, companyId: string, invoiceId: string): Promise<number> {
   const [row] = await tx
-    .select({ total: sum(payments.amountPence).mapWith(Number) })
+    .select({ total: sum(payments.amountMinor).mapWith(Number) })
     .from(payments)
-    .where(eq(payments.invoiceId, invoiceId));
+    .innerJoin(invoices, eq(invoices.id, payments.invoiceId))
+    .where(and(eq(payments.invoiceId, invoiceId), eq(invoices.companyId, companyId)));
   return row?.total ?? 0;
 }
 
@@ -84,23 +87,26 @@ async function syncInvoiceSettlement(
   tx: Tx,
   inv: typeof invoices.$inferSelect,
 ): Promise<void> {
-  const settled = isInvoiceSettled({
-    grossPence: inv.grossPence,
-    paidPence: await paidTotal(tx, inv.id),
-    ...(await creditAdjustmentForInvoice(tx, inv.id)),
-  });
+  const settled = isInvoiceSettled(
+    settlementMinor(
+      inv,
+      await paidTotal(tx, inv.companyId, inv.id),
+      await creditAdjustmentForInvoice(tx, inv.companyId, inv.id),
+    ),
+  );
   const status = storedStatus(inv.status);
   if (settled && status === "sent") {
     await tx
       .update(invoices)
       .set({ status: "paid", paidAt: new Date() })
-      .where(eq(invoices.id, inv.id));
+      .where(and(eq(invoices.id, inv.id), eq(invoices.companyId, inv.companyId)));
   } else if (!settled && status === "paid") {
     await tx
       .update(invoices)
       .set({ status: "sent", paidAt: null })
-      .where(eq(invoices.id, inv.id));
+      .where(and(eq(invoices.id, inv.id), eq(invoices.companyId, inv.companyId)));
   }
+  await syncFxDifference(tx, inv.companyId, inv.id, todayIsoDate());
 }
 
 export async function createCreditNote(
@@ -116,6 +122,7 @@ export async function createCreditNote(
     "accounts:write",
     async ({ companyId, localUserId }) => {
       const db = getDb();
+      const company = await getOrCreateCompanySettings(companyId);
       let created: { id: string; number: string; grossPence: number };
       try {
         created = await db.transaction(async (tx) => {
@@ -135,30 +142,41 @@ export async function createCreditNote(
           );
           if (locked) throw new CreditNoteError(locked);
 
+          // Reverse VAT at the invoice's codes and rates, even if the company has
+          // since deregistered; an invoice without VAT credits without VAT.
+          const creditTax = (l: (typeof parsed.data.lines)[number]) => {
+            if (inv.vatPence > 0) return storedLineTax({ vatRegistered: true }, l);
+            if (company.vatRegistered && l.taxCode && !isRatedTaxCode(l.taxCode)) {
+              return { taxCode: l.taxCode, vatRate: 0, taxCodeNeedsReview: false as const };
+            }
+            return storedLineTax(company, { vatRate: 0 });
+          };
           let lineValues;
           try {
             lineValues = parsed.data.lines.map((l, i) => ({
               description: l.description,
               quantity: l.quantity,
               unitPricePence: poundsToPence(l.unitPricePounds),
-              // Reverse VAT at the invoice's rates; an invoice without VAT credits without VAT.
-              vatRate: inv.vatPence > 0 ? parseVatRate(l.vatRate) : 0,
+              ...creditTax(l),
               discountPercent: l.discountPercent ?? 0,
               position: i,
             }));
           } catch {
             throw new CreditNoteError("Enter a valid unit price on each line item");
           }
-          const totals = invoiceTotals(lineValues);
-          if (totals.grossPence <= 0) {
-            throw new CreditNoteError("The credit note total must be more than £0.00");
+          const totals = documentTotals(lineValues, { currency: inv.currency, fxRate: inv.fxRate });
+          if (totals.grossMinor <= 0) {
+            throw new CreditNoteError(
+              `The credit note total must be more than ${formatMoney(0, inv.currency)}`,
+            );
           }
 
-          const { creditedPence } = await creditAdjustmentForInvoice(tx, inv.id);
-          const creditable = inv.grossPence - creditedPence;
-          if (totals.grossPence > creditable) {
+          // Credit notes are in the invoice's currency.
+          const { creditedMinor } = await creditAdjustmentForInvoice(tx, companyId, inv.id);
+          const creditable = inv.grossMinor - creditedMinor;
+          if (totals.grossMinor > creditable) {
             throw new CreditNoteError(
-              `The credit note total (${formatGBP(totals.grossPence)}) is more than the ${formatGBP(creditable)} left to credit on this invoice`,
+              `The credit note total (${formatMoney(totals.grossMinor, inv.currency)}) is more than the ${formatMoney(creditable, inv.currency)} left to credit on this invoice`,
             );
           }
 
@@ -232,7 +250,7 @@ export async function voidCreditNote(id: string): Promise<ActionResult> {
           await tx
             .update(creditNotes)
             .set({ status: "void", voidedAt: new Date() })
-            .where(eq(creditNotes.id, id));
+            .where(and(eq(creditNotes.id, id), eq(creditNotes.companyId, companyId)));
           await syncInvoiceSettlement(tx, inv);
           return inv.id;
         });
@@ -264,9 +282,10 @@ export async function recordCreditNoteRefund(
   if (!parsed.ok) {
     return { ok: false, error: parsed.error, fieldErrors: parsed.fieldErrors };
   }
-  let amountPence: number;
+  // In the invoice's currency.
+  let amountMinor: number;
   try {
-    amountPence = poundsToPence(parsed.data.amountPounds);
+    amountMinor = poundsToPence(parsed.data.amountPounds);
   } catch {
     return {
       ok: false,
@@ -274,18 +293,58 @@ export async function recordCreditNoteRefund(
       fieldErrors: { amountPounds: "Enter a valid amount" },
     };
   }
-  if (amountPence <= 0) {
+  if (amountMinor <= 0) {
     return {
       ok: false,
       error: FORM_FIELD_ERROR_SUMMARY,
-      fieldErrors: { amountPounds: "Refund amount must be more than £0.00" },
+      fieldErrors: { amountPounds: "The refund must be more than 0" },
     };
+  }
+  let typedPence: number | null = null;
+  if (parsed.data.sterlingPounds) {
+    try {
+      typedPence = poundsToPence(parsed.data.sterlingPounds);
+    } catch {
+      typedPence = 0;
+    }
+    if (typedPence <= 0) {
+      return {
+        ok: false,
+        error: FORM_FIELD_ERROR_SUMMARY,
+        fieldErrors: { sterlingPounds: "Enter the amount in pounds that left your bank" },
+      };
+    }
   }
 
   return mutate(
     "accounts:write",
     async ({ companyId, localUserId }) => {
       const db = getDb();
+      // The sterling the refund cost: what the user says left the bank, else
+      // an estimate at the day's Bank of England rate (fetched before the
+      // transaction so no network call holds a lock).
+      const [target] = await db
+        .select({ currency: invoices.currency, fxRate: invoices.fxRate })
+        .from(creditNotes)
+        .innerJoin(invoices, eq(invoices.id, creditNotes.invoiceId))
+        .where(
+          and(
+            eq(creditNotes.id, id),
+            eq(creditNotes.companyId, companyId),
+            eq(invoices.companyId, companyId),
+          ),
+        )
+        .limit(1);
+      if (!target) return { ok: false, error: "Credit note not found" };
+      let amountPence = amountMinor;
+      if (isForeignDocumentCurrency(target.currency)) {
+        if (typedPence != null) {
+          amountPence = typedPence;
+        } else {
+          const rate = await documentRate(target.currency, parsed.data.refundedAt);
+          amountPence = toSterlingPence(amountMinor, rate.ok ? rate.rate.fxRate : target.fxRate);
+        }
+      }
       let invoiceId: string;
       try {
         invoiceId = await db.transaction(async (tx) => {
@@ -298,7 +357,7 @@ export async function recordCreditNoteRefund(
           if (note.status !== "issued") {
             throw new CreditNoteError("You can't refund a void credit note");
           }
-          if (note.refundedPence > 0) {
+          if (note.refundedMinor > 0) {
             throw new CreditNoteError("A refund is already recorded on this credit note");
           }
           if (parsed.data.refundedAt < note.issueDate) {
@@ -310,30 +369,37 @@ export async function recordCreditNoteRefund(
           );
           if (locked) throw new CreditNoteError(locked);
           const inv = await lockInvoice(tx, companyId, note.invoiceId);
-          const refundDue = invoiceRefundDuePence({
-            grossPence: inv.grossPence,
-            paidPence: await paidTotal(tx, inv.id),
-            ...(await creditAdjustmentForInvoice(tx, inv.id)),
-          });
-          const maxRefund = Math.min(refundDue, note.grossPence);
+          if (inv.currency !== target.currency) {
+            throw new CreditNoteError("The invoice changed while you were recording this. Try again.");
+          }
+          const refundDue = invoiceRefundDue(
+            settlementMinor(
+              inv,
+              await paidTotal(tx, companyId, inv.id),
+              await creditAdjustmentForInvoice(tx, companyId, inv.id),
+            ),
+          );
+          // In the invoice's currency.
+          const maxRefund = Math.min(refundDue, note.grossMinor);
           if (maxRefund <= 0) {
             throw new CreditNoteError(
               "Nothing is owed back to the client: the credit reduced an unpaid balance",
             );
           }
-          if (amountPence > maxRefund) {
+          if (amountMinor > maxRefund) {
             throw new CreditNoteError(
-              `The refund can't be more than the ${formatGBP(maxRefund)} owed to the client`,
+              `The refund can't be more than the ${formatMoney(maxRefund, inv.currency)} owed to the client`,
             );
           }
           await tx
             .update(creditNotes)
             .set({
               refundedPence: amountPence,
+              refundedMinor: amountMinor,
               refundedAt: parsed.data.refundedAt,
               refundReference: parsed.data.reference,
             })
-            .where(eq(creditNotes.id, id));
+            .where(and(eq(creditNotes.id, id), eq(creditNotes.companyId, companyId)));
           await syncInvoiceSettlement(tx, inv);
           return inv.id;
         });
@@ -348,7 +414,7 @@ export async function recordCreditNoteRefund(
         action: "credit_note.refund",
         entityType: "credit_note",
         entityId: id,
-        meta: { invoiceId, amountPence },
+        meta: { invoiceId, amountPence, amountMinor },
       });
       return { ok: true, id };
     },
@@ -369,22 +435,22 @@ export async function sendCreditNote(id: string): Promise<ActionResult> {
       if (!client.email) return { ok: false, error: "Client has no email address" };
 
       const company = await getCompanySettings(companyId);
-      const pdfBytes = await renderCreditNotePdf({
+      const pdfBytes = await renderCompanyCreditNotePdf(company, {
         creditNote,
         invoiceNumber: invoice.number,
         client,
         lines,
-        company,
       });
       const sender = await resolveClientEmailSender({
         companyId,
         companyName: company.name,
+        accountsEmail: company.accountsEmail,
         actorUserId: localUserId,
       });
       const number = escapeHtml(creditNote.number);
       const invoiceNumber = escapeHtml(invoice.number);
       const amount = escapeHtml(creditNote.grossFormatted);
-      await sendEmail({
+      await sendClientEmail(companyId, {
         to: client.email,
         from: sender.from,
         replyTo: sender.replyTo,
@@ -404,7 +470,7 @@ export async function sendCreditNote(id: string): Promise<ActionResult> {
       await db
         .update(creditNotes)
         .set({ sentAt: creditNote.sentAt ?? new Date() })
-        .where(eq(creditNotes.id, id));
+        .where(and(eq(creditNotes.id, id), eq(creditNotes.companyId, companyId)));
 
       await writeAudit({
         companyId,

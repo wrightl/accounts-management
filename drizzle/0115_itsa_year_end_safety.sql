@@ -1,0 +1,2 @@
+ALTER TABLE "itsa_losses" ALTER COLUMN "hmrc_loss_id" DROP NOT NULL;--> statement-breakpoint
+ALTER TABLE "itsa_annual_submissions" ADD COLUMN IF NOT EXISTS "hmrc_has_figures" boolean DEFAULT false NOT NULL;

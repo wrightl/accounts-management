@@ -1,5 +1,6 @@
 "use server";
 
+import { refuseInDemo } from "@/lib/demo/guard";
 import { redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
@@ -26,14 +27,16 @@ export async function startStripeConnectOnboarding(): Promise<ActionResult> {
   let onboardingUrl = "";
   const result = await mutate(
     "settings:manage",
-    async ({ companyId }) => {
+    async ({ session, companyId }) => {
+      const refused = refuseInDemo(session);
+      if (refused) return refused;
       const company = await getOrCreateCompanySettings(companyId);
       const stripe = getStripe();
       let accountId = company.stripeConnectAccountId;
       if (!accountId) {
         const account = await stripe.v2.core.accounts.create({
           display_name: company.name,
-          contact_email: company.email ?? undefined,
+          contact_email: company.accountsEmail ?? company.email ?? undefined,
           dashboard: "full",
           identity: { country: "gb" },
           configuration: {

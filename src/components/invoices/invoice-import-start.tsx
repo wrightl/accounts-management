@@ -1,5 +1,6 @@
 "use client";
 
+import { Upload } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import {
@@ -14,7 +15,9 @@ import {
   type ColumnMapping,
   type ImportDateFormat,
   type ImportField,
+  suggestMapping,
 } from "@/lib/invoices/import/fields";
+import { IMPORT_SOURCE_LABELS, type ImportSource } from "@/lib/imports/sources";
 
 export function InvoiceImportStart() {
   const router = useRouter();
@@ -24,6 +27,8 @@ export function InvoiceImportStart() {
   const [rowCount, setRowCount] = useState(0);
   const [mapping, setMapping] = useState<ColumnMapping>({});
   const [dateFormat, setDateFormat] = useState<ImportDateFormat>("dmy");
+  const [source, setSource] = useState<ImportSource | null>(null);
+  const [detected, setDetected] = useState<ImportSource | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   function inspect(selected: File | undefined) {
@@ -41,6 +46,10 @@ export function InvoiceImportStart() {
       }
       setHeaders(result.headers);
       setMapping(result.mapping);
+      setSource(result.source);
+      setDetected(result.source);
+      // Xero and QuickBooks UK both write dates day first.
+      if (result.source) setDateFormat("dmy");
       setRowCount(result.rowCount);
     });
   }
@@ -85,6 +94,32 @@ export function InvoiceImportStart() {
 
       {headers ? (
         <>
+          <div>
+            <Label htmlFor="import-source">This file came from</Label>
+            <Select
+              id="import-source"
+              value={source ?? "other"}
+              onChange={(e) => {
+                const next = e.target.value === "other" ? null : (e.target.value as ImportSource);
+                setSource(next);
+                setMapping(suggestMapping(headers, next));
+              }}
+            >
+              {(Object.keys(IMPORT_SOURCE_LABELS) as ImportSource[]).map((s) => (
+                <option key={s} value={s}>
+                  {IMPORT_SOURCE_LABELS[s]}
+                </option>
+              ))}
+              <option value="other">Another system or a spreadsheet</option>
+            </Select>
+            {detected ? (
+              <p className="mt-1 text-sm text-muted">
+                This looks like a {IMPORT_SOURCE_LABELS[detected]} export, so its columns and VAT codes
+                are matched for you. Check them below.
+              </p>
+            ) : null}
+          </div>
+
           <div>
             <Label htmlFor="date-format">Dates in this file are written as</Label>
             <Select
@@ -132,6 +167,7 @@ export function InvoiceImportStart() {
           </div>
 
           <Button type="button" disabled={pending} onClick={stage}>
+            <Upload className="h-4 w-4" />
             {pending ? "Reading…" : "Review invoices"}
           </Button>
         </>

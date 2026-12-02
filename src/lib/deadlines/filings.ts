@@ -5,6 +5,8 @@ import { deadlineFilings } from "@/db/schema";
 import { todayIsoDate } from "@/lib/dates";
 import { isDeadlineKind } from "@/lib/deadlines/calc";
 import type { ActionResult } from "@/actions/result";
+import { getStoredItsa } from "@/lib/hmrc/itsa";
+import { getStoredVatObligations } from "@/lib/hmrc/vat-obligations";
 
 /** Why a deadline reference is invalid, or null when it is fine. */
 export function deadlineRefError(kind: string, dueDate: string): string | null {
@@ -33,6 +35,20 @@ export async function setDeadlineDone(
       .values({ companyId, kind, dueDate, filedOn: todayIsoDate(), filedByUserId: localUserId })
       .onConflictDoNothing();
   } else {
+    if (kind === "vat_return") {
+      // HMRC's own record wins: a return it has received can't go back on the list.
+      const stored = await getStoredVatObligations(companyId);
+      if (stored?.obligations.some((o) => o.dueDate === dueDate && o.status === "fulfilled")) {
+        return { ok: false, error: "HMRC has received this VAT return, so it stays done." };
+      }
+    }
+    if (kind === "itsa_quarterly" || kind === "self_assessment") {
+      const stored = await getStoredItsa(companyId);
+      const want = kind === "itsa_quarterly" ? "quarterly" : "final_declaration";
+      if (stored?.obligations.some((o) => o.kind === want && o.dueDate === dueDate && o.status === "fulfilled")) {
+        return { ok: false, error: "HMRC has received this, so it stays done." };
+      }
+    }
     await db
       .delete(deadlineFilings)
       .where(

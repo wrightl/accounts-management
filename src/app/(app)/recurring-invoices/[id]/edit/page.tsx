@@ -1,13 +1,12 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { guardTenantPage } from "@/lib/auth";
 import { listClients } from "@/lib/clients/queries";
 import { getRecurringInvoiceDetail } from "@/lib/invoices/recurring-queries";
 import { RecurringInvoiceForm } from "@/components/recurring-invoices/recurring-form";
-import { buttonClasses } from "@/components/ui/button";
 import { penceToPounds } from "@/lib/money";
 import { getOrCreateCompanySettings } from "@/lib/settings/queries";
 import { defaultLineVatRate } from "@/lib/vat";
+import { PageHeader } from "@/components/ui/page-header";
 
 export default async function EditRecurringInvoicePage({
   params,
@@ -28,15 +27,12 @@ export default async function EditRecurringInvoicePage({
 
   return (
     <div>
-      <div className="mb-6">
-        <Link
-          href={`/recurring-invoices/${id}`}
-          className={buttonClasses("ghost")}
-        >
-          ← {template.name}
-        </Link>
-      </div>
-      <h1 className="mb-6 font-display text-2xl font-semibold">Edit schedule</h1>
+      <PageHeader
+        backHref={`/recurring-invoices/${id}`}
+        backLabel={template.name}
+        title="Edit schedule"
+        className="mb-6"
+      />
       <RecurringInvoiceForm
         mode="edit"
         clients={clients}
@@ -45,6 +41,7 @@ export default async function EditRecurringInvoicePage({
           name: template.name,
           clientId: template.clientId,
           notes: template.notes,
+          currency: template.currency,
           dayOfMonth: template.dayOfMonth,
           onGenerate: template.onGenerate,
           endsOn: template.endsOn,
@@ -58,6 +55,7 @@ export default async function EditRecurringInvoicePage({
           discountPercent: l.discountPercent ? String(l.discountPercent) : "",
           unitPricePounds: String(penceToPounds(l.unitPricePence)),
           vatRate: l.vatRate ?? 0,
+          taxCode: l.taxCode,
         }))}
         vatRegistered={company.vatRegistered}
         defaultVatRate={defaultLineVatRate(company)}

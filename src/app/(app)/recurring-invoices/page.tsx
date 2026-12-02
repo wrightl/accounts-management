@@ -1,20 +1,29 @@
 import Link from 'next/link';
+import { Plus } from 'lucide-react';
 import { guardTenantPage, hasPermission } from '@/lib/auth';
 import { can } from '@/lib/roles';
 import { QueryCell, QueryHeaderCell } from '@/components/queries/query-cells';
 import { recordQueriesFor } from '@/lib/queries/queries';
-import { listRecurringInvoices } from '@/lib/invoices/recurring-queries';
+import { listRecurringInvoicePage } from '@/lib/invoices/recurring-queries';
+import { ListPagination } from '@/components/ui/list-pagination';
+import { listPageHref, parseListPaging } from '@/lib/list-paging';
 import { buttonClasses } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Table, THead, TBody, TR, TH, TD } from '@/components/ui/table';
 import { DisplayDate } from '@/components/date-format-provider';
+import { PageHeader } from '@/components/ui/page-header';
 
-export default async function RecurringInvoicesPage() {
+export default async function RecurringInvoicesPage({
+    searchParams,
+}: {
+    searchParams: Promise<Record<string, string | undefined>>;
+}) {
     const { companyId, role } = await guardTenantPage('records:read');
     const canWrite = await hasPermission('accounts:write');
     const canRaiseQuery = can(role, 'queries:raise');
+    const sp = await searchParams;
 
-    const rows = await listRecurringInvoices(companyId);
+    const { rows, ...paging } = await listRecurringInvoicePage(companyId, parseListPaging(sp));
     const queries = await recordQueriesFor(
         role,
         companyId,
@@ -25,25 +34,26 @@ export default async function RecurringInvoicesPage() {
 
     return (
         <div>
-            <div className="flex items-center justify-between gap-4">
-                <div>
-                    <h1 className="font-display text-2xl font-semibold">
-                        Recurring
-                    </h1>
-                    <p className="mt-1 text-muted">
+            <PageHeader
+                title="Recurring"
+                description={
+                    <>
                         Monthly retainers and schedules that create invoices
                         automatically.
-                    </p>
-                </div>
-                {canWrite && (
-                    <Link
-                        href="/recurring-invoices/new"
-                        className={buttonClasses('primary')}
-                    >
-                        New schedule
-                    </Link>
-                )}
-            </div>
+                    </>
+                }
+                actions={
+                    canWrite ? (
+                        <Link
+                            href="/recurring-invoices/new"
+                            className={buttonClasses('primary')}
+                        >
+                            <Plus className="h-4 w-4" />
+                            Create schedule
+                        </Link>
+                    ) : null
+                }
+            />
 
             <div className="mt-6">
                 {rows.length === 0 ? (
@@ -51,7 +61,8 @@ export default async function RecurringInvoicesPage() {
                         title="No recurring schedules yet"
                         description="Set up a monthly retainer so invoices create themselves on schedule."
                         actionHref={canWrite ? '/recurring-invoices/new' : undefined}
-                        actionLabel={canWrite ? 'New schedule' : undefined}
+                        actionLabel={canWrite ? 'Create schedule' : undefined}
+                        actionIcon={<Plus className="h-4 w-4" />}
                     />
                 ) : (
                     <Table>
@@ -115,6 +126,10 @@ export default async function RecurringInvoicesPage() {
                         </TBody>
                     </Table>
                 )}
+                <ListPagination
+                    {...paging}
+                    href={(to) => listPageHref('/recurring-invoices', sp, to)}
+                />
             </div>
         </div>
     );

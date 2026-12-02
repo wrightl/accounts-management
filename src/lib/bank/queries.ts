@@ -33,11 +33,13 @@ import {
 } from '@/lib/bank/list-params';
 import type { SortDir } from '@/lib/table-sort';
 import { getDb } from '@/db';
+import { matchOfCompany } from '@/lib/bank/match-scope';
 import {
     bankAccounts,
     bankTransactionLabels,
     bankTransactions,
     clients,
+    companies,
     expenses,
     invoices,
     payments,
@@ -45,6 +47,7 @@ import {
     reimbursements,
     users,
 } from '@/db/schema';
+import { rowOfCompany } from '@/lib/tenant-scope';
 import { formatGBP } from '@/lib/money';
 import { labelsForBankTransactions, type RowLabel } from '@/lib/labels/queries';
 import { payReimbursementRun } from '@/lib/reimbursements/pay';
@@ -58,6 +61,9 @@ import {
 import { resolveIncomeCategory } from '@/lib/bank/income-category-catalog';
 import {
     pickBestMatch,
+    canSettleInvoiceBalance,
+    receiptFitsInvoice,
+    MIN_SUGGEST_SCORE,
     scoreBankTxForInvoice,
     type MatchScoreBreakdown,
 } from '@/lib/bank/match';
@@ -81,10 +87,16 @@ import { paymentCountsInAccounts } from '@/lib/invoices/accounts-scope';
 import { periodLockError } from '@/lib/period-lock';
 import { getBooksLockedThrough } from '@/lib/period-lock-queries';
 import {
-    invoiceAmountDuePence,
-    invoiceBalancePence,
+    invoiceAmountDue,
+    invoiceBalance,
     isInvoiceSettled,
+    settlementMinor,
+    settlementPence,
 } from '@/lib/invoices/balance';
+import { syncFxDifference } from '@/lib/invoices/fx-difference';
+import { isForeignDocumentCurrency, toSterlingPence } from '@/lib/currency';
+import { documentRate } from '@/lib/document-rate';
+import { gbpAmountBand } from '@/lib/bank/fx';
 import {
     resolveBankDisplayName,
     type BankProviderId,
@@ -204,6 +216,7 @@ export async function importBankRows(
                             eq(bankTransactions.bankAccountId, accountId),
                             eq(bankTransactions.externalId, row.externalId),
                             isNull(bankTransactions.spendingCategory),
+                            rowOfCompany(bankTransactions.bankAccountId, bankAccounts, companyId),
                         ),
                     );
                 continue;
@@ -227,6 +240,7 @@ export type BankTransactionListItem = {
     bankAccountName: string;
     tags: string[];
     notes: string | null;
+    noteSharedWithAccountant: boolean;
     labels: RowLabel[];
     amountFormatted: string;
     matchId: string | null;
@@ -368,20 +382,29 @@ export function bankListWhere(
     return conditions.length ? and(...conditions) : undefined;
 }
 
+/** Paid so far on a company invoice, in the invoice's currency. */
 async function paidTotalForInvoice(
     db: ReturnType<typeof getDb>,
+    companyId: string,
     invoiceId: string,
 ) {
     const [row] = await db
-        .select({ total: sum(payments.amountPence).mapWith(Number) })
+        .select({ total: sum(payments.amountMinor).mapWith(Number) })
         .from(payments)
-        .where(eq(payments.invoiceId, invoiceId));
+        .innerJoin(invoices, eq(invoices.id, payments.invoiceId))
+        .where(
+            and(
+                eq(payments.invoiceId, invoiceId),
+                eq(invoices.companyId, companyId),
+            ),
+        );
     return row?.total ?? 0;
 }
 
 /** Link each match to the record it settles (invoice, expense or reimbursement run). */
 async function buildMatchHrefs(
     db: ReturnType<typeof getDb>,
+    companyId: string,
     matches: (typeof reconciliationMatches.$inferSelect)[],
 ): Promise<Map<string, string>> {
     const paymentIds = matches
@@ -392,7 +415,12 @@ async function buildMatchHrefs(
         const rows = await db
             .select({ id: payments.id, invoiceId: payments.invoiceId })
             .from(payments)
-            .where(inArray(payments.id, paymentIds));
+            .where(
+                and(
+                    inArray(payments.id, paymentIds),
+                    rowOfCompany(payments.invoiceId, invoices, companyId),
+                ),
+            );
         for (const row of rows) invoiceByPayment.set(row.id, row.invoiceId);
     }
 
@@ -414,6 +442,7 @@ async function buildMatchHrefs(
 
 async function buildMatchLabels(
     db: ReturnType<typeof getDb>,
+    companyId: string,
     matches: (typeof reconciliationMatches.$inferSelect)[],
 ): Promise<Map<string, string>> {
     const labels = new Map<string, string>();
@@ -439,9 +468,14 @@ async function buildMatchLabels(
                 companyName: clients.companyName,
             })
             .from(payments)
-            .innerJoin(invoices, eq(payments.invoiceId, invoices.id))
-            .innerJoin(clients, eq(invoices.clientId, clients.id))
-            .where(inArray(payments.id, paymentIds));
+            .innerJoin(invoices, and(eq(payments.invoiceId, invoices.id), eq(invoices.companyId, companyId)))
+            .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
+            .where(
+                and(
+                    inArray(payments.id, paymentIds),
+                    rowOfCompany(payments.invoiceId, invoices, companyId),
+                ),
+            );
         for (const row of rows) {
             labels.set(
                 row.paymentId,
@@ -459,7 +493,7 @@ async function buildMatchLabels(
                 companyName: clients.companyName,
             })
             .from(invoices)
-            .innerJoin(clients, eq(invoices.clientId, clients.id))
+            .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
             .where(inArray(invoices.id, invoiceIds));
         for (const row of rows) {
             labels.set(
@@ -519,7 +553,10 @@ async function buildMatchLabels(
         } else if (
             match.matchType === 'other_income' ||
             match.matchType === 'transfer' ||
-            match.matchType === 'tax_or_loan'
+            match.matchType === 'tax_or_loan' ||
+            match.matchType === 'drawings' ||
+            match.matchType === 'money_put_in' ||
+            match.matchType === 'salary'
         ) {
             matchLabels.set(match.id, creditExplainLabel(match));
         }
@@ -712,9 +749,12 @@ export async function listBankTransactions(
         .select()
         .from(reconciliationMatches)
         .where(
-            inArray(
-                reconciliationMatches.bankTransactionId,
-                pageTx.map((tx) => tx.id),
+            and(
+                inArray(
+                    reconciliationMatches.bankTransactionId,
+                    pageTx.map((tx) => tx.id),
+                ),
+                matchOfCompany(companyId),
             ),
         );
     // Unconfirmed suggestions are the team's unfinished work.
@@ -733,9 +773,9 @@ export async function listBankTransactions(
     }
 
     const [labelByMatchId, hrefByMatchId, labelsByTx, hiddenMatches] = await Promise.all([
-        buildMatchLabels(db, matches),
-        buildMatchHrefs(db, matches),
-        labelsForBankTransactions(pageTx.map((tx) => tx.id)),
+        buildMatchLabels(db, companyId, matches),
+        buildMatchHrefs(db, companyId, matches),
+        labelsForBankTransactions(companyId, pageTx.map((tx) => tx.id)),
         inPack ? matchesOutsidePack(db, companyId, matches) : new Set<string>(),
     ]);
 
@@ -763,6 +803,7 @@ export async function listBankTransactions(
             bankAccountName: accountNameById.get(tx.bankAccountId) ?? '',
             tags: tx.tags ?? [],
             notes: tx.notes,
+            noteSharedWithAccountant: tx.noteSharedWithAccountant,
             labels: labelsByTx.get(tx.id) ?? [],
             amountFormatted: formatGBP(tx.amountPence),
             matchId: match?.id ?? null,
@@ -862,11 +903,14 @@ async function loadOpenInvoiceBalances(
             companyName: clients.companyName,
         })
         .from(invoices)
-        .innerJoin(clients, eq(invoices.clientId, clients.id))
+        .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
         .where(
             and(
                 eq(invoices.companyId, companyId),
                 or(eq(invoices.status, 'sent'), eq(invoices.status, 'overdue')),
+                // Matched on exact sterling, which a foreign invoice's receipt
+                // never is; those are linked from the invoice instead.
+                eq(invoices.currency, 'GBP'),
             ),
         );
     if (rows.length === 0) return [];
@@ -879,18 +923,19 @@ async function loadOpenInvoiceBalances(
                 total: sum(payments.amountPence).mapWith(Number),
             })
             .from(payments)
-            .where(inArray(payments.invoiceId, ids))
+            .where(
+                and(
+                    inArray(payments.invoiceId, ids),
+                    rowOfCompany(payments.invoiceId, invoices, companyId),
+                ),
+            )
             .groupBy(payments.invoiceId),
-        creditAdjustmentsByInvoice(db, ids),
+        creditAdjustmentsByInvoice(db, companyId, ids),
     ]);
     const paid = new Map(paidRows.map((r) => [r.invoiceId, r.total ?? 0]));
     return rows.map((inv) => ({
         ...inv,
-        balancePence: invoiceAmountDuePence({
-            grossPence: inv.grossPence,
-            paidPence: paid.get(inv.id) ?? 0,
-            ...credits.get(inv.id),
-        }),
+        balancePence: invoiceAmountDue(settlementPence(inv, paid.get(inv.id) ?? 0, credits.get(inv.id))),
     }));
 }
 
@@ -914,7 +959,7 @@ async function findIncomingMatch(
         })
         .from(payments)
         .innerJoin(invoices, eq(payments.invoiceId, invoices.id))
-        .innerJoin(clients, eq(invoices.clientId, clients.id))
+        .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
         .where(
             and(
                 eq(invoices.companyId, companyId),
@@ -1025,6 +1070,7 @@ async function findIncomingMatch(
             invoiceId: inv.invoiceId,
             breakdown: invoiceMatch.breakdown,
             score: invoiceMatch.breakdown.total,
+            note: null as string | null,
             target: {
                 kind: 'invoice_payment' as const,
                 invoiceNumber: inv.invoiceNumberDisplay,
@@ -1034,7 +1080,80 @@ async function findIncomingMatch(
         };
     }
 
-    return null;
+    if (paymentMatch) return null;
+    return findOverpaidInvoiceMatch(tx, openInvoices);
+}
+
+/**
+ * Strong evidence needed before suggesting an invoice whose balance isn't the
+ * exact amount: the reference names the invoice or the payer is the client.
+ */
+const NEAR_AMOUNT_EVIDENCE = 80;
+
+/**
+ * An open invoice this credit slightly overpays (see canSettleInvoiceBalance).
+ * Amount alone isn't evidence here, so the reference or payer must match too.
+ */
+function findOverpaidInvoiceMatch(
+    tx: typeof bankTransactions.$inferSelect,
+    openInvoices: Awaited<ReturnType<typeof loadOpenInvoiceBalances>>,
+) {
+    const txLike = txLikeFromRow(tx);
+    let best: {
+        inv: (typeof openInvoices)[number];
+        breakdown: MatchScoreBreakdown;
+    } | null = null;
+    for (const inv of openInvoices) {
+        if (inv.balancePence <= 0 || tx.amountPence <= inv.balancePence) continue;
+        if (!canSettleInvoiceBalance(tx.amountPence, inv.balancePence)) continue;
+        const breakdown = scoreBankTxForInvoice(
+            txLike,
+            {
+                id: inv.id,
+                number: inv.number,
+                name: inv.clientName,
+                companyName: inv.companyName,
+                balancePence: inv.balancePence,
+                dueDate: inv.dueDate,
+                issueDate: inv.issueDate,
+                oldDebt: inv.source === 'import',
+            },
+            inv.dueDate ?? inv.issueDate ?? tx.bookedAt,
+        );
+        if (breakdown.total < MIN_SUGGEST_SCORE) continue;
+        if (
+            breakdown.invoiceRefScore < NEAR_AMOUNT_EVIDENCE &&
+            breakdown.counterpartyScore < NEAR_AMOUNT_EVIDENCE
+        ) {
+            continue;
+        }
+        if (!best || breakdown.total > best.breakdown.total) {
+            best = { inv, breakdown };
+        }
+    }
+    if (!best) return null;
+    const { inv, breakdown } = best;
+    return {
+        kind: 'invoice' as const,
+        invoiceId: inv.id,
+        breakdown,
+        score: breakdown.total,
+        note: overpaymentNote(tx.amountPence, inv.balancePence),
+        target: {
+            kind: 'invoice_payment' as const,
+            invoiceNumber: inv.number,
+            clientName: clientDisplayName({
+                name: inv.clientName,
+                companyName: inv.companyName,
+            }),
+            invoiceId: inv.id,
+        },
+    };
+}
+
+/** Explains a suggestion whose bank credit is more than the invoice balance. */
+export function overpaymentNote(receivedPence: number, balancePence: number): string {
+    return `${formatGBP(receivedPence - balancePence)} more than the ${formatGBP(balancePence)} still owed. The extra will show as a refund due to the client.`;
 }
 
 /**
@@ -1084,7 +1203,10 @@ export async function suggestMatches(
                     .select()
                     .from(reconciliationMatches)
                     .where(
-                        eq(reconciliationMatches.paymentId, incoming.paymentId),
+                        and(
+                            eq(reconciliationMatches.paymentId, incoming.paymentId),
+                            matchOfCompany(companyId),
+                        ),
                     )
                     .limit(1);
                 if (existing[0]) continue;
@@ -1114,7 +1236,10 @@ export async function suggestMatches(
                     .select()
                     .from(reconciliationMatches)
                     .where(
-                        eq(reconciliationMatches.invoiceId, incoming.invoiceId),
+                        and(
+                            eq(reconciliationMatches.invoiceId, incoming.invoiceId),
+                            matchOfCompany(companyId),
+                        ),
                     )
                     .limit(1);
                 if (existing[0]) continue;
@@ -1126,6 +1251,7 @@ export async function suggestMatches(
                         matchType: 'invoice_payment',
                         invoiceId: incoming.invoiceId,
                         confirmed: false,
+                        note: incoming.note,
                     })
                     .returning();
 
@@ -1135,7 +1261,7 @@ export async function suggestMatches(
                     matchType: 'invoice_payment',
                     score: incoming.score,
                     breakdown: incoming.breakdown,
-                    note: null,
+                    note: incoming.note,
                     tx: toSuggestedTx(tx),
                     target: incoming.target,
                 });
@@ -1214,9 +1340,12 @@ export async function suggestMatches(
                     .select()
                     .from(reconciliationMatches)
                     .where(
-                        eq(
-                            reconciliationMatches.reimbursementId,
-                            reimbMatch.candidate.id,
+                        and(
+                            eq(
+                                reconciliationMatches.reimbursementId,
+                                reimbMatch.candidate.id,
+                            ),
+                            matchOfCompany(companyId),
                         ),
                     )
                     .limit(1);
@@ -1333,14 +1462,18 @@ async function createPaymentFromBankMatch(
         );
     }
 
-    const alreadyPaid = await paidTotalForInvoice(tx, inv.id);
-    const credits = await creditAdjustmentForInvoice(tx, inv.id);
-    const remaining = invoiceBalancePence({
-        grossPence: inv.grossPence,
-        paidPence: alreadyPaid,
-        ...credits,
-    });
-    if (bankTx.amountPence > remaining) {
+    if (isForeignDocumentCurrency(inv.currency)) {
+        // The bank line is in pounds; record it from the invoice, giving both amounts.
+        throw new ReconciliationError(
+            `Invoice ${inv.number} is in ${inv.currency}. Record this payment from the invoice instead.`,
+        );
+    }
+
+    const alreadyPaid = await paidTotalForInvoice(tx, companyId, inv.id);
+    const credits = await creditAdjustmentForInvoice(tx, companyId, inv.id);
+    const remaining = invoiceBalance(settlementMinor(inv, alreadyPaid, credits));
+    // A receipt slightly over the balance is accepted; the extra becomes a refund due.
+    if (remaining <= 0 || !canSettleInvoiceBalance(bankTx.amountPence, remaining)) {
         throw new ReconciliationError(
             `Payment exceeds remaining balance of ${formatGBP(remaining)}`,
         );
@@ -1352,6 +1485,8 @@ async function createPaymentFromBankMatch(
         .values({
             invoiceId: inv.id,
             amountPence: bankTx.amountPence,
+            // Sterling invoice (checked above), so the two amounts are equal.
+            amountMinor: bankTx.amountPence,
             method: 'bank_transfer',
             reference: bankTx.reference,
             receivedAt,
@@ -1359,7 +1494,7 @@ async function createPaymentFromBankMatch(
         .returning({ id: payments.id });
 
     const paidTotal = alreadyPaid + bankTx.amountPence;
-    if (isInvoiceSettled({ grossPence: inv.grossPence, paidPence: paidTotal, ...credits })) {
+    if (isInvoiceSettled(settlementMinor(inv, paidTotal, credits))) {
         await tx
             .update(invoices)
             .set({ status: 'paid', paidAt: receivedAt })
@@ -1367,6 +1502,7 @@ async function createPaymentFromBankMatch(
                 and(eq(invoices.id, inv.id), eq(invoices.companyId, companyId)),
             );
     }
+    await syncFxDifference(tx, companyId, inv.id, bankTx.bookedAt);
 
     return payment.id;
 }
@@ -1407,7 +1543,12 @@ async function assertBankRowOpen(
     const [row] = await db
         .select({ bookedAt: bankTransactions.bookedAt })
         .from(bankTransactions)
-        .where(eq(bankTransactions.id, bankTransactionId))
+        .where(
+            and(
+                eq(bankTransactions.id, bankTransactionId),
+                rowOfCompany(bankTransactions.bankAccountId, bankAccounts, companyId),
+            ),
+        )
         .limit(1);
     const locked = periodLockError(
         await getBooksLockedThrough(companyId, db),
@@ -1432,7 +1573,12 @@ export async function confirmMatch(companyId: string, matchId: string) {
             const [bankTx] = await tx
                 .select()
                 .from(bankTransactions)
-                .where(eq(bankTransactions.id, match.bankTransactionId))
+                .where(
+                    and(
+                        eq(bankTransactions.id, match.bankTransactionId),
+                        rowOfCompany(bankTransactions.bankAccountId, bankAccounts, companyId),
+                    ),
+                )
                 .limit(1);
             if (!bankTx)
                 throw new ReconciliationError('Bank transaction not found');
@@ -1446,7 +1592,7 @@ export async function confirmMatch(companyId: string, matchId: string) {
             await tx
                 .update(reconciliationMatches)
                 .set({ paymentId, confirmed: true })
-                .where(eq(reconciliationMatches.id, matchId));
+                .where(and(eq(reconciliationMatches.id, matchId), matchOfCompany(companyId)));
         } else if (
             match.matchType === 'reimbursement' &&
             match.reimbursementId
@@ -1454,7 +1600,12 @@ export async function confirmMatch(companyId: string, matchId: string) {
             const [bankTx] = await tx
                 .select()
                 .from(bankTransactions)
-                .where(eq(bankTransactions.id, match.bankTransactionId))
+                .where(
+                    and(
+                        eq(bankTransactions.id, match.bankTransactionId),
+                        rowOfCompany(bankTransactions.bankAccountId, bankAccounts, companyId),
+                    ),
+                )
                 .limit(1);
             if (!bankTx)
                 throw new ReconciliationError('Bank transaction not found');
@@ -1469,7 +1620,7 @@ export async function confirmMatch(companyId: string, matchId: string) {
             await tx
                 .update(reconciliationMatches)
                 .set({ confirmed: true })
-                .where(eq(reconciliationMatches.id, matchId));
+                .where(and(eq(reconciliationMatches.id, matchId), matchOfCompany(companyId)));
         } else if (match.matchType === 'expense' && match.expenseId) {
             const [expense] = await tx
                 .select()
@@ -1484,7 +1635,12 @@ export async function confirmMatch(companyId: string, matchId: string) {
             const [bankTx] = await tx
                 .select({ amountPence: bankTransactions.amountPence })
                 .from(bankTransactions)
-                .where(eq(bankTransactions.id, match.bankTransactionId))
+                .where(
+                    and(
+                        eq(bankTransactions.id, match.bankTransactionId),
+                        rowOfCompany(bankTransactions.bankAccountId, bankAccounts, companyId),
+                    ),
+                )
                 .limit(1);
             if (!expense || !bankTx)
                 throw new ReconciliationError('Match not found');
@@ -1507,12 +1663,12 @@ export async function confirmMatch(companyId: string, matchId: string) {
             await tx
                 .update(reconciliationMatches)
                 .set({ confirmed: true })
-                .where(eq(reconciliationMatches.id, matchId));
+                .where(and(eq(reconciliationMatches.id, matchId), matchOfCompany(companyId)));
         } else {
             await tx
                 .update(reconciliationMatches)
                 .set({ confirmed: true })
-                .where(eq(reconciliationMatches.id, matchId));
+                .where(and(eq(reconciliationMatches.id, matchId), matchOfCompany(companyId)));
         }
     });
 }
@@ -1536,6 +1692,7 @@ export async function dismissMatch(companyId: string, matchId: string) {
             and(
                 eq(reconciliationMatches.id, matchId),
                 eq(reconciliationMatches.confirmed, false),
+                matchOfCompany(companyId),
             ),
         );
 }
@@ -1556,13 +1713,55 @@ const CREDIT_EXPLAIN_TYPES: readonly CreditExplainType[] = [
     'tax_or_loan',
 ];
 
-async function getBankTransactionForCompany(
+/** Explain an unmatched incoming credit (other income, transfer, tax/loan). */
+export async function explainBankCredit(
     companyId: string,
     transactionId: string,
+    input: CreditExplainInput,
+): Promise<{ matchId: string }> {
+    const { matchIds } = await explainBankCredits(companyId, [transactionId], input);
+    return { matchId: matchIds[0] };
+}
+
+/**
+ * This company's bank transactions among `ids`, as a query to use inside
+ * another statement. reconciliation_matches has no company_id, so each query on
+ * it scopes itself through this rather than relying on an earlier read.
+ */
+function transactionIdsOfCompany(
+    db: Pick<ReturnType<typeof getDb>, 'select'>,
+    companyId: string,
+    ids: string[],
 ) {
+    return db
+        .select({ id: bankTransactions.id })
+        .from(bankTransactions)
+        .innerJoin(bankAccounts, eq(bankTransactions.bankAccountId, bankAccounts.id))
+        .where(and(inArray(bankTransactions.id, ids), eq(bankAccounts.companyId, companyId)));
+}
+
+/**
+ * Give several incoming credits the same explanation. All or nothing: if any
+ * row can't be explained, none are.
+ */
+export async function explainBankCredits(
+    companyId: string,
+    transactionIds: string[],
+    input: CreditExplainInput,
+): Promise<{ matchIds: string[] }> {
+    const ids = [...new Set(transactionIds)];
+    if (ids.length === 0) throw new ReconciliationError('Select some transactions');
+    const single = ids.length === 1;
+    const some = (count: number, what: string) =>
+        `${count} of the selected transactions ${what}`;
+
     const db = getDb();
-    const [row] = await db
-        .select({ tx: bankTransactions })
+    const rows = await db
+        .select({
+            id: bankTransactions.id,
+            amountPence: bankTransactions.amountPence,
+            bookedAt: bankTransactions.bookedAt,
+        })
         .from(bankTransactions)
         .innerJoin(
             bankAccounts,
@@ -1570,26 +1769,25 @@ async function getBankTransactionForCompany(
         )
         .where(
             and(
-                eq(bankTransactions.id, transactionId),
+                inArray(bankTransactions.id, ids),
                 eq(bankAccounts.companyId, companyId),
             ),
-        )
-        .limit(1);
-    return row?.tx ?? null;
-}
-
-/** Explain an unmatched incoming credit (other income, transfer, tax/loan). */
-export async function explainBankCredit(
-    companyId: string,
-    transactionId: string,
-    input: CreditExplainInput,
-): Promise<{ matchId: string }> {
-    const tx = await getBankTransactionForCompany(companyId, transactionId);
-    if (!tx) throw new ReconciliationError('Bank transaction not found');
-    if (tx.amountPence <= 0) {
-        throw new ReconciliationError('Only incoming credits can be explained this way');
+        );
+    if (rows.length !== ids.length) {
+        throw new ReconciliationError('Bank transaction not found');
     }
-    const locked = periodLockError(await getBooksLockedThrough(companyId), tx.bookedAt);
+    const outgoing = rows.filter((r) => r.amountPence <= 0).length;
+    if (outgoing > 0) {
+        throw new ReconciliationError(
+            single
+                ? 'Only incoming credits can be explained this way'
+                : some(outgoing, 'are not incoming credits'),
+        );
+    }
+    const locked = periodLockError(
+        await getBooksLockedThrough(companyId),
+        ...rows.map((r) => r.bookedAt),
+    );
     if (locked) throw new ReconciliationError(locked);
 
     const resolvedCategory =
@@ -1599,47 +1797,170 @@ export async function explainBankCredit(
     const parsed = parseCreditExplainInput(input, resolvedCategory);
     if (!parsed.ok) throw new ReconciliationError(parsed.error);
 
-    const db = getDb();
     return db.transaction(async (dbTx) => {
-        const [confirmed] = await dbTx
-            .select({ id: reconciliationMatches.id })
+        const own = transactionIdsOfCompany(dbTx, companyId, ids);
+        const ownMatches = inArray(reconciliationMatches.bankTransactionId, own);
+        const confirmed = await dbTx
+            .select({ id: reconciliationMatches.bankTransactionId })
             .from(reconciliationMatches)
             .where(
-                and(
-                    eq(reconciliationMatches.bankTransactionId, transactionId),
-                    eq(reconciliationMatches.confirmed, true),
-                ),
-            )
-            .limit(1);
-        if (confirmed) {
-            throw new ReconciliationError('This transaction is already reconciled');
+                and(ownMatches, eq(reconciliationMatches.confirmed, true)),
+            );
+        const reconciled = new Set(confirmed.map((c) => c.id)).size;
+        if (reconciled > 0) {
+            throw new ReconciliationError(
+                single
+                    ? 'This transaction is already reconciled'
+                    : some(reconciled, 'are already reconciled'),
+            );
         }
 
         await dbTx
             .delete(reconciliationMatches)
             .where(
-                and(
-                    eq(reconciliationMatches.bankTransactionId, transactionId),
-                    eq(reconciliationMatches.confirmed, false),
-                ),
+                and(ownMatches, eq(reconciliationMatches.confirmed, false)),
             );
 
-        const [created] = await dbTx
+        const ownIds = await own;
+        if (ownIds.length !== ids.length) {
+            throw new ReconciliationError('Bank transaction not found');
+        }
+        const created = await dbTx
             .insert(reconciliationMatches)
-            .values({
-                bankTransactionId: transactionId,
-                matchType: parsed.value.matchType,
-                incomeCategory: parsed.value.incomeCategory,
-                note: parsed.value.note,
-                confirmed: true,
-            })
+            .values(
+                ownIds.map(({ id: bankTransactionId }) => ({
+                    bankTransactionId,
+                    matchType: parsed.value.matchType,
+                    incomeCategory: parsed.value.incomeCategory,
+                    note: parsed.value.note,
+                    confirmed: true,
+                })),
+            )
             .returning({ id: reconciliationMatches.id });
 
-        return { matchId: created.id };
+        return { matchIds: created.map((c) => c.id) };
     });
 }
 
-/** Remove a credit explanation (other_income / transfer / tax_or_loan only). */
+export type OwnerExplainType = 'drawings' | 'money_put_in' | 'salary';
+
+const OWNER_EXPLAIN_TYPES: readonly string[] = ['drawings', 'money_put_in', 'salary'];
+
+export function isOwnerExplainType(value: string): value is OwnerExplainType {
+    return OWNER_EXPLAIN_TYPES.includes(value);
+}
+
+/**
+ * Mark bank transactions as money between the business and its people rather
+ * than an expense or income: a sole trader's drawings (money out) or money
+ * put in (money in), or a limited company's salary payment to one person.
+ * All or nothing, like {@link explainBankCredits}.
+ */
+export async function explainOwnerTransactions(
+    companyId: string,
+    transactionIds: string[],
+    input: { matchType: OwnerExplainType; personUserId?: string | null; note?: string | null },
+): Promise<{ matchIds: string[] }> {
+    const ids = [...new Set(transactionIds)];
+    if (ids.length === 0) throw new ReconciliationError('Select some transactions');
+
+    const db = getDb();
+    const [company] = await db
+        .select({ entityType: companies.entityType })
+        .from(companies)
+        .where(eq(companies.id, companyId))
+        .limit(1);
+    const soleTrader = company?.entityType === 'sole_trader';
+    if (input.matchType === 'salary' ? soleTrader : !soleTrader) {
+        throw new ReconciliationError(
+            input.matchType === 'salary'
+                ? 'Salary is only for limited companies. Mark money you take out as drawings.'
+                : 'Drawings and money put in are only for sole traders.',
+        );
+    }
+
+    const rows = await db
+        .select({
+            id: bankTransactions.id,
+            amountPence: bankTransactions.amountPence,
+            bookedAt: bankTransactions.bookedAt,
+        })
+        .from(bankTransactions)
+        .innerJoin(bankAccounts, eq(bankTransactions.bankAccountId, bankAccounts.id))
+        .where(and(inArray(bankTransactions.id, ids), eq(bankAccounts.companyId, companyId)));
+    if (rows.length !== ids.length) {
+        throw new ReconciliationError('Bank transaction not found');
+    }
+    const wantsIncoming = input.matchType === 'money_put_in';
+    if (rows.some((r) => (wantsIncoming ? r.amountPence <= 0 : r.amountPence >= 0))) {
+        throw new ReconciliationError(
+            wantsIncoming
+                ? 'Only money coming in can be marked as money put in'
+                : 'Only money going out can be marked this way',
+        );
+    }
+    const locked = periodLockError(
+        await getBooksLockedThrough(companyId),
+        ...rows.map((r) => r.bookedAt),
+    );
+    if (locked) throw new ReconciliationError(locked);
+
+    let personUserId: string | null = null;
+    if (input.matchType === 'salary') {
+        const [person] = input.personUserId
+            ? await db
+                  .select({ id: users.id })
+                  .from(users)
+                  .where(and(eq(users.id, input.personUserId), eq(users.companyId, companyId)))
+                  .limit(1)
+            : [];
+        if (!person) throw new ReconciliationError('Choose who the salary was paid to');
+        personUserId = person.id;
+    }
+    const note = input.note?.trim() ? input.note.trim().slice(0, 500) : null;
+
+    return db.transaction(async (dbTx) => {
+        const ownTransactions = transactionIdsOfCompany(dbTx, companyId, ids);
+        const ownMatches = inArray(reconciliationMatches.bankTransactionId, ownTransactions);
+        const confirmed = await dbTx
+            .select({ id: reconciliationMatches.bankTransactionId })
+            .from(reconciliationMatches)
+            .where(
+                and(ownMatches, eq(reconciliationMatches.confirmed, true)),
+            );
+        if (confirmed.length > 0) {
+            throw new ReconciliationError(
+                ids.length === 1
+                    ? 'This transaction is already reconciled'
+                    : 'Some of the selected transactions are already reconciled',
+            );
+        }
+        await dbTx
+            .delete(reconciliationMatches)
+            .where(
+                and(ownMatches, eq(reconciliationMatches.confirmed, false)),
+            );
+        const own = await ownTransactions;
+        if (own.length !== ids.length) {
+            throw new ReconciliationError('Bank transaction not found');
+        }
+        const created = await dbTx
+            .insert(reconciliationMatches)
+            .values(
+                own.map(({ id: bankTransactionId }) => ({
+                    bankTransactionId,
+                    matchType: input.matchType,
+                    personUserId,
+                    note,
+                    confirmed: true,
+                })),
+            )
+            .returning({ id: reconciliationMatches.id });
+        return { matchIds: created.map((c) => c.id) };
+    });
+}
+
+/** Remove an explanation: other income, transfer, tax or loan, drawings, money put in or salary. */
 export async function clearBankCreditExplanation(
     companyId: string,
     matchId: string,
@@ -1647,7 +1968,10 @@ export async function clearBankCreditExplanation(
     const db = getDb();
     const match = await getMatchForCompany(db, companyId, matchId);
     if (!match) throw new ReconciliationError('Match not found');
-    if (!(CREDIT_EXPLAIN_TYPES as readonly string[]).includes(match.matchType)) {
+    if (
+        !(CREDIT_EXPLAIN_TYPES as readonly string[]).includes(match.matchType) &&
+        !OWNER_EXPLAIN_TYPES.includes(match.matchType)
+    ) {
         throw new ReconciliationError(
             'Only credit explanations can be cleared this way',
         );
@@ -1655,7 +1979,7 @@ export async function clearBankCreditExplanation(
     await assertBankRowOpen(db, companyId, match.bankTransactionId);
     await db
         .delete(reconciliationMatches)
-        .where(eq(reconciliationMatches.id, matchId));
+        .where(and(eq(reconciliationMatches.id, matchId), matchOfCompany(companyId)));
 }
 
 /** Incoming bank transactions not linked to any reconciliation match. */
@@ -1685,24 +2009,88 @@ export async function findBankTransactionsForInvoice(
     companyId: string,
     invoiceId: string,
 ): Promise<InvoiceBankMatch[]> {
+    const found = await loadInvoiceTarget(companyId, invoiceId);
+    if (!found) return [];
+    return rankIncomingForInvoice(companyId, found.invoiceTarget, found.referenceDate, {
+        minScore: 70,
+    });
+}
+
+/**
+ * Every unlinked bank credit that could pay the invoice (up to its balance
+ * plus the overpayment allowance), newest first, for picking by hand when
+ * none scored well enough to suggest. Leaves out `excludeIds`.
+ */
+export async function listLinkableReceiptsForInvoice(
+    companyId: string,
+    invoiceId: string,
+    excludeIds: ReadonlySet<string>,
+    limit = 100,
+): Promise<InvoiceBankMatch[]> {
+    const found = await loadInvoiceTarget(companyId, invoiceId);
+    if (!found) return [];
+    const { invoiceTarget, referenceDate } = found;
+    const unmatched = await listUnmatchedIncomingTransactions(companyId);
+    return unmatched
+        .map(({ tx }) => tx)
+        .filter(
+            (tx) =>
+                !excludeIds.has(tx.id) &&
+                receiptFitsInvoice(tx.amountPence, invoiceTarget),
+        )
+        .sort((a, b) => b.bookedAt.localeCompare(a.bookedAt))
+        .slice(0, limit)
+        .map((tx) => {
+            const breakdown = scoreBankTxForInvoice(
+                txLikeFromRow(tx),
+                invoiceTarget,
+                referenceDate,
+            );
+            return {
+                bankTransactionId: tx.id,
+                bookedAt: tx.bookedAt,
+                amountPence: tx.amountPence,
+                amountFormatted: formatGBP(tx.amountPence),
+                counterparty: tx.counterparty,
+                reference: tx.reference,
+                score: breakdown.total,
+                breakdown,
+            };
+        });
+}
+
+/** The invoice as a match target, with what's still owed; null when nothing is. */
+async function loadInvoiceTarget(companyId: string, invoiceId: string) {
     const db = getDb();
     const rows = await db
         .select({ invoice: invoices, client: clients })
         .from(invoices)
-        .innerJoin(clients, eq(invoices.clientId, clients.id))
+        .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
         .where(
             and(eq(invoices.id, invoiceId), eq(invoices.companyId, companyId)),
         )
         .limit(1);
-    if (!rows[0]) return [];
+    if (!rows[0]) return null;
 
     const { invoice, client } = rows[0];
-    const balancePence = invoiceAmountDuePence({
-        grossPence: invoice.grossPence,
-        paidPence: await paidTotalForInvoice(db, invoiceId),
-        ...(await creditAdjustmentForInvoice(db, invoiceId)),
-    });
-    if (balancePence <= 0) return [];
+    // In the invoice's currency.
+    const balanceMinor = invoiceAmountDue(
+        settlementMinor(
+            invoice,
+            await paidTotalForInvoice(db, companyId, invoiceId),
+            await creditAdjustmentForInvoice(db, companyId, invoiceId),
+        ),
+    );
+    if (balanceMinor <= 0) return null;
+    // A foreign balance reaches the bank as sterling at whatever rate applied,
+    // so receipts are matched on a band around it at today's rate.
+    let balancePence = balanceMinor;
+    let fxBand: { minGbpPence: number; maxGbpPence: number } | undefined;
+    if (isForeignDocumentCurrency(invoice.currency)) {
+        const rate = await documentRate(invoice.currency, todayIsoDate());
+        balancePence = toSterlingPence(balanceMinor, rate.ok ? rate.rate.fxRate : invoice.fxRate);
+        fxBand = gbpAmountBand(balancePence);
+    }
 
     const referenceDate =
         invoice.dueDate ?? invoice.issueDate ?? todayIsoDate();
@@ -1712,22 +2100,74 @@ export async function findBankTransactionsForInvoice(
         name: client.name,
         companyName: client.companyName,
         balancePence,
+        fxBand,
         dueDate: invoice.dueDate,
         issueDate: invoice.issueDate,
         oldDebt: invoice.source === 'import',
     };
+    return { invoiceTarget, referenceDate };
+}
 
+/**
+ * Bank payments that could settle an invoice still being imported: unmatched
+ * credits for exactly its gross, scored like an imported invoice. Rows chosen
+ * by other drafts are left out.
+ */
+export async function findBankTransactionsForImportDraft(
+    companyId: string,
+    draft: {
+        number: string | null;
+        clientName: string | null;
+        clientCompanyName: string | null;
+        grossPence: number;
+        issueDate: string;
+        dueDate: string | null;
+    },
+    excludeIds: ReadonlySet<string>,
+): Promise<InvoiceBankMatch[]> {
+    if (draft.grossPence <= 0) return [];
+    return rankIncomingForInvoice(
+        companyId,
+        {
+            id: '',
+            number: draft.number ?? '',
+            name: draft.clientName ?? '',
+            companyName: draft.clientCompanyName,
+            balancePence: draft.grossPence,
+            dueDate: draft.dueDate,
+            issueDate: draft.issueDate,
+            oldDebt: true,
+        },
+        draft.dueDate ?? draft.issueDate,
+        {
+            minScore: 1,
+            accept: (tx) =>
+                tx.amountPence === draft.grossPence && !excludeIds.has(tx.id),
+        },
+    );
+}
+
+async function rankIncomingForInvoice(
+    companyId: string,
+    invoiceTarget: Parameters<typeof scoreBankTxForInvoice>[1],
+    referenceDate: string,
+    opts: {
+        minScore: number;
+        accept?: (tx: typeof bankTransactions.$inferSelect) => boolean;
+    },
+): Promise<InvoiceBankMatch[]> {
     const unmatched = await listUnmatchedIncomingTransactions(companyId);
     const scored: InvoiceBankMatch[] = [];
 
     for (const { tx } of unmatched) {
-        if (tx.amountPence > balancePence) continue;
+        if (!receiptFitsInvoice(tx.amountPence, invoiceTarget)) continue;
+        if (opts.accept && !opts.accept(tx)) continue;
         const breakdown = scoreBankTxForInvoice(
             txLikeFromRow(tx),
             invoiceTarget,
             referenceDate,
         );
-        if (breakdown.total < 70) continue;
+        if (breakdown.total < opts.minScore) continue;
         scored.push({
             bankTransactionId: tx.id,
             bookedAt: tx.bookedAt,
@@ -1850,14 +2290,47 @@ export async function getBankTransactionById(
     return row?.tx ?? null;
 }
 
+/**
+ * Lock the company's bank transaction row until the transaction ends, so two
+ * requests can't both claim it. Take it before any invoice lock.
+ * Returns false when the company has no such transaction.
+ */
+export async function lockBankTransaction(
+    tx: Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0],
+    companyId: string,
+    transactionId: string,
+): Promise<boolean> {
+    const rows = await tx
+        .select({ id: bankTransactions.id })
+        .from(bankTransactions)
+        .innerJoin(
+            bankAccounts,
+            eq(bankTransactions.bankAccountId, bankAccounts.id),
+        )
+        .where(
+            and(
+                eq(bankTransactions.id, transactionId),
+                eq(bankAccounts.companyId, companyId),
+            ),
+        )
+        .for('update', { of: bankTransactions });
+    return rows.length > 0;
+}
+
 export async function isBankTransactionAvailable(
+    companyId: string,
     transactionId: string,
 ): Promise<boolean> {
     const db = getDb();
     const [match] = await db
         .select({ id: reconciliationMatches.id })
         .from(reconciliationMatches)
-        .where(eq(reconciliationMatches.bankTransactionId, transactionId))
+        .where(
+            and(
+                eq(reconciliationMatches.bankTransactionId, transactionId),
+                matchOfCompany(companyId),
+            ),
+        )
         .limit(1);
     return !match;
 }
@@ -1883,7 +2356,12 @@ export async function updateTransactionCategory(
             suggestedCategoryReason: null,
             suggestedCategorySource: null,
         })
-        .where(eq(bankTransactions.id, transactionId));
+        .where(
+            and(
+                eq(bankTransactions.id, transactionId),
+                rowOfCompany(bankTransactions.bankAccountId, bankAccounts, companyId),
+            ),
+        );
 }
 
 export { ReconciliationError };

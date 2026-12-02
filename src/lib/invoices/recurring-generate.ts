@@ -1,4 +1,5 @@
 import { and, desc, eq, isNull } from "drizzle-orm";
+import { documentColumns, documentRate } from "@/lib/document-rate";
 import { getDb, hasDatabaseClient } from "@/db";
 import {
   clients,
@@ -8,7 +9,8 @@ import {
   recurringInvoices,
 } from "@/db/schema";
 import { writeAudit } from "@/lib/audit";
-import { invoiceTotals } from "@/lib/money";
+import { carriedLineTax } from "@/lib/tax-codes";
+
 import { allocateInvoiceNumber } from "@/lib/invoices/allocate";
 import {
   computeNextRunOn,
@@ -57,6 +59,7 @@ export async function generateRecurringInvoices(
       name: recurringInvoices.name,
       lineTemplate: recurringInvoices.lineTemplate,
       notes: recurringInvoices.notes,
+      currency: recurringInvoices.currency,
       dayOfMonth: recurringInvoices.dayOfMonth,
       onGenerate: recurringInvoices.onGenerate,
       endsOn: recurringInvoices.endsOn,
@@ -68,12 +71,14 @@ export async function generateRecurringInvoices(
     })
     .from(recurringInvoices)
     .innerJoin(companies, eq(companies.id, recurringInvoices.companyId))
-    .innerJoin(clients, eq(clients.id, recurringInvoices.clientId))
+    .innerJoin(clients, and(eq(clients.id, recurringInvoices.clientId), eq(clients.companyId, recurringInvoices.companyId)))
     .where(
       and(
         eq(recurringInvoices.enabled, true),
         eq(recurringInvoices.dayOfMonth, day),
         isNull(companies.suspendedAt),
+        // A demo company's invoices are rebuilt to today by a reset instead.
+        eq(companies.isDemo, false),
       ),
     );
 
@@ -103,6 +108,8 @@ type TemplateRow = {
   name: string;
   lineTemplate: unknown;
   notes: string | null;
+  /** Generated invoices are in this currency, at the rate for their issue date. */
+  currency: string;
   dayOfMonth: number;
   onGenerate: string;
   endsOn: string | null;
@@ -139,6 +146,7 @@ export async function generateRecurringInvoiceForTemplate(
       name: recurringInvoices.name,
       lineTemplate: recurringInvoices.lineTemplate,
       notes: recurringInvoices.notes,
+      currency: recurringInvoices.currency,
       dayOfMonth: recurringInvoices.dayOfMonth,
       onGenerate: recurringInvoices.onGenerate,
       endsOn: recurringInvoices.endsOn,
@@ -152,7 +160,7 @@ export async function generateRecurringInvoiceForTemplate(
     })
     .from(recurringInvoices)
     .innerJoin(companies, eq(companies.id, recurringInvoices.companyId))
-    .innerJoin(clients, eq(clients.id, recurringInvoices.clientId))
+    .innerJoin(clients, and(eq(clients.id, recurringInvoices.clientId), eq(clients.companyId, recurringInvoices.companyId)))
     .where(eq(recurringInvoices.id, templateId))
     .limit(1);
 
@@ -177,6 +185,12 @@ export async function generateRecurringInvoiceForTemplate(
   }
   if (outcome === "skipped_empty") {
     return { ok: false, error: "Template has no line items" };
+  }
+  if (outcome === "skipped_rate") {
+    return {
+      ok: false,
+      error: `Couldn't get the Bank of England ${tmpl.currency} rate for today. Try again later.`,
+    };
   }
   if (outcome === "skipped") {
     return { ok: false, error: "Could not generate invoice" };
@@ -212,6 +226,7 @@ type GenerateOutcome =
   | "skipped_month"
   | "skipped_exhausted"
   | "skipped_empty"
+  | "skipped_rate"
   | "skipped";
 
 async function generateFromTemplateRow(
@@ -237,13 +252,45 @@ async function generateFromTemplateRow(
   const lines = tmpl.lineTemplate as RecurringLineTemplate[];
   if (!Array.isArray(lines) || lines.length === 0) return "skipped_empty";
 
-  const totals = invoiceTotals(
+  // The rate for the invoice's issue date, fetched before the transaction.
+  // Without one the invoice isn't generated rather than booked at a guess;
+  // the user is told and can generate it once the rate is available.
+  const rate = await documentRate(tmpl.currency, today);
+  if (!rate.ok) {
+    console.warn(
+      JSON.stringify({
+        level: "warn",
+        msg: "recurring.generate.no_rate",
+        templateId: tmpl.id,
+        currency: tmpl.currency,
+      }),
+    );
+    try {
+      const { notify } = await import("@/lib/notifications");
+      await notify({
+        companyId: tmpl.companyId,
+        type: "recurring.failed",
+        title: `${tmpl.name} invoice not generated`,
+        body: `Alfa couldn't get the Bank of England ${tmpl.currency} rate for ${today}, so this month's invoice wasn't created. Use Generate now once the rate is available.`,
+        href: `/recurring-invoices/${tmpl.id}`,
+        entityType: "recurring_invoice",
+        entityId: tmpl.id,
+        // Once per template and day, however often the run or Generate now retries.
+        dedupeKey: `recurring.failed:${tmpl.id}:${today}`,
+      });
+    } catch {
+      // The log above still records it.
+    }
+    return "skipped_rate";
+  }
+  const totals = documentColumns(
     lines.map((l) => ({
       quantity: l.quantity,
       unitPricePence: l.unitPricePence,
       vatRate: l.vatRate ?? 0,
       discountPercent: l.discountPercent ?? 0,
     })),
+    rate.rate,
   );
 
   const dueDate = defaultDueDate(today, tmpl.paymentTermsDays ?? 14);
@@ -290,13 +337,17 @@ async function generateFromTemplateRow(
         })
         .returning({ id: invoices.id });
 
+      const [company] = await tx
+        .select({ vatRegistered: companies.vatRegistered })
+        .from(companies)
+        .where(eq(companies.id, tmpl.companyId));
       await tx.insert(invoiceLineItems).values(
         lines.map((l, i) => ({
           invoiceId: inv.id,
           description: l.description,
           quantity: l.quantity,
           unitPricePence: l.unitPricePence,
-          vatRate: l.vatRate ?? 0,
+          ...carriedLineTax(l, company ?? { vatRegistered: false }),
           discountPercent: l.discountPercent ?? 0,
           position: i,
         })),

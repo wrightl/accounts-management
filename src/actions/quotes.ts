@@ -1,17 +1,20 @@
 "use server";
 
 import { and, eq } from "drizzle-orm";
+import { carriedLineTax } from "@/lib/tax-codes";
+import { storedLineTax } from "@/lib/documents/schema";
+import { priceDocument } from "@/lib/document-rate";
 import { getDb } from "@/db";
 import { quoteLineItems, quotes } from "@/db/schema";
+import { rowOfCompany } from "@/lib/tenant-scope";
 import { writeAudit } from "@/lib/audit";
 import { mutate } from "@/lib/mutate";
-import { invoiceTotals, poundsToPence } from "@/lib/money";
+import { poundsToPence } from "@/lib/money";
 import { getQuoteDetail, getQuoteVersionSnapshot } from "@/lib/quotes/queries";
 import { createDraftQuoteRecord } from "@/lib/quotes/create";
 import { loadOrRenderQuotePdf } from "@/lib/quotes/pdf-cache";
 import { getOrCreateCompanySettings } from "@/lib/settings/queries";
-import { parseVatRate, resolveLineVatRate } from "@/lib/vat";
-import { sendEmail } from "@/lib/email";
+import { sendClientEmail } from "@/lib/email/client-email";
 import { resolveClientEmailSender } from "@/lib/email/resolve-client-sender";
 import {
   canEditQuote,
@@ -20,7 +23,11 @@ import {
   isQuoteStatus,
   type QuoteStatus,
 } from "@/lib/quotes/status";
-import { insertQuoteVersion, linesToSnapshot } from "@/lib/quotes/versions";
+import {
+  insertQuoteVersion,
+  linesToSnapshot,
+  snapshotCurrencyColumns,
+} from "@/lib/quotes/versions";
 import { upsertDeclineReasonCategory } from "@/lib/quotes/decline-reasons";
 import { createOrderFromQuote, replaceQuotePaymentMilestones } from "@/lib/orders/copy-from-quote";
 import {
@@ -95,15 +102,18 @@ export async function updateQuote(id: string, formData: FormData): Promise<Actio
           description: l.description,
           quantity: l.quantity,
           unitPricePence: poundsToPence(l.unitPricePounds),
-          vatRate: resolveLineVatRate(company, parseVatRate(l.vatRate)),
+          ...storedLineTax(company, l),
           discountPercent: l.discountPercent ?? 0,
           position: i,
         }));
       } catch {
         return { ok: false, error: "Enter a valid unit price on each line item" };
       }
-      const totals = invoiceTotals(lineValues);
-      const milestoneResult = parseAndValidateMilestones(formData, totals.grossPence);
+      const priced = await priceDocument(parsed.data, parsed.data.issueDate, lineValues);
+      if (!priced.ok) return priced;
+      const totals = priced.fields;
+      // Milestones are in the quote's currency.
+      const milestoneResult = parseAndValidateMilestones(formData, totals.grossMinor);
       if (!milestoneResult.ok) return { ok: false, error: milestoneResult.error };
 
       const db = getDb();
@@ -135,10 +145,15 @@ export async function updateQuote(id: string, formData: FormData): Promise<Actio
           })
           .where(and(eq(quotes.id, id), eq(quotes.companyId, companyId)));
 
-        await tx.delete(quoteLineItems).where(eq(quoteLineItems.quoteId, id));
+        await tx.delete(quoteLineItems).where(
+          and(
+            eq(quoteLineItems.quoteId, id),
+            rowOfCompany(quoteLineItems.quoteId, quotes, companyId),
+          ),
+        );
         await tx.insert(quoteLineItems).values(lineValues.map((l) => ({ ...l, quoteId: id })));
 
-        await replaceQuotePaymentMilestones(tx, id, milestoneResult.milestones);
+        await replaceQuotePaymentMilestones(tx, companyId, id, milestoneResult.milestones);
 
         await insertQuoteVersion(tx, {
           quoteId: id,
@@ -196,15 +211,16 @@ export async function rollbackQuote(
         return { ok: false, error: "Already on this version" };
       }
 
-      const snapshot = await getQuoteVersionSnapshot(quoteId, targetVersion);
+      const snapshot = await getQuoteVersionSnapshot(companyId, quoteId, targetVersion);
       if (!snapshot) return { ok: false, error: "Version not found" };
 
       const nextVersion = existing.version + 1;
+      const company = await getOrCreateCompanySettings(companyId);
       const lineValues = snapshot.lines.map((l, i) => ({
         description: l.description,
         quantity: l.quantity,
         unitPricePence: l.unitPricePence,
-        vatRate: l.vatRate,
+        ...carriedLineTax(l, company),
         discountPercent: l.discountPercent ?? 0,
         position: i,
       }));
@@ -217,15 +233,18 @@ export async function rollbackQuote(
             issueDate: snapshot.issueDate,
             validUntil: snapshot.validUntil,
             notes: snapshot.notes,
-            netPence: snapshot.netPence,
-            vatPence: snapshot.vatPence,
-            grossPence: snapshot.grossPence,
+            ...snapshotCurrencyColumns(snapshot),
             version: nextVersion,
             pdfBlobPath: null,
           })
           .where(and(eq(quotes.id, quoteId), eq(quotes.companyId, companyId)));
 
-        await tx.delete(quoteLineItems).where(eq(quoteLineItems.quoteId, quoteId));
+        await tx.delete(quoteLineItems).where(
+          and(
+            eq(quoteLineItems.quoteId, quoteId),
+            rowOfCompany(quoteLineItems.quoteId, quotes, companyId),
+          ),
+        );
         await tx.insert(quoteLineItems).values(lineValues.map((l) => ({ ...l, quoteId })));
 
         await insertQuoteVersion(tx, {
@@ -471,10 +490,11 @@ export async function sendQuote(quoteId: string, formData: FormData): Promise<Ac
       const sender = await resolveClientEmailSender({
         companyId,
         companyName: company.name,
+        accountsEmail: company.accountsEmail,
         actorUserId: localUserId,
       });
 
-      await sendEmail({
+      await sendClientEmail(companyId, {
         to: parsed.data.to,
         from: sender.from,
         replyTo: sender.replyTo,

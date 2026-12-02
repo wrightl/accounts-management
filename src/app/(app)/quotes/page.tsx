@@ -1,7 +1,8 @@
+import { Filter, Plus } from "lucide-react";
 import Link from "next/link";
 import { guardTenantPage, hasPermission } from "@/lib/auth";
 import { listClients } from "@/lib/clients/queries";
-import { listQuotes } from "@/lib/quotes/queries";
+import { listQuotePage } from "@/lib/quotes/queries";
 import { getQuotesSummary } from "@/lib/quotes/summary";
 import { QUOTE_STATUSES, quoteStatusLabel, type QuoteStatus } from "@/lib/quotes/status";
 import { QuotesSummaryPanel } from "@/components/quotes/quotes-summary";
@@ -11,13 +12,10 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Label, Select } from "@/components/ui/form";
 import { Table, THead, TBody, TR, TD } from "@/components/ui/table";
 import { sortHeaders } from "@/components/ui/sortable-th";
-import {
-  defineTableSort,
-  parseTableSort,
-  rankIn,
-  setTableSortParams,
-  sortRows,
-} from "@/lib/table-sort";
+import { ListPagination } from "@/components/ui/list-pagination";
+import { listPageHref, parseListPaging } from "@/lib/list-paging";
+import { defineTableSort, parseTableSort, setTableSortParams } from "@/lib/table-sort";
+import { PageHeader } from "@/components/ui/page-header";
 
 /** "created" is the loaded order (newest first) and has no header. */
 const SORT = defineTableSort({
@@ -45,37 +43,33 @@ export default async function QuotesPage({
     clientId: sp.client,
   };
 
-  const [loaded, clients, summary] = await Promise.all([
-    listQuotes(companyId, filters),
+  const [{ rows, ...paging }, clients, summary] = await Promise.all([
+    listQuotePage(companyId, { ...filters, ...sort, ...parseListPaging(sp) }),
     listClients(companyId),
     getQuotesSummary(companyId, filters),
   ]);
 
   const filtersActive = Boolean(sp.status || sp.client);
-  const rows = sortRows(loaded, sort, {
-    number: (r) => r.number,
-    version: (r) => r.version,
-    client: (r) => r.clientName,
-    status: (r) => rankIn(QUOTE_STATUSES, r.status),
-    total: (r) => r.grossPence,
-  });
 
   return (
     <div>
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-semibold">Quotes</h1>
-          <p className="mt-1 text-muted">
+      <PageHeader
+        title="Quotes"
+        description={
+          <>
             Estimates for clients. Send a PDF, mark accepted to create an order, or
             capture decline reasons for pipeline reporting.
-          </p>
-        </div>
-        {canWrite && (
-          <Link href="/quotes/new" className={buttonClasses("primary")}>
-            New quote
-          </Link>
-        )}
-      </div>
+          </>
+        }
+        actions={
+          canWrite ? (
+            <Link href="/quotes/new" className={buttonClasses("primary")}>
+              <Plus className="h-4 w-4" />
+              Create quote
+            </Link>
+          ) : null
+        }
+      />
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_280px] xl:grid-cols-[1fr_320px]">
         <div>
@@ -107,6 +101,7 @@ export default async function QuotesPage({
             </div>
             <div className="sm:col-span-2">
               <button type="submit" className={buttonClasses("secondary")}>
+                <Filter className="h-4 w-4" />
                 Filter
               </button>
             </div>
@@ -115,13 +110,14 @@ export default async function QuotesPage({
           <div className="mt-6">
             {rows.length === 0 ? (
               filtersActive ? (
-                <p className="text-sm text-muted">No quotes match these filters.</p>
+                <EmptyState description="No quotes match these filters." />
               ) : (
                 <EmptyState
                   title="No quotes yet"
                   description="Start with a quote so clients can accept work before you invoice."
                   actionHref={canWrite ? "/quotes/new" : undefined}
-                  actionLabel={canWrite ? "Create a quote" : undefined}
+                  actionLabel={canWrite ? "Create quote" : undefined}
+                  actionIcon={<Plus className="h-4 w-4" />}
                 />
               )
             ) : (
@@ -155,6 +151,7 @@ export default async function QuotesPage({
                 </TBody>
               </Table>
             )}
+            <ListPagination {...paging} href={(to) => listPageHref("/quotes", sp, to)} />
           </div>
         </div>
 

@@ -1,3 +1,4 @@
+import { isDocumentCurrency } from "@/lib/currency";
 import { storedStatus } from "@/lib/invoices/status";
 
 /** Checkout metadata `kind` for client invoice payments on connected accounts. */
@@ -16,13 +17,17 @@ export function onlinePaymentsStatus(company: {
 /** Whether the client can pay this invoice online right now. */
 export function canPayInvoiceOnline(params: {
   status: string;
-  amountDuePence: number;
+  /** In the invoice's currency. */
+  amountDueMinor: number;
+  currency: string;
   onlinePayments: OnlinePaymentsStatus;
 }): boolean {
   return (
     params.onlinePayments === "enabled" &&
+    // Checkout charges in the invoice's own currency.
+    isDocumentCurrency(params.currency) &&
     storedStatus(params.status) === "sent" &&
-    params.amountDuePence > 0
+    params.amountDueMinor > 0
   );
 }
 

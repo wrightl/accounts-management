@@ -8,19 +8,22 @@ import { FormStickyActions } from "@/components/ui/form-sticky-actions";
 import { scheduleFocusFirstFieldError } from "@/components/ui/focus-first-field-error";
 import { preventResetSubmit } from "@/components/ui/prevent-reset-submit";
 import { useFieldErrors } from "@/components/ui/use-field-errors";
-import { formatGBP, invoiceTotals, poundsToPence } from "@/lib/money";
+import { expenseCurrencySymbol, formatMoney, invoiceTotals, poundsToPence } from "@/lib/money";
 import { createCreditNote } from "@/actions/credit-notes";
 import {
   creditNoteRawFromFormData,
   parseCreditNoteInput,
 } from "@/lib/credit-notes/schema";
 import {
-  VatRateField,
-  choiceFromVatRate,
-  vatRateFromChoice,
-  type VatRateFieldValue,
-} from "@/components/documents/vat-rate-field";
+  TaxCodeField,
+  choiceFromLineTax,
+  lineTaxFromChoice,
+  postedLineTax,
+  type TaxCodeFieldValue,
+} from "@/components/documents/tax-code-field";
+import type { TaxCode } from "@/lib/tax-codes";
 import { Plus, Trash2 } from "lucide-react";
+import { PAGE_WIDTH } from "@/components/ui/page-width";
 
 export interface CreditNoteLineDraft {
   key: string;
@@ -30,6 +33,8 @@ export interface CreditNoteLineDraft {
   /** Percent off the line; blank for no discount. */
   discountPercent: string;
   vatRate: number;
+  /** Unset on lines saved before tax codes; the rate then implies it. */
+  taxCode?: TaxCode;
 }
 
 function newLine(defaultVatRate: number): CreditNoteLineDraft {
@@ -48,6 +53,7 @@ export function CreditNoteForm({
   invoiceNumber,
   initialLines,
   creditablePence,
+  currency = "GBP",
   vatEnabled,
   defaultIssueDate,
 }: {
@@ -56,7 +62,10 @@ export function CreditNoteForm({
   /** Prefilled from the invoice so a full credit is one click. */
   initialLines: CreditNoteLineDraft[];
   /** Gross still available to credit on the invoice. */
+  /** In the invoice's currency. */
   creditablePence: number;
+  /** The credited invoice's currency; a credit note is always in it. */
+  currency?: string;
   /** Whether the invoice charged VAT (credit reverses it at the same rates). */
   vatEnabled: boolean;
   defaultIssueDate: string;
@@ -74,7 +83,10 @@ export function CreditNoteForm({
   const [pending, startTransition] = useTransition();
   const lineDefault = vatEnabled ? (initialLines[0]?.vatRate ?? 0) : 0;
   const [lines, setLines] = useState<CreditNoteLineDraft[]>(
-    initialLines.length > 0 ? initialLines : [newLine(lineDefault)],
+    initialLines.length > 0
+      ? initialLines
+      : // A fixed key: keys feed DOM ids, and a random one fails hydration.
+        [{ ...newLine(lineDefault), key: "initial-0" }],
   );
 
   const totals = useMemo(() => {
@@ -86,7 +98,7 @@ export function CreditNoteForm({
             quantity: Number(l.quantity) || 0,
             unitPricePence: poundsToPence(l.unitPricePounds || "0"),
             discountPercent: Number(l.discountPercent) || 0,
-            vatRate: vatEnabled ? l.vatRate : 0,
+            ...postedLineTax(l, vatEnabled),
           })),
       );
     } catch {
@@ -106,7 +118,7 @@ export function CreditNoteForm({
           unitPricePounds: l.unitPricePounds,
           discountPercent:
             l.discountPercent.trim() === "" ? 0 : Number(l.discountPercent),
-          vatRate: vatEnabled ? l.vatRate : 0,
+          ...postedLineTax(l, vatEnabled),
         })),
       ),
     );
@@ -131,8 +143,8 @@ export function CreditNoteForm({
     setLines((prev) => prev.map((l, i) => (i === index ? { ...l, ...patch } : l)));
   }
 
-  function setLineVat(index: number, value: VatRateFieldValue) {
-    updateLine(index, { vatRate: vatRateFromChoice(value) });
+  function setLineVat(index: number, value: TaxCodeFieldValue) {
+    updateLine(index, lineTaxFromChoice(value));
   }
 
   function clearLineField(index: number, field: string) {
@@ -140,11 +152,11 @@ export function CreditNoteForm({
   }
 
   const lineGrid = vatEnabled
-    ? "sm:grid-cols-[1fr_70px_100px_80px_110px_2.5rem]"
-    : "sm:grid-cols-[1fr_80px_120px_80px_2.5rem]";
+    ? "sm:grid-cols-[1.5rem_1fr_70px_100px_80px_110px_2.5rem]"
+    : "sm:grid-cols-[1.5rem_1fr_80px_120px_80px_2.5rem]";
 
   return (
-    <form ref={formRef} noValidate onSubmit={preventResetSubmit(onSubmit)} className="mx-auto max-w-3xl space-y-6">
+    <form ref={formRef} noValidate onSubmit={preventResetSubmit(onSubmit)} className={`${PAGE_WIDTH.editor} space-y-6`}>
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <Label htmlFor="issueDate" required>
@@ -191,9 +203,13 @@ export function CreditNoteForm({
         </p>
         <FieldError id="lines-error">{fieldErrors.lines}</FieldError>
         <div className={`hidden gap-2 text-xs font-medium text-muted sm:grid ${lineGrid}`}>
+          <span aria-hidden="true" />
           <span>Description</span>
           <span>Qty</span>
-          <span>Unit £ (ex VAT)</span>
+          <span>
+            Unit Cost {expenseCurrencySymbol(currency)}
+            {vatEnabled ? " (ex VAT)" : ""}
+          </span>
           <span>Disc %</span>
           {vatEnabled ? <span>VAT</span> : null}
           <span className="sr-only">Remove</span>
@@ -205,6 +221,9 @@ export function CreditNoteForm({
           const discountKey = `lines.${index}.discountPercent`;
           return (
             <div key={line.key} className={`grid gap-2 ${lineGrid}`}>
+              <span className="text-sm text-muted tabular-nums sm:pt-[9px] sm:text-right">
+                {index + 1}.
+              </span>
               <div className="min-w-0">
                 <Input
                   placeholder="Description"
@@ -249,7 +268,7 @@ export function CreditNoteForm({
               </div>
               <div className="min-w-0">
                 <Input
-                  placeholder="£ unit"
+                  placeholder="unit cost"
                   aria-label="Unit price"
                   value={line.unitPricePounds}
                   disabled={pending}
@@ -291,11 +310,11 @@ export function CreditNoteForm({
                 </FieldError>
               </div>
               {vatEnabled ? (
-                <VatRateField
+                <TaxCodeField
                   id={`vat-${line.key}`}
                   label=""
                   compact
-                  value={choiceFromVatRate(line.vatRate)}
+                  value={choiceFromLineTax(line)}
                   onChange={(v) => setLineVat(index, v)}
                   disabled={pending}
                 />
@@ -326,17 +345,17 @@ export function CreditNoteForm({
         <div className="space-y-1 text-right">
           {vatEnabled && totals.vatPence > 0 ? (
             <>
-              <p className="text-sm text-muted">Net {formatGBP(totals.netPence)}</p>
-              <p className="text-sm text-muted">VAT {formatGBP(totals.vatPence)}</p>
+              <p className="text-sm text-muted">Net {formatMoney(totals.netPence, currency)}</p>
+              <p className="text-sm text-muted">VAT {formatMoney(totals.vatPence, currency)}</p>
             </>
           ) : null}
           <p className="font-display text-lg font-semibold">
-            Total credit {formatGBP(totals.grossPence)}
+            Total credit {formatMoney(totals.grossPence, currency)}
           </p>
           <p className={`text-sm ${overLimit ? "text-destructive" : "text-muted"}`}>
             {overLimit
-              ? `More than the ${formatGBP(creditablePence)} left to credit on ${invoiceNumber}`
-              : `Up to ${formatGBP(creditablePence)} can be credited on ${invoiceNumber}`}
+              ? `More than the ${formatMoney(creditablePence, currency)} left to credit on ${invoiceNumber}`
+              : `Up to ${formatMoney(creditablePence, currency)} can be credited on ${invoiceNumber}`}
           </p>
         </div>
       </div>

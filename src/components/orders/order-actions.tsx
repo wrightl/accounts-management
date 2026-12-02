@@ -1,5 +1,6 @@
 "use client";
 
+import { FilePlus } from "lucide-react";
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { createInvoiceFromOrder } from "@/actions/orders";
@@ -8,7 +9,7 @@ import { Dialog, DialogActions } from "@/components/ui/dialog";
 import { FieldError, Input, Label } from "@/components/ui/form";
 import { scheduleFocusFirstFieldError } from "@/components/ui/focus-first-field-error";
 import { useFieldErrors } from "@/components/ui/use-field-errors";
-import { formatGBP } from "@/lib/money";
+import { expenseCurrencySymbol, formatMoney } from "@/lib/money";
 import {
   createInvoiceFromOrderRawFromFormData,
   parseCreateInvoiceFromOrderInput,
@@ -31,13 +32,16 @@ export function OrderActions({
   canWrite,
   remainingPence,
   orderGrossPence,
+  currency = "GBP",
   availableMilestones,
   defaultDueDate,
 }: {
   orderId: string;
   canWrite: boolean;
+  /** Amounts are in the order's currency. */
   remainingPence: number;
   orderGrossPence: number;
+  currency?: string;
   availableMilestones: MilestoneOption[];
   defaultDueDate: string;
 }) {
@@ -67,7 +71,7 @@ export function OrderActions({
   const partPreviewPence = useMemo(() => {
     if (mode !== "part") return null;
     if (partMode === "amount") {
-      const pounds = Number(amountPounds.replace(/[£,\s]/g, ""));
+      const pounds = Number(amountPounds.replace(/[^\d.\-]/g, ""));
       if (!Number.isFinite(pounds) || pounds <= 0) return null;
       return Math.round(pounds * 100);
     }
@@ -128,13 +132,14 @@ export function OrderActions({
   return (
     <>
       <Button type="button" disabled={pending || !canCreate} onClick={openDialog}>
+        <FilePlus className="h-4 w-4" />
         {pending ? "Creating…" : "Create Invoice"}
       </Button>
 
       <Dialog open={open} onClose={() => setOpen(false)} title="Create invoice">
         <div ref={containerRef} className="space-y-4">
           <p className="text-sm text-muted">
-            Remaining on this order: <strong>{formatGBP(remainingPence)}</strong>
+            Remaining on this order: <strong>{formatMoney(remainingPence, currency)}</strong>
           </p>
 
           <fieldset className="space-y-2">
@@ -143,7 +148,7 @@ export function OrderActions({
             {availableMilestones.map((m) => (
               <label
                 key={m.id}
-                className="flex cursor-pointer items-start gap-2 rounded-lg border border-border p-3 has-[:checked]:border-navy has-[:checked]:bg-wash/50"
+                className="flex cursor-pointer items-start gap-2 rounded-xl border border-border p-3 has-[:checked]:border-navy has-[:checked]:bg-wash/50"
               >
                 <input
                   type="radio"
@@ -169,7 +174,7 @@ export function OrderActions({
               </label>
             ))}
 
-            <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-border p-3 has-[:checked]:border-navy has-[:checked]:bg-wash/50">
+            <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-border p-3 has-[:checked]:border-navy has-[:checked]:bg-wash/50">
               <input
                 type="radio"
                 name="invoice-mode"
@@ -180,11 +185,11 @@ export function OrderActions({
               />
               <span className="text-sm">
                 <span className="font-medium">Full remaining</span>
-                <span className="ml-2 text-muted">{formatGBP(remainingPence)}</span>
+                <span className="ml-2 text-muted">{formatMoney(remainingPence, currency)}</span>
               </span>
             </label>
 
-            <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-border p-3 has-[:checked]:border-navy has-[:checked]:bg-wash/50">
+            <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-border p-3 has-[:checked]:border-navy has-[:checked]:bg-wash/50">
               <input
                 type="radio"
                 name="invoice-mode"
@@ -206,7 +211,7 @@ export function OrderActions({
                           disabled={pending}
                           onChange={() => setPartMode("amount")}
                         />
-                        £ amount
+                        {expenseCurrencySymbol(currency)} amount
                       </label>
                       <label className="flex items-center gap-1.5">
                         <input
@@ -266,7 +271,7 @@ export function OrderActions({
                     )}
                     {partPreviewPence != null ? (
                       <p className="text-xs text-muted">
-                        Invoice amount: {formatGBP(partPreviewPence)}
+                        Invoice amount: {formatMoney(partPreviewPence, currency)}
                       </p>
                     ) : null}
                   </div>
@@ -305,6 +310,7 @@ export function OrderActions({
               Cancel
             </button>
             <Button type="button" disabled={pending} onClick={submit}>
+              <FilePlus className="h-4 w-4" />
               {pending ? "Creating…" : "Create invoice"}
             </Button>
           </DialogActions>

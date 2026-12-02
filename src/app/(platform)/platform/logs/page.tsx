@@ -5,26 +5,21 @@ import { countPlatformLogs, listPlatformLogs } from "@/lib/platform/queries";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
 import { ExpandableText } from "@/components/platform/expandable-text";
 import { StatusPill } from "@/components/platform/status-pill";
-import { ClearFilters, Pager, parseOffset } from "@/components/platform/pager";
+import { ClearFilters } from "@/components/platform/pager";
+import { ListPagination } from "@/components/ui/list-pagination";
+import { listPageHref, parseListPaging, fetchPage } from "@/lib/list-paging";
 import { DisplayDate } from "@/components/date-format-provider";
+import { EmptyState } from "@/components/ui/empty-state";
 
-const PAGE_SIZE = 100;
 
 export default async function PlatformLogsPage({
   searchParams,
 }: {
-  searchParams: Promise<{
-    level?: string;
-    source?: string;
-    q?: string;
-    hours?: string;
-    offset?: string;
-  }>;
+  searchParams: Promise<Record<string, string | undefined>>;
 }) {
   await requirePlatformAdmin();
   const params = await searchParams;
   const hours = Math.min(168, Math.max(1, Number(params.hours ?? 24) || 24));
-  const offset = parseOffset(params.offset);
 
   if (!hasDatabaseClient()) {
     return (
@@ -41,10 +36,11 @@ export default async function PlatformLogsPage({
     q: params.q,
     sinceHours: hours,
   };
-  const [rows, total] = await Promise.all([
-    listPlatformLogs({ ...filters, limit: PAGE_SIZE, offset }),
-    countPlatformLogs(filters),
-  ]);
+  const { rows, ...paging } = await fetchPage(
+    parseListPaging(params),
+    () => countPlatformLogs(filters),
+    (window) => listPlatformLogs({ ...filters, ...window }),
+  );
 
   return (
     <div>
@@ -57,7 +53,7 @@ export default async function PlatformLogsPage({
         <select
           name="level"
           defaultValue={params.level ?? "all"}
-          className="rounded-lg border border-border bg-white px-3 py-2 text-sm"
+          className="rounded-xl border border-border bg-white px-3 py-2 text-sm"
         >
           <option value="all">Errors + warnings</option>
           <option value="error">Errors only</option>
@@ -68,13 +64,13 @@ export default async function PlatformLogsPage({
           name="source"
           defaultValue={params.source ?? ""}
           placeholder="Source contains…"
-          className="rounded-lg border border-border px-3 py-2 text-sm"
+          className="rounded-xl border border-border px-3 py-2 text-sm"
         />
         <input
           name="q"
           defaultValue={params.q ?? ""}
           placeholder="Message contains…"
-          className="rounded-lg border border-border px-3 py-2 text-sm"
+          className="rounded-xl border border-border px-3 py-2 text-sm"
         />
         <label className="flex items-center gap-2 text-sm text-muted">
           Last
@@ -84,7 +80,7 @@ export default async function PlatformLogsPage({
             min={1}
             max={168}
             defaultValue={hours}
-            className="w-20 rounded-lg border border-border px-3 py-2 text-sm text-foreground"
+            className="w-20 rounded-xl border border-border px-3 py-2 text-sm text-foreground"
           />
           hours
         </label>
@@ -102,7 +98,7 @@ export default async function PlatformLogsPage({
 
       <div className="mt-6">
         {rows.length === 0 ? (
-          <p className="text-sm text-muted">No log entries.</p>
+          <EmptyState description="No log entries." />
         ) : (
           <Table>
             <THead>
@@ -164,22 +160,9 @@ export default async function PlatformLogsPage({
             </TBody>
           </Table>
         )}
-        <Pager
-          path="/platform/logs"
-          params={{
-            level: params.level,
-            source: params.source,
-            q: params.q,
-            hours: params.hours,
-          }}
-          offset={offset}
-          pageSize={PAGE_SIZE}
-          shown={rows.length}
-          total={total}
-          firstLabel="« Newest"
-          newerLabel="← Newer"
-          olderLabel="Older →"
-          lastLabel="Oldest »"
+        <ListPagination
+          {...paging}
+          href={(to) => listPageHref("/platform/logs", params, to)}
         />
       </div>
     </div>

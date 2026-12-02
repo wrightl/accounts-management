@@ -7,6 +7,7 @@ import {
   flattenNavItems,
   filterNavGroups,
   hiddenNavGroups,
+  aiOnlyFeatures,
   optionalNavItems,
   visibleSettingsPages,
 } from "@/components/dashboard/nav";
@@ -16,20 +17,22 @@ const forRole = (role: Role) => (p: Parameters<typeof can>[1]) => can(role, p);
 
 const CORE_LABELS = [
   "Overview",
+  "Queries",
   "Transactions",
   "Expenses",
   "Clients",
   "Invoices",
   "Reports",
+  "Year end",
+  "VAT returns",
   "Deadlines",
-  "Queries",
   "Settings",
 ];
 
 describe("flattenNavItems", () => {
   it("returns all items across groups in order", () => {
     const flat = flattenNavItems(NAV_GROUPS);
-    expect(flat).toHaveLength(23);
+    expect(flat).toHaveLength(26);
     expect(flat[0]?.label).toBe("Overview");
     expect(flat[flat.length - 1]?.label).toBe("Settings");
     expect(flat.map((item) => item.href)).toContain("/deadlines");
@@ -62,14 +65,18 @@ describe("flattenNavItems", () => {
 describe("filterNavGroups", () => {
   it("shows every item when no menu choice has been made", () => {
     for (const role of ["admin", "user"] as const) {
-      const groups = filterNavGroups(NAV_GROUPS, { permissionCheck: forRole(role) });
-      expect(flattenNavItems(groups)).toHaveLength(23);
+      const groups = filterNavGroups(NAV_GROUPS, {
+        permissionCheck: forRole(role),
+        aiAvailable: true,
+      });
+      expect(flattenNavItems(groups)).toHaveLength(25);
     }
   });
 
   it("shows accountants the filing pages and what the pack contains", () => {
     const groups = filterNavGroups(NAV_GROUPS, {
       permissionCheck: forRole("accountant"),
+      aiAvailable: true,
       entityType: "limited_company",
     });
     expect(flattenNavItems(groups).map((i) => i.href).sort()).toEqual([
@@ -86,6 +93,8 @@ describe("filterNavGroups", () => {
       "/settings",
       "/shareholders",
       "/transactions",
+      "/vat-returns",
+      "/year-end",
     ]);
   });
 
@@ -93,6 +102,7 @@ describe("filterNavGroups", () => {
     const labelFor = (role: "admin" | "user" | "accountant") =>
       filterNavGroups(NAV_GROUPS, {
         permissionCheck: forRole(role),
+        aiAvailable: true,
         entityType: "limited_company",
       }).find((g) => g.id === "payingYourself")?.label;
     expect(labelFor("admin")).toBe("Paying yourself");
@@ -100,20 +110,33 @@ describe("filterNavGroups", () => {
     expect(labelFor("accountant")).toBe("Directors & shareholders");
   });
 
+  it("shows VAT returns only to VAT registered companies", () => {
+    const labels = (vatRegistered?: boolean) =>
+      flattenNavItems(
+        filterNavGroups(NAV_GROUPS, { permissionCheck: forRole("admin"), aiAvailable: true, vatRegistered }),
+      ).map((i) => i.label);
+    expect(labels(true)).toContain("VAT returns");
+    expect(labels(false)).not.toContain("VAT returns");
+    expect(labels(false)).toContain("Deadlines");
+  });
+
   it("drops limited-company items for sole traders", () => {
     const groups = filterNavGroups(NAV_GROUPS, {
       permissionCheck: forRole("admin"),
+      aiAvailable: true,
       entityType: "sole_trader",
     });
     const labels = flattenNavItems(groups).map((i) => i.label);
-    expect(labels).toHaveLength(18);
+    expect(labels).toHaveLength(21);
     expect(labels).not.toContain("Dividends");
+    expect(labels).toContain("Income Tax");
     expect(groups.map((g) => g.id)).not.toContain("payingYourself");
   });
 
   it("shows only core items when every optional item is off", () => {
     const groups = filterNavGroups(NAV_GROUPS, {
       permissionCheck: forRole("admin"),
+      aiAvailable: true,
       entityType: "limited_company",
       enabledFeatures: [],
     });
@@ -123,6 +146,7 @@ describe("filterNavGroups", () => {
   it("shows enabled optional items in menu order", () => {
     const groups = filterNavGroups(NAV_GROUPS, {
       permissionCheck: forRole("user"),
+      aiAvailable: true,
       enabledFeatures: ["recurring", "quotes"],
     });
     const sales = groups.find((g) => g.id === "sales");
@@ -135,7 +159,9 @@ describe("filterNavGroups", () => {
   });
 
   it("drops empty groups after filtering", () => {
-    expect(filterNavGroups(NAV_GROUPS, { permissionCheck: () => false })).toHaveLength(0);
+    expect(
+      filterNavGroups(NAV_GROUPS, { permissionCheck: () => false, aiAvailable: true }),
+    ).toHaveLength(0);
   });
 });
 
@@ -144,6 +170,7 @@ describe("hiddenNavGroups", () => {
     const hidden = flattenNavItems(
       hiddenNavGroups(NAV_GROUPS, {
         permissionCheck: forRole("admin"),
+        aiAvailable: true,
         entityType: "sole_trader",
         enabledFeatures: ["quotes", "orders"],
       }),
@@ -157,7 +184,11 @@ describe("hiddenNavGroups", () => {
 
   it("is empty when everything shows", () => {
     expect(
-      hiddenNavGroups(NAV_GROUPS, { permissionCheck: forRole("admin"), enabledFeatures: null }),
+      hiddenNavGroups(NAV_GROUPS, {
+        permissionCheck: forRole("admin"),
+        aiAvailable: true,
+        enabledFeatures: null,
+      }),
     ).toHaveLength(0);
   });
 });
@@ -165,14 +196,38 @@ describe("hiddenNavGroups", () => {
 describe("optionalNavItems", () => {
   it("lists every optional item available to the role and entity", () => {
     expect(
-      optionalNavItems(NAV_GROUPS, { permissionCheck: forRole("admin") }),
+      optionalNavItems(NAV_GROUPS, { permissionCheck: forRole("admin"), aiAvailable: true }),
     ).toHaveLength(MENU_FEATURES.length);
     expect(
       optionalNavItems(NAV_GROUPS, {
         permissionCheck: forRole("admin"),
+        aiAvailable: true,
         entityType: "sole_trader",
       }).map((i) => i.feature),
     ).not.toContain("dividends");
+  });
+});
+
+describe("without AI", () => {
+  const filter = { permissionCheck: forRole("admin"), aiAvailable: false } as const;
+
+  it("drops the AI bookkeeper from the menu, hidden items and options", () => {
+    const hrefs = (groups: ReturnType<typeof filterNavGroups>) =>
+      flattenNavItems(groups).map((i) => i.href);
+    expect(hrefs(filterNavGroups(NAV_GROUPS, filter))).not.toContain("/bookkeeper");
+    expect(hrefs(filterNavGroups(NAV_GROUPS, { ...filter, aiAvailable: true }))).toContain(
+      "/bookkeeper",
+    );
+    expect(
+      hrefs(hiddenNavGroups(NAV_GROUPS, { ...filter, enabledFeatures: [] })),
+    ).not.toContain("/bookkeeper");
+    expect(optionalNavItems(NAV_GROUPS, filter).map((i) => i.feature)).not.toContain(
+      "bookkeeper",
+    );
+  });
+
+  it("names the AI-only features", () => {
+    expect(aiOnlyFeatures(NAV_GROUPS)).toEqual(["bookkeeper"]);
   });
 });
 

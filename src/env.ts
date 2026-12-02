@@ -60,6 +60,30 @@ const serverSchema = z.object({
     FCM_PROJECT_ID: z.string().optional(),
     FCM_SERVICE_ACCOUNT_JSON: z.string().optional(),
 
+    // HMRC (Making Tax Digital). The connection is hidden until the client
+    // credentials and SECRET_BOX_KEY are set and HMRC_CONNECT_ENABLED is "true".
+    HMRC_CLIENT_ID: z.string().optional(),
+    HMRC_CLIENT_SECRET: z.string().optional(),
+    /** Which HMRC environment to talk to. Sandbox until production approval. */
+    HMRC_ENV: z.enum(['sandbox', 'production']).default('sandbox'),
+    HMRC_CONNECT_ENABLED: z.enum(['true', 'false']).optional(),
+    /**
+     * "true" to ask sole traders for Income Tax access as well, once Alfa's
+     * HMRC application is subscribed to the Income Tax APIs (roadmap item 19).
+     */
+    HMRC_ITSA_ENABLED: z.enum(['true', 'false']).optional(),
+    /**
+     * Alfa's public IP address as HMRC sees it, for the Gov-Vendor-Public-IP
+     * and Gov-Vendor-Forwarded fraud prevention headers. Left out when unset.
+     */
+    HMRC_VENDOR_PUBLIC_IP: z.union([z.ipv4(), z.ipv6()]).optional(),
+
+    // Encryption for secrets kept in the database (see src/lib/crypto/secret-box.ts).
+    // base64 of 32 random bytes: openssl rand -base64 32
+    SECRET_BOX_KEY: z.string().optional(),
+    /** The key before the current one, kept only to decrypt during a rotation. */
+    SECRET_BOX_KEY_PREVIOUS: z.string().optional(),
+
     NODE_ENV: z
         .enum(['development', 'test', 'production'])
         .default('development'),

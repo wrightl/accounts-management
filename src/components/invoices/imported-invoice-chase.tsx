@@ -1,5 +1,6 @@
 "use client";
 
+import { BellOff, BellRing } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import {
@@ -9,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { useAlert } from "@/components/ui/alert-dialog";
 import { FieldError } from "@/components/ui/form";
+import { Callout } from "@/components/ui/callout";
 
 const OLD_DEBT_NOTE =
   "Clients get the next reminder on your schedule. Take care with very old debts, as a debt can become too old to recover.";
@@ -50,7 +52,7 @@ export function UnchasedImportsBanner({
   }
 
   return (
-    <div className="mt-6 rounded-xl bg-wash px-4 py-3 text-sm">
+    <Callout className="mt-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p>
           {count} imported unpaid {count === 1 ? "invoice" : "invoices"} ({totalFormatted}){" "}
@@ -59,12 +61,13 @@ export function UnchasedImportsBanner({
         </p>
         {canWrite ? (
           <Button type="button" variant="secondary" disabled={pending} onClick={onChase}>
+            <BellRing className="h-4 w-4" />
             {pending ? "Saving…" : "Chase these invoices"}
           </Button>
         ) : null}
       </div>
       <FieldError id="chase-imports-error">{error}</FieldError>
-    </div>
+    </Callout>
   );
 }
 
@@ -101,7 +104,7 @@ export function InvoiceChaseToggle({
   }
 
   return (
-    <div className="mt-3 rounded-xl bg-wash px-4 py-3 text-sm">
+    <Callout className="mt-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p>
           {enabled
@@ -110,10 +113,11 @@ export function InvoiceChaseToggle({
           {!hasClientEmail ? " The client has no email address, so reminders can't be sent." : ""}
         </p>
         <Button type="button" variant="secondary" disabled={pending} onClick={onToggle}>
+          {enabled ? <BellOff className="h-4 w-4" /> : <BellRing className="h-4 w-4" />}
           {enabled ? "Stop chasing" : "Start chasing"}
         </Button>
       </div>
       <FieldError id="chase-invoice-error">{error}</FieldError>
-    </div>
+    </Callout>
   );
 }

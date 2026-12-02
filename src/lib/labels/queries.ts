@@ -9,6 +9,7 @@ import {
   expenses,
   labels,
 } from "@/db/schema";
+import { bankTransactionOfCompany, rowOfCompany } from "@/lib/tenant-scope";
 import { isUniqueViolation } from "@/lib/db-errors";
 import type { LabelColor } from "@/lib/labels/colors";
 import { MAX_NOTE_LENGTH } from "@/lib/labels/params";
@@ -176,14 +177,24 @@ export async function setRowLabels(
   }
   await db.transaction(async (tx) => {
     if (kind === "expense") {
-      await tx.delete(expenseLabels).where(eq(expenseLabels.expenseId, rowId));
+      await tx.delete(expenseLabels).where(
+        and(
+          eq(expenseLabels.expenseId, rowId),
+          rowOfCompany(expenseLabels.expenseId, expenses, companyId),
+        ),
+      );
       if (uniqueIds.length > 0) {
         await tx
           .insert(expenseLabels)
           .values(uniqueIds.map((labelId) => ({ expenseId: rowId, labelId })));
       }
     } else {
-      await tx.delete(bankTransactionLabels).where(eq(bankTransactionLabels.bankTransactionId, rowId));
+      await tx.delete(bankTransactionLabels).where(
+        and(
+          eq(bankTransactionLabels.bankTransactionId, rowId),
+          bankTransactionOfCompany(bankTransactionLabels.bankTransactionId, companyId),
+        ),
+      );
       if (uniqueIds.length > 0) {
         await tx
           .insert(bankTransactionLabels)
@@ -194,12 +205,59 @@ export async function setRowLabels(
   return { ok: true };
 }
 
-/** Save a row's note; an empty one removes it. Not a financial change, so period locks don't apply. */
+/** Most bank rows one bulk change can touch: the largest page of transactions. */
+export const MAX_BULK_ROWS = 200;
+
+/**
+ * Add labels to several bank transactions, keeping the labels they already
+ * have. Not a financial change, so period locks don't apply.
+ */
+export async function addLabelsToBankRows(
+  companyId: string,
+  rowIds: string[],
+  labelIds: string[],
+): Promise<RowResult> {
+  const uniqueRows = [...new Set(rowIds)];
+  const uniqueLabels = [...new Set(labelIds)];
+  if (uniqueRows.length === 0) return { ok: false, error: "Select some transactions" };
+  if (uniqueRows.length > MAX_BULK_ROWS) {
+    return { ok: false, error: `Select up to ${MAX_BULK_ROWS} transactions at a time` };
+  }
+  if (uniqueLabels.length === 0) return { ok: false, error: "Choose at least one label" };
+  const db = getDb();
+  const ownedRows = await db
+    .select({ id: bankTransactions.id })
+    .from(bankTransactions)
+    .innerJoin(bankAccounts, eq(bankTransactions.bankAccountId, bankAccounts.id))
+    .where(and(inArray(bankTransactions.id, uniqueRows), eq(bankAccounts.companyId, companyId)));
+  if (ownedRows.length !== uniqueRows.length) return { ok: false, error: "Row not found" };
+  const ownedLabels = await db
+    .select({ id: labels.id })
+    .from(labels)
+    .where(and(eq(labels.companyId, companyId), inArray(labels.id, uniqueLabels)));
+  if (ownedLabels.length !== uniqueLabels.length) return { ok: false, error: "Label not found" };
+  await db
+    .insert(bankTransactionLabels)
+    .values(
+      uniqueRows.flatMap((bankTransactionId) =>
+        uniqueLabels.map((labelId) => ({ bankTransactionId, labelId })),
+      ),
+    )
+    .onConflictDoNothing();
+  return { ok: true };
+}
+
+/**
+ * Save a row's note; an empty one removes it. Not a financial change, so period
+ * locks don't apply. `shared` shows the note to the accountant; leave it out to
+ * keep the current choice. Removing the note always unshares it.
+ */
 export async function setRowNote(
   companyId: string,
   kind: RowKind,
   rowId: string,
   note: string | null,
+  shared?: boolean,
 ): Promise<RowResult> {
   const value = note?.trim() || null;
   if (value && value.length > MAX_NOTE_LENGTH) {
@@ -208,11 +266,28 @@ export async function setRowNote(
   if (!(await rowBelongsToCompany(companyId, kind, rowId))) {
     return { ok: false, error: "Row not found" };
   }
+  const sharing = value === null ? false : shared;
+  const update = {
+    notes: value,
+    ...(sharing === undefined ? {} : { noteSharedWithAccountant: sharing }),
+  };
   const db = getDb();
   if (kind === "expense") {
-    await db.update(expenses).set({ notes: value }).where(eq(expenses.id, rowId));
+    await db
+      .update(expenses)
+      .set(update)
+      .where(and(eq(expenses.id, rowId), eq(expenses.companyId, companyId)));
   } else {
-    await db.update(bankTransactions).set({ notes: value }).where(eq(bankTransactions.id, rowId));
+    // Bank rows get their company from the account.
+    await db
+      .update(bankTransactions)
+      .set(update)
+      .where(
+        and(
+          eq(bankTransactions.id, rowId),
+          rowOfCompany(bankTransactions.bankAccountId, bankAccounts, companyId),
+        ),
+      );
   }
   return { ok: true };
 }
@@ -229,8 +304,11 @@ function groupLabels<T extends { rowId: string; id: string; name: string; color:
   return byRow;
 }
 
-/** Callers pass ids they have already scoped to the company. */
-export async function labelsForBankTransactions(ids: string[]): Promise<Map<string, RowLabel[]>> {
+/** Labels on these rows, limited to the company's own rows. */
+export async function labelsForBankTransactions(
+  companyId: string,
+  ids: string[],
+): Promise<Map<string, RowLabel[]>> {
   if (ids.length === 0) return new Map();
   const rows = await getDb()
     .select({
@@ -240,14 +318,22 @@ export async function labelsForBankTransactions(ids: string[]): Promise<Map<stri
       color: labels.color,
     })
     .from(bankTransactionLabels)
-    .innerJoin(labels, eq(bankTransactionLabels.labelId, labels.id))
-    .where(inArray(bankTransactionLabels.bankTransactionId, ids))
+    .innerJoin(labels, and(eq(bankTransactionLabels.labelId, labels.id), eq(labels.companyId, companyId)))
+    .where(
+      and(
+        inArray(bankTransactionLabels.bankTransactionId, ids),
+        bankTransactionOfCompany(bankTransactionLabels.bankTransactionId, companyId),
+      ),
+    )
     .orderBy(asc(sql`lower(${labels.name})`));
   return groupLabels(rows);
 }
 
-/** Callers pass ids they have already scoped to the company. */
-export async function labelsForExpenses(ids: string[]): Promise<Map<string, RowLabel[]>> {
+/** Labels on these rows, limited to the company's own rows. */
+export async function labelsForExpenses(
+  companyId: string,
+  ids: string[],
+): Promise<Map<string, RowLabel[]>> {
   if (ids.length === 0) return new Map();
   const rows = await getDb()
     .select({
@@ -257,8 +343,13 @@ export async function labelsForExpenses(ids: string[]): Promise<Map<string, RowL
       color: labels.color,
     })
     .from(expenseLabels)
-    .innerJoin(labels, eq(expenseLabels.labelId, labels.id))
-    .where(inArray(expenseLabels.expenseId, ids))
+    .innerJoin(labels, and(eq(expenseLabels.labelId, labels.id), eq(labels.companyId, companyId)))
+    .where(
+      and(
+        inArray(expenseLabels.expenseId, ids),
+        rowOfCompany(expenseLabels.expenseId, expenses, companyId),
+      ),
+    )
     .orderBy(asc(sql`lower(${labels.name})`));
   return groupLabels(rows);
 }

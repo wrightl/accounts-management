@@ -1,5 +1,6 @@
 "use client";
 
+import { ClientSelect } from "@/components/clients/client-select";
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -8,7 +9,8 @@ import { FormStickyActions } from "@/components/ui/form-sticky-actions";
 import { scheduleFocusFirstFieldError } from "@/components/ui/focus-first-field-error";
 import { preventResetSubmit } from "@/components/ui/prevent-reset-submit";
 import { useFieldErrors } from "@/components/ui/use-field-errors";
-import { formatGBP, invoiceTotals, poundsToPence } from "@/lib/money";
+import { expenseCurrencySymbol, formatMoney, invoiceTotals, poundsToPence } from "@/lib/money";
+import { DOCUMENT_CURRENCIES, STERLING } from "@/lib/currency";
 import {
   createRecurringInvoice,
   updateRecurringInvoice,
@@ -17,14 +19,16 @@ import {
   parseRecurringInvoiceInput,
   recurringInvoiceRawFromFormData,
 } from "@/lib/recurring-invoices/schema";
-import { clientDisplayName } from "@/lib/clients/display";
 import {
-  VatRateField,
-  choiceFromVatRate,
-  vatRateFromChoice,
-  type VatRateFieldValue,
-} from "@/components/documents/vat-rate-field";
+  TaxCodeField,
+  choiceFromLineTax,
+  lineTaxFromChoice,
+  postedLineTax,
+  type TaxCodeFieldValue,
+} from "@/components/documents/tax-code-field";
+import type { TaxCode } from "@/lib/tax-codes";
 import { Plus, Trash2 } from "lucide-react";
+import { PAGE_WIDTH } from "@/components/ui/page-width";
 
 export interface RecurringLineDraft {
   key: string;
@@ -34,6 +38,8 @@ export interface RecurringLineDraft {
   /** Percent off the line; blank for no discount. */
   discountPercent: string;
   vatRate: number;
+  /** Unset on lines saved before tax codes; the rate then implies it. */
+  taxCode?: TaxCode;
 }
 
 function newLine(defaultVatRate: number): RecurringLineDraft {
@@ -56,12 +62,18 @@ export function RecurringInvoiceForm({
   defaultVatRate = 0,
 }: {
   mode: "create" | "edit";
-  clients: { id: string; name: string; companyName?: string | null }[];
+  clients: {
+    id: string;
+    name: string;
+    companyName?: string | null;
+    defaultCurrency?: string | null;
+  }[];
   template?: {
     id: string;
     name: string;
     clientId: string;
     notes: string | null;
+    currency: string;
     dayOfMonth: number;
     onGenerate: "draft" | "send";
     endsOn: string | null;
@@ -88,14 +100,18 @@ export function RecurringInvoiceForm({
     initialLines && initialLines.length > 0
       ? initialLines.map((l) => ({
           ...l,
-          vatRate: vatRegistered ? l.vatRate : 0,
+          ...postedLineTax(l, vatRegistered),
         }))
-      : [newLine(lineDefault)],
+      : // A fixed key: keys feed DOM ids, and a random one fails hydration.
+        [{ ...newLine(lineDefault), key: "initial-0" }],
   );
   const [onGenerate, setOnGenerate] = useState<"draft" | "send">(
     template?.onGenerate ?? "draft",
   );
   const [enabled, setEnabled] = useState(template?.enabled ?? true);
+  // Follows the client's default until picked by hand.
+  const [currency, setCurrency] = useState(template?.currency ?? STERLING);
+  const [currencyTouched, setCurrencyTouched] = useState(Boolean(template));
 
   const totals = useMemo(() => {
     try {
@@ -106,7 +122,7 @@ export function RecurringInvoiceForm({
             quantity: Number(l.quantity) || 0,
             unitPricePence: poundsToPence(l.unitPricePounds || "0"),
             discountPercent: Number(l.discountPercent) || 0,
-            vatRate: vatRegistered ? l.vatRate : 0,
+            ...postedLineTax(l, vatRegistered),
           })),
       );
     } catch {
@@ -114,10 +130,10 @@ export function RecurringInvoiceForm({
     }
   }, [lines, vatRegistered]);
 
-  function setLineVat(index: number, value: VatRateFieldValue) {
+  function setLineVat(index: number, value: TaxCodeFieldValue) {
     setLines((prev) =>
       prev.map((l, i) =>
-        i === index ? { ...l, vatRate: vatRateFromChoice(value) } : l,
+        i === index ? { ...l, ...lineTaxFromChoice(value) } : l,
       ),
     );
   }
@@ -137,7 +153,7 @@ export function RecurringInvoiceForm({
           unitPricePounds: l.unitPricePounds,
           discountPercent:
             l.discountPercent.trim() === "" ? 0 : Number(l.discountPercent),
-          vatRate: vatRegistered ? l.vatRate : 0,
+          ...postedLineTax(l, vatRegistered),
         })),
       ),
     );
@@ -166,7 +182,7 @@ export function RecurringInvoiceForm({
   }
 
   return (
-    <form ref={formRef} noValidate onSubmit={preventResetSubmit(onSubmit)} className="mx-auto max-w-3xl space-y-6">
+    <form ref={formRef} noValidate onSubmit={preventResetSubmit(onSubmit)} className={`${PAGE_WIDTH.editor} space-y-6`}>
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="sm:col-span-2">
           <Label htmlFor="name" required>
@@ -189,25 +205,57 @@ export function RecurringInvoiceForm({
           <Label htmlFor="clientId" required>
             Client
           </Label>
-          <Select
+          <ClientSelect
             id="clientId"
             name="clientId"
+            clients={clients}
             defaultValue={template?.clientId ?? ""}
+            placeholder="Select a client…"
             disabled={pending}
             aria-invalid={Boolean(fieldErrors.clientId)}
             aria-describedby={fieldErrors.clientId ? "clientId-error" : undefined}
-            onChange={() => clearField("clientId")}
+            onChange={(id, created) => {
+              clearField("clientId");
+              if (!currencyTouched) {
+                setCurrency(
+                  (created ?? clients.find((c) => c.id === id))?.defaultCurrency ?? STERLING,
+                );
+              }
+            }}
+          />
+          <FieldError id="clientId-error">{fieldErrors.clientId}</FieldError>
+        </div>
+        <div>
+          <Label htmlFor="currency">Currency</Label>
+          <Select
+            id="currency"
+            name="currency"
+            value={currency}
+            disabled={pending}
+            aria-invalid={Boolean(fieldErrors.currency)}
+            aria-describedby={
+              [fieldErrors.currency ? "currency-error" : null, currency !== STERLING ? "currency-hint" : null]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
+            onChange={(e) => {
+              clearField("currency");
+              setCurrencyTouched(true);
+              setCurrency(e.target.value);
+            }}
           >
-            <option value="" disabled>
-              Select a client…
-            </option>
-            {clients.map((c) => (
-              <option key={c.id} value={c.id}>
-                {clientDisplayName(c)}
+            {DOCUMENT_CURRENCIES.map((code) => (
+              <option key={code} value={code}>
+                {code}
               </option>
             ))}
           </Select>
-          <FieldError id="clientId-error">{fieldErrors.clientId}</FieldError>
+          <FieldError id="currency-error">{fieldErrors.currency}</FieldError>
+          {currency !== STERLING ? (
+            <p id="currency-hint" className="mt-1 text-xs text-muted">
+              Each invoice is converted at the Bank of England rate on the day it&apos;s generated.
+            </p>
+          ) : null}
         </div>
         <div>
           <Label htmlFor="dayOfMonth" required>
@@ -321,13 +369,17 @@ export function RecurringInvoiceForm({
         <div
           className={`hidden gap-2 text-xs font-medium text-muted sm:grid ${
             vatRegistered
-              ? "sm:grid-cols-[1fr_80px_120px_80px_110px_2.5rem]"
-              : "sm:grid-cols-[1fr_80px_120px_80px_2.5rem]"
+              ? "sm:grid-cols-[1.5rem_1fr_80px_120px_80px_110px_2.5rem]"
+              : "sm:grid-cols-[1.5rem_1fr_80px_120px_80px_2.5rem]"
           }`}
         >
+          <span aria-hidden="true" />
           <span>Description</span>
           <span>Qty</span>
-          <span>Unit £ (ex VAT)</span>
+          <span>
+            Unit Cost {expenseCurrencySymbol(currency)}
+            {vatRegistered ? " (ex VAT)" : ""}
+          </span>
           <span>Disc %</span>
           {vatRegistered ? <span>VAT</span> : null}
           <span className="sr-only">Remove</span>
@@ -342,10 +394,13 @@ export function RecurringInvoiceForm({
               key={line.key}
               className={`grid gap-2 ${
                 vatRegistered
-                  ? "sm:grid-cols-[1fr_80px_120px_80px_110px_2.5rem]"
-                  : "sm:grid-cols-[1fr_80px_120px_80px_2.5rem]"
+                  ? "sm:grid-cols-[1.5rem_1fr_80px_120px_80px_110px_2.5rem]"
+                  : "sm:grid-cols-[1.5rem_1fr_80px_120px_80px_2.5rem]"
               }`}
             >
+              <span className="text-sm text-muted tabular-nums sm:pt-[9px] sm:text-right">
+                {index + 1}.
+              </span>
               <div className="min-w-0">
                 <Input
                   placeholder="Description"
@@ -396,7 +451,7 @@ export function RecurringInvoiceForm({
               </div>
               <div className="min-w-0">
                 <Input
-                  placeholder="£ unit"
+                  placeholder="unit cost"
                   value={line.unitPricePounds}
                   disabled={pending}
                   aria-invalid={Boolean(fieldErrors[priceKey])}
@@ -445,11 +500,11 @@ export function RecurringInvoiceForm({
                 </FieldError>
               </div>
               {vatRegistered ? (
-                <VatRateField
+                <TaxCodeField
                   id={`vat-${line.key}`}
                   label=""
                   compact
-                  value={choiceFromVatRate(line.vatRate)}
+                  value={choiceFromLineTax(line)}
                   onChange={(v) => setLineVat(index, v)}
                   disabled={pending}
                 />
@@ -482,15 +537,15 @@ export function RecurringInvoiceForm({
           {vatRegistered && totals.vatPence > 0 ? (
             <>
               <p className="text-sm text-muted">
-                Net {formatGBP(totals.netPence)}
+                Net {formatMoney(totals.netPence, currency)}
               </p>
               <p className="text-sm text-muted">
-                VAT {formatGBP(totals.vatPence)}
+                VAT {formatMoney(totals.vatPence, currency)}
               </p>
             </>
           ) : null}
           <p className="font-display text-lg font-semibold">
-            Total {formatGBP(totals.grossPence)}
+            Total {formatMoney(totals.grossPence, currency)}
           </p>
         </div>
       </div>

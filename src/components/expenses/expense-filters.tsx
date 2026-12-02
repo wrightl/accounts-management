@@ -1,5 +1,6 @@
 "use client";
 
+import { Search } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useTransition } from "react";
@@ -75,7 +76,7 @@ export function ExpenseFilters({
           id="q"
           name="q"
           type="search"
-          placeholder="Description or client…"
+          placeholder="Description, client or EXP ref…"
           defaultValue={params.q}
         />
       </div>
@@ -158,6 +159,7 @@ export function ExpenseFilters({
       ) : null}
       <div className="flex flex-wrap items-end gap-3 sm:col-span-2 lg:col-span-6">
         <button type="submit" className={buttonClasses("secondary")}>
+          <Search className="h-4 w-4" />
           Search
         </button>
         {hasActiveExpenseFilters(params) ? (
@@ -181,7 +183,7 @@ export function ExpenseFilters({
         ) : null}
         {params.mine ? (
           <span id="expense-mine-hint" className="text-sm text-muted">
-            Showing your reimbursable expenses — status and payer are fixed.
+            Showing your reimbursable expenses, so status and payer are fixed.
           </span>
         ) : null}
       </div>

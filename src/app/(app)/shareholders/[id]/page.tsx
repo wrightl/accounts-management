@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { guardTenantPage, hasPermission } from "@/lib/auth";
 import { recordScopeFor } from "@/lib/accountant/record-scope";
@@ -6,7 +5,7 @@ import { RecordQueries } from "@/components/queries/record-queries";
 import { getShareholder } from "@/lib/shareholders/queries";
 import { listFounders } from "@/lib/expenses/queries";
 import { ShareholderForm } from "@/components/shareholders/shareholder-form";
-import { buttonClasses } from "@/components/ui/button";
+import { PageHeader } from "@/components/ui/page-header";
 
 export default async function ShareholderDetailPage({
   params,
@@ -26,20 +25,18 @@ export default async function ShareholderDetailPage({
 
   return (
     <div>
-      <div className="mb-6">
-        <Link href="/shareholders" className={buttonClasses("ghost")}>
-          ← Shareholders
-        </Link>
-      </div>
-      <h1 className="mb-2 font-display text-2xl font-semibold">
-        {shareholder.name}
-      </h1>
-      {shareholder.archivedAt && (
-        <p className="mb-6 text-sm text-muted">Archived — read only.</p>
-      )}
-      {inPack ? (
-        <p className="text-sm text-muted">{shareholder.shareCount} shares</p>
-      ) : null}
+      <PageHeader
+        backHref="/shareholders"
+        backLabel="Shareholders"
+        title={shareholder.name}
+        description={
+          shareholder.archivedAt
+            ? "Archived, so it can't be changed."
+            : inPack
+              ? `${shareholder.shareCount} shares`
+              : undefined
+        }
+      />
       {!shareholder.archivedAt && !inPack && (
         <div className="mt-6">
           <ShareholderForm

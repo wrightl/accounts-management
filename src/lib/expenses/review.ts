@@ -1,7 +1,10 @@
 import "server-only";
+import { expenseTax, keptExpenseTax } from "@/lib/expenses/tax";
+import { ExpenseVatError, resolveExpenseVat } from "@/lib/expenses/vat-amount";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { expenseReceipts, expenses } from "@/db/schema";
+import { rowOfCompany } from "@/lib/tenant-scope";
 import { writeAudit } from "@/lib/audit";
 import { refreshExpenseBankSuggestion } from "@/lib/bank/expense-match";
 import { sterlingFromForeign } from "@/lib/expenses/convert";
@@ -13,11 +16,11 @@ import {
 import { FORM_FIELD_ERROR_SUMMARY } from "@/lib/validation/field-errors";
 import { safeFilename } from "@/lib/files";
 import { parseReceiptFileAsync } from "@/lib/expenses/receipt-file";
+import { receiptSha256 } from "@/lib/expenses/receipt-hash";
 import { normalizeExpensePaymentFields } from "@/lib/expenses/schema";
 import { checkPayerInCompany } from "@/lib/expenses/payer";
 import { getOrCreateCompanySettings } from "@/lib/settings/queries";
 import { getStorage } from "@/lib/storage";
-import { resolveLineVatRate, vatFromInclusiveGross } from "@/lib/vat";
 import { periodLockError } from "@/lib/period-lock";
 import type { ActionResult } from "@/actions/result";
 
@@ -42,7 +45,12 @@ export type ApproveExpenseInput = {
     amountPence: number;
     foreignCurrency: string | null;
     originalAmountMinor: number | null;
+    /** Posted with the VAT rate; when absent the rate decides the code. */
+    taxCode?: string | null;
     vatRate: number;
+    /** VAT read from the receipt or typed, with where it came from. */
+    vatPounds?: string;
+    vatSource?: string;
     billable: boolean;
     clientId: string | null;
     orderId: string | null;
@@ -132,11 +140,23 @@ export async function approvePendingExpense(
   // Approving brings the expense into the books on its spend date.
   const locked = periodLockError(company.booksLockedThrough, spentAt);
   if (locked) return { ok: false, error: locked };
-  const vatRate = resolveLineVatRate(
-    company,
-    input.fields?.vatRate ?? existing.vatRate,
-  );
-  const vatPence = vatFromInclusiveGross(amountPence, vatRate);
+  const tax = input.fields
+    ? expenseTax(company, { taxCode: input.fields.taxCode, vatRate: input.fields.vatRate })
+    : keptExpenseTax(company, existing);
+  let vat;
+  try {
+    vat = resolveExpenseVat({
+      amountPence,
+      vatRate: tax.vatRate,
+      currency: input.fields ? input.fields.foreignCurrency : existing.detectedCurrency,
+      posted: input.fields,
+      // A pending expense's VAT hasn't been chosen yet, so its receipt figure is offered.
+      receiptVatPence: existing.receiptVatPence,
+    });
+  } catch (e) {
+    if (e instanceof ExpenseVatError) return { ok: false, error: e.message, fieldErrors: { vatPounds: e.message } };
+    throw e;
+  }
 
   await db
     .update(expenses)
@@ -156,8 +176,9 @@ export async function approvePendingExpense(
           }
         : {}),
       amountPence,
-      vatRate,
-      vatPence,
+      ...tax,
+      ...vat,
+      ...(vat.vatPenceSource === "receipt" ? { receiptVatPence: vat.vatPence } : {}),
       status: normalized.status,
       paidByUserId: normalized.paidByUserId,
     })
@@ -197,7 +218,12 @@ export async function rejectPendingExpense(
   const receipts = await db
     .select()
     .from(expenseReceipts)
-    .where(eq(expenseReceipts.expenseId, id));
+    .where(
+      and(
+        eq(expenseReceipts.expenseId, id),
+        rowOfCompany(expenseReceipts.expenseId, expenses, companyId),
+      ),
+    );
   const storage = getStorage();
   for (const r of receipts) {
     try {
@@ -256,6 +282,7 @@ export async function storeExpenseReceipt(
       filename: safeFilename(file.name),
       contentType,
       sizeBytes: stored.size,
+      contentSha256: receiptSha256(bytes),
     })
     .returning({ id: expenseReceipts.id });
 

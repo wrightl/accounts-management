@@ -3,6 +3,7 @@ import { z } from "zod";
 import { and, desc, eq, gte, ilike, lte, or, sql, sum } from "drizzle-orm";
 import { getDb } from "@/db";
 import { bankAccounts, bankTransactions, companies, expenses } from "@/db/schema";
+import { formatExpenseRef } from "@/lib/references";
 import { expenseInPack } from "@/lib/accountant/record-scope";
 import { listClients } from "@/lib/clients/queries";
 import { getTopClientsByRevenue } from "@/lib/dashboard/queries";
@@ -12,7 +13,7 @@ import { buildForecast } from "@/lib/forecast/engine";
 import { getForecastInputs } from "@/lib/forecast/queries";
 import { getInvoiceDetail, listInvoices } from "@/lib/invoices/queries";
 import { getDirectorLoanAccounts, getReservesPosition } from "@/lib/ledger/queries";
-import { formatGBP } from "@/lib/money";
+import { formatGBP, formatMoney } from "@/lib/money";
 import {
   getAgedReceivables,
   getExpenseByCategory,
@@ -48,6 +49,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
         creditNotes: p.creditNoteFormatted,
         otherIncome: p.otherIncomeFormatted,
         expenses: p.expenseFormatted,
+        invoicesWrittenOff: p.writeOffFormatted,
         profit: p.profitFormatted,
         basis: p.basisNote,
       };
@@ -100,6 +102,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
         .where(where);
       const rows = await db
         .select({
+          refNumber: expenses.refNumber,
           date: expenses.spentAt,
           description: expenses.description,
           category: expenses.category,
@@ -113,6 +116,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
         count: total?.count ?? 0,
         totalIncludingVat: formatGBP(total?.gross ?? 0),
         largest: rows.map((r) => ({
+          reference: formatExpenseRef(r.refNumber),
           date: r.date,
           description: r.description,
           category: r.category,
@@ -413,7 +417,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
         lines: detail.lines.map((l) => ({
           description: l.description,
           quantity: l.quantity,
-          unitPrice: formatGBP(l.unitPricePence),
+          unitPrice: formatMoney(l.unitPricePence, detail.invoice.currency),
           vatRate: `${l.vatRate}%`,
           discount: l.discountPercent ? `${l.discountPercent}%` : null,
         })),

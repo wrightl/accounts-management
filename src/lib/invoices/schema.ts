@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
+  documentCurrencySchema,
   documentLineSchema,
+  manualFxRateSchema,
   parseDocumentLinesJson,
 } from "@/lib/documents/schema";
 import { todayIsoDate } from "@/lib/dates";
@@ -29,6 +31,8 @@ export const invoiceSchema = z.object({
     .optional()
     .or(z.literal("")),
   notes: optionalNotes,
+  currency: documentCurrencySchema,
+  fxRate: manualFxRateSchema,
   lines: z
     .array(
       documentLineSchema.extend({
@@ -47,6 +51,8 @@ export function invoiceRawFromFormData(formData: FormData): Record<string, unkno
     issueDate: formData.get("issueDate") || todayIsoDate(),
     dueDate: formData.get("dueDate") ?? "",
     notes: formData.get("notes") ?? "",
+    currency: formData.get("currency") ?? "",
+    fxRate: formData.get("fxRate") ?? "",
     lines: parseDocumentLinesJson(formData.get("linesJson")),
   };
 }

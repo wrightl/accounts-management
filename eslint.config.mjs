@@ -1,6 +1,7 @@
 import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
+import tenantScope from "./eslint-rules/tenant-scope.mjs";
 
 const eslintConfig = defineConfig([
   ...nextVitals,
@@ -12,6 +13,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Flutter app; iOS builds check out Swift packages with their own JS here.
+    "mobile/**",
+    // Git worktrees for other branches; each one is linted on its own branch.
+    ".claude/worktrees/**",
   ]),
   {
     rules: {
@@ -23,6 +28,15 @@ const eslintConfig = defineConfig([
         { ignoreRestSiblings: true, varsIgnorePattern: "^_", argsIgnorePattern: "^_" },
       ],
     },
+  },
+  {
+    // CLAUDE.md: every query on a tenant-owned table is scoped to the company in
+    // the same statement. See eslint-rules/tenant-scope.mjs.
+    files: ["src/**/*.{ts,tsx}"],
+    // Seed scripts run locally and clear their fixtures across companies on purpose.
+    ignores: ["src/db/seed-*.ts"],
+    plugins: { "tenant-scope": tenantScope },
+    rules: { "tenant-scope/require-company-scope": "error" },
   },
 ]);
 

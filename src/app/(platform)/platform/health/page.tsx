@@ -1,5 +1,6 @@
 import { requirePlatformAdmin } from "@/lib/platform";
 import { serverEnv } from "@/env";
+import { aiGatewayConfigured } from "@/lib/ai/models";
 import { hasDatabaseClient } from "@/db";
 import { getPlatformSettings } from "@/lib/platform-settings";
 import {
@@ -10,6 +11,7 @@ import { getLatestCronRuns } from "@/lib/platform/queries";
 import { ExpandableText } from "@/components/platform/expandable-text";
 import { StatusPill } from "@/components/platform/status-pill";
 import { DisplayDate } from "@/components/date-format-provider";
+import { cardClasses } from "@/components/ui/card";
 
 type CronRun = Awaited<ReturnType<typeof getLatestCronRuns>>["daily"] | null;
 
@@ -48,8 +50,8 @@ function ConfigCheck({ ok, label }: { ok: boolean; label: string }) {
       <span
         className={
           ok
-            ? "rounded-full bg-green-100 px-2 py-0.5 text-xs text-green-800"
-            : "rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800"
+            ? "rounded-full bg-success/15 px-2 py-0.5 text-xs text-success"
+            : "rounded-full bg-warning/15 px-2 py-0.5 text-xs text-warning"
         }
       >
         {ok ? "Configured" : "Missing"}
@@ -73,7 +75,7 @@ export default async function PlatformHealthPage() {
       ok: env.EMAIL_PROVIDER === "console" || Boolean(env.RESEND_API_KEY),
     },
     { label: "Resend webhook secret", ok: Boolean(env.RESEND_WEBHOOK_SECRET) },
-    { label: "AI Gateway", ok: Boolean(env.AI_GATEWAY_API_KEY) },
+    { label: "AI Gateway", ok: aiGatewayConfigured() },
     { label: "Cron secret", ok: Boolean(env.CRON_SECRET) },
     {
       label: "Stripe secret key",
@@ -107,7 +109,7 @@ export default async function PlatformHealthPage() {
         ))}
       </ul>
 
-      <section className="mt-8 max-w-lg rounded-2xl border border-border bg-white p-5">
+      <section className={cardClasses("mt-8 max-w-lg")}>
         <h2 className="font-display text-lg font-semibold">Cron</h2>
         <dl className="mt-3 space-y-3 text-sm">
           <CronResult

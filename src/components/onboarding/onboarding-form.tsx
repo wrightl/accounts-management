@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
+import { ArrowLeft, Search } from "lucide-react";
 import { completeOnboarding } from "@/actions/onboarding";
 import { lookupCompaniesHouse } from "@/actions/companies-house";
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,9 @@ import {
 } from "@/lib/onboarding/schema";
 import type { StripeCatalog } from "@/lib/billing/catalog-types";
 import { LOGO_ACCEPT } from "@/lib/company-logo-file";
+import { formatIsoDateLong, todayIsoDate } from "@/lib/dates";
+import { lastFinishedTaxYear, mtdThreshold, taxYearWords } from "@/lib/income-tax/mtd";
+import { formatGBP } from "@/lib/money";
 import {
   suggestTradingName,
   type CompaniesHouseCompany,
@@ -63,6 +67,9 @@ export function OnboardingForm({
     initialPlanChoice,
   );
   const [entityType, setEntityType] = useState<EntityChoice>(null);
+  // The Making Tax Digital check asks about the last tax year to finish.
+  const mtdYear = lastFinishedTaxYear(todayIsoDate());
+  const mtdRule = mtdThreshold(mtdYear);
   const {
     fieldErrors,
     error,
@@ -181,7 +188,7 @@ export function OnboardingForm({
           >
             <p className="font-display text-lg font-semibold">Sole trader</p>
             <p className="mt-2 text-sm text-muted">
-              You trade as an individual. No share register — UTR is optional.
+              You trade as an individual. No share register, and your UTR is optional.
             </p>
           </button>
         </div>
@@ -240,7 +247,7 @@ export function OnboardingForm({
       <div>
         <button
           type="button"
-          className="text-sm text-muted underline-offset-2 hover:underline"
+          className="inline-flex items-center gap-1 text-sm text-muted underline-offset-2 hover:underline"
           onClick={() => {
             setEntityType(null);
             setLogoFile(null);
@@ -249,7 +256,8 @@ export function OnboardingForm({
           }}
           disabled={pending}
         >
-          ← Change business type
+          <ArrowLeft className="size-4 shrink-0" aria-hidden />
+          Change business type
         </button>
         <p className="mt-2 text-sm text-muted">
           Plan:{" "}
@@ -265,7 +273,7 @@ export function OnboardingForm({
             ? "Enter your details and your company as registered at Companies House."
             : "Enter your details and trading name."}
           {planChoice.plan !== "trial"
-            ? " After this step you will add a card on Stripe — you get 30 days free before the first charge."
+            ? " After this step you will add a card on Stripe. You get 30 days free before the first charge."
             : null}
         </p>
       </div>
@@ -358,6 +366,7 @@ export function OnboardingForm({
                 disabled={pending || lookingUp}
                 onClick={lookUpCompany}
               >
+                <Search className="h-4 w-4" />
                 {lookingUp ? "Looking up…" : "Look up"}
               </Button>
             ) : null}
@@ -402,6 +411,28 @@ export function OnboardingForm({
             onChange={() => clearField("utr")}
           />
           <FieldError id="utr-error">{fieldErrors.utr}</FieldError>
+          <div className="mt-4">
+            <Label htmlFor="mtdIncome">
+              Income from self-employment and property in the {taxYearWords(mtdYear)} tax year, before expenses
+              (optional)
+            </Label>
+            <Input
+              id="mtdIncome"
+              name="mtdIncome"
+              inputMode="decimal"
+              placeholder="£"
+              disabled={pending}
+              aria-invalid={Boolean(fieldErrors.mtdIncome)}
+              aria-describedby={fieldErrors.mtdIncome ? "mtdIncome-error" : "mtdIncome-hint"}
+              onChange={() => clearField("mtdIncome")}
+            />
+            <p id="mtdIncome-hint" className="mt-1 text-xs text-muted">
+              {mtdRule
+                ? `Over ${formatGBP(mtdRule.thresholdPence)} means you send HMRC quarterly updates through Making Tax Digital from ${formatIsoDateLong(mtdRule.startsOn)}. Alfa adds the dates to Deadlines.`
+                : "Alfa uses this to tell you whether Making Tax Digital for Income Tax applies to you."}
+            </p>
+            <FieldError id="mtdIncome-error">{fieldErrors.mtdIncome}</FieldError>
+          </div>
         </div>
       )}
 
@@ -468,7 +499,7 @@ export function OnboardingForm({
           <img
             src={logoPreview}
             alt="Company logo preview"
-            className="max-h-24 rounded-md border border-border bg-surface object-contain p-2"
+            className="max-h-24 rounded-xl border border-border bg-surface object-contain p-2"
           />
         ) : null}
         <Input
@@ -500,7 +531,7 @@ export function OnboardingForm({
           disabled={pending}
           required={false}
           showAccountDetails
-          optionalHint="Optional — needed for invoice payment details and CSV import."
+          optionalHint="Optional, but needed for invoice payment details and CSV import."
           errors={fieldErrors}
           onClearError={clearField}
         />
@@ -529,7 +560,7 @@ export function OnboardingForm({
             ? "Creating…"
             : planChoice.plan === "trial"
               ? "Create account"
-              : "Continue — start free trial"}
+              : "Continue and start free trial"}
         </Button>
       </FormStickyActions>
     </form>

@@ -1,20 +1,23 @@
 import "server-only";
+import { isForeignDocumentCurrency } from "@/lib/currency";
 import { and, eq, inArray, isNotNull, isNull, lt, or, sql, sum } from "drizzle-orm";
 import { getDb } from "@/db";
 import { clients, companies, invoices, payments, sendJobs } from "@/db/schema";
-import { sendEmail } from "@/lib/email";
+import { sendClientEmail } from "@/lib/email/client-email";
 import { resolveClientEmailSender } from "@/lib/email/resolve-client-sender";
 import { escapeHtml } from "@/lib/html";
-import { formatGBP } from "@/lib/money";
-import { getStorage } from "@/lib/storage";
+import { formatDocumentAmount, formatMoney } from "@/lib/money";
+import { rateOrFallback } from "@/lib/document-rate";
 import { getInvoiceDetail } from "@/lib/invoices/queries";
-import { loadOriginalInvoiceDocument } from "@/lib/invoices/original-document";
 import { getCompanySettings } from "@/lib/settings/queries";
-import { renderInvoicePdfV2 } from "@/lib/invoices/pdf-v2";
+import { loadOrRenderInvoicePdf } from "@/lib/invoices/pdf-cache";
 import { storedStatus, todayIsoDate } from "@/lib/invoices/status";
 import { onlinePaymentsStatus, publicInvoiceUrl } from "@/lib/payments/online-status";
-import { invoiceAmountDuePence } from "@/lib/invoices/balance";
-import { creditAdjustmentsByInvoice } from "@/lib/credit-notes/adjustments";
+import { invoiceAmountDue, settlementMinor } from "@/lib/invoices/balance";
+import {
+  creditAdjustmentsByInvoice,
+  type CreditAdjustment,
+} from "@/lib/credit-notes/adjustments";
 import { formatIsoDateUk } from "@/lib/dates";
 import { latePaymentCharge } from "@/lib/late-payment";
 import { dueReminderStep } from "@/lib/reminders/schedule";
@@ -192,6 +195,54 @@ export async function drainSendJobs(limit = 20): Promise<{ processed: number; se
 }
 
 /**
+ * Paid so far on invoices from many companies, in each invoice's currency. One
+ * query per company, each scoped to that company through the invoice.
+ */
+async function paidMinorByCompany(
+  db: ReturnType<typeof getDb>,
+  list: { id: string; companyId: string }[],
+) {
+  const byCompany = Map.groupBy(list, (i) => i.companyId);
+  const paid = new Map<string, number>();
+  for (const [companyId, rows] of byCompany) {
+    const totals = await db
+      .select({ invoiceId: payments.invoiceId, total: sum(payments.amountMinor).mapWith(Number) })
+      .from(payments)
+      .innerJoin(invoices, eq(invoices.id, payments.invoiceId))
+      .where(
+        and(
+          inArray(
+            payments.invoiceId,
+            rows.map((r) => r.id),
+          ),
+          eq(invoices.companyId, companyId),
+        ),
+      )
+      .groupBy(payments.invoiceId);
+    for (const r of totals) paid.set(r.invoiceId, r.total ?? 0);
+  }
+  return paid;
+}
+
+/** Credit and write-off totals for invoices from many companies, one query set per company. */
+async function creditAdjustmentsByCompany(
+  db: ReturnType<typeof getDb>,
+  list: { id: string; companyId: string }[],
+) {
+  const byCompany = Map.groupBy(list, (i) => i.companyId);
+  const merged = new Map<string, CreditAdjustment>();
+  for (const [companyId, rows] of byCompany) {
+    const map = await creditAdjustmentsByInvoice(
+      db,
+      companyId,
+      rows.map((r) => r.id),
+    );
+    for (const [id, adj] of map) merged.set(id, adj);
+  }
+  return merged;
+}
+
+/**
  * Queue payment reminders on each company's schedule (days before or after the
  * due date). Each step is sent at most once per invoice, and only the latest
  * step reached is queued, so a missed run never sends a burst of reminders.
@@ -206,12 +257,12 @@ export async function enqueueOverdueReminders(): Promise<number> {
       status: invoices.status,
       issueDate: invoices.issueDate,
       dueDate: invoices.dueDate,
-      grossPence: invoices.grossPence,
+      grossMinor: invoices.grossMinor,
       schedule: companies.reminderScheduleDays,
     })
     .from(invoices)
     .innerJoin(companies, eq(companies.id, invoices.companyId))
-    .innerJoin(clients, eq(clients.id, invoices.clientId))
+    .innerJoin(clients, and(eq(clients.id, invoices.clientId), eq(clients.companyId, invoices.companyId)))
     .where(
       and(
         eq(invoices.status, "sent"),
@@ -220,6 +271,8 @@ export async function enqueueOverdueReminders(): Promise<number> {
         isNotNull(clients.email),
         eq(companies.remindersEnabled, true),
         isNull(companies.suspendedAt),
+        // A demo company's clients are made up; its reminder history is seeded.
+        eq(companies.isDemo, false),
       ),
     );
 
@@ -235,13 +288,9 @@ export async function enqueueOverdueReminders(): Promise<number> {
   if (due.length === 0) return 0;
 
   const ids = due.map((i) => i.id);
-  const [paidRows, credits, existing] = await Promise.all([
-    db
-      .select({ invoiceId: payments.invoiceId, total: sum(payments.amountPence).mapWith(Number) })
-      .from(payments)
-      .where(inArray(payments.invoiceId, ids))
-      .groupBy(payments.invoiceId),
-    creditAdjustmentsByInvoice(db, ids),
+  const [paid, credits, existing] = await Promise.all([
+    paidMinorByCompany(db, due),
+    creditAdjustmentsByCompany(db, due),
     db
       .select({ invoiceId: sendJobs.invoiceId, step: sendJobs.reminderStep })
       .from(sendJobs)
@@ -253,17 +302,13 @@ export async function enqueueOverdueReminders(): Promise<number> {
         ),
       ),
   ]);
-  const paid = new Map(paidRows.map((r) => [r.invoiceId, r.total ?? 0]));
   const done = new Set(existing.map((r) => `${r.invoiceId}:${r.step}`));
 
   let queued = 0;
   for (const inv of due) {
     if (done.has(`${inv.id}:${inv.step}`)) continue;
-    const balance = invoiceAmountDuePence({
-      grossPence: inv.grossPence,
-      paidPence: paid.get(inv.id) ?? 0,
-      ...credits.get(inv.id),
-    });
+    // What the client owes, in the invoice's currency.
+    const balance = invoiceAmountDue(settlementMinor(inv, paid.get(inv.id) ?? 0, credits.get(inv.id)));
     if (balance <= 0) continue;
     await enqueueSendJob("invoice_remind", inv.companyId, inv.id, null, inv.step);
     queued++;
@@ -290,7 +335,8 @@ async function deliverInvoice(invoiceId: string, actorUserId?: string | null) {
   if (!detail.client.email) throw new Error("Client has no email address");
 
   const company = await getCompanySettings(invRow.companyId);
-  const pdfBytes = await loadOrRenderPdf(invoiceId, detail, company);
+  const { bytes: pdfBytes, storedPath } = await loadOrRenderInvoicePdf(detail, { company });
+  if (storedPath) detail.invoice.pdfBlobPath = storedPath;
   const filename = `${detail.invoice.number}.pdf`;
   const companyName = escapeHtml(company.name);
   const invoiceNumber = escapeHtml(detail.invoice.number);
@@ -299,10 +345,11 @@ async function deliverInvoice(invoiceId: string, actorUserId?: string | null) {
   const sender = await resolveClientEmailSender({
     companyId: invRow.companyId,
     companyName: company.name,
+    accountsEmail: company.accountsEmail,
     actorUserId,
   });
 
-  await sendEmail({
+  await sendClientEmail(invRow.companyId, {
     to: detail.client.email,
     from: sender.from,
     replyTo: sender.replyTo,
@@ -347,7 +394,7 @@ async function deliverReminder(
       clientName: clients.name,
     })
     .from(invoices)
-    .innerJoin(clients, eq(invoices.clientId, clients.id))
+    .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
     .where(eq(invoices.id, invoiceId))
     .limit(1);
   if (!row) throw new Error("Invoice not found");
@@ -358,17 +405,20 @@ async function deliverReminder(
 
   const company = await getCompanySettings(row.invoice.companyId);
   const detail = await getInvoiceDetail(row.invoice.companyId, invoiceId);
-  const amountDuePence = detail?.balancePence ?? row.invoice.grossPence;
-  if (amountDuePence <= 0) return false;
+  // In the invoice's currency.
+  const amountDue = detail?.balanceMinor ?? row.invoice.grossMinor;
+  if (amountDue <= 0) return false;
+  const currency = row.invoice.currency;
   const link = invoiceLink(row.invoice.publicToken, company);
   const name = escapeHtml(row.clientName);
   const number = escapeHtml(row.invoice.number);
-  const amount = escapeHtml(formatGBP(amountDuePence));
+  const amount = escapeHtml(formatMoney(amountDue, currency));
   const dueDate = row.invoice.dueDate ?? todayIsoDate();
   const due = escapeHtml(formatIsoDateUk(dueDate) ?? dueDate);
   const sender = await resolveClientEmailSender({
     companyId: row.invoice.companyId,
     companyName: company.name,
+    accountsEmail: company.accountsEmail,
     actorUserId,
   });
 
@@ -380,10 +430,10 @@ async function deliverReminder(
       step === 0
         ? `Invoice ${row.invoice.number} is due today`
         : `Invoice ${row.invoice.number} is due on ${formatIsoDateUk(dueDate)}`;
-    lead = `Just a reminder that invoice ${row.invoice.number} for ${formatGBP(amountDuePence)} is due ${step === 0 ? "today" : `on ${formatIsoDateUk(dueDate)}`}.`;
+    lead = `Just a reminder that invoice ${row.invoice.number} for ${formatMoney(amountDue, currency)} is due ${step === 0 ? "today" : `on ${formatIsoDateUk(dueDate)}`}.`;
   } else {
     subject = `Reminder: invoice ${row.invoice.number} is overdue`;
-    lead = `Invoice ${row.invoice.number} was due on ${formatIsoDateUk(dueDate)} and ${formatGBP(amountDuePence)} remains unpaid.`;
+    lead = `Invoice ${row.invoice.number} was due on ${formatIsoDateUk(dueDate)} and ${formatMoney(amountDue, currency)} remains unpaid.`;
   }
   const leadHtml = beforeDue
     ? `Just a reminder that invoice <strong>${number}</strong> for ${amount} is due ${step === 0 ? "today" : `on ${due}`}.`
@@ -392,13 +442,20 @@ async function deliverReminder(
   const charge =
     // Payment history on imports can be incomplete, so interest could be wrong.
     !beforeDue && company.latePaymentCharges && row.invoice.source !== "import"
-      ? latePaymentCharge({ amountDuePence, dueDate, asOf: todayIsoDate() })
+      ? latePaymentCharge({
+          amountDue,
+          dueDate,
+          asOf: todayIsoDate(),
+          fxRate: isForeignDocumentCurrency(currency)
+            ? await rateOrFallback(currency, todayIsoDate(), row.invoice.fxRate)
+            : 1,
+        })
       : null;
   const chargeText = charge
-    ? `Under the Late Payment of Commercial Debts (Interest) Act 1998 we're entitled to statutory interest at ${charge.ratePercent}% a year (Bank of England base rate of ${charge.basePercent}% plus 8%) and fixed compensation of ${formatGBP(charge.compensationPence)}. Interest to date is ${formatGBP(charge.interestPence)} and is adding up at ${formatGBP(charge.dailyInterestPence)} a day until the invoice is paid.`
+    ? `Under the Late Payment of Commercial Debts (Interest) Act 1998 we're entitled to statutory interest at ${charge.ratePercent}% a year (Bank of England base rate of ${charge.basePercent}% plus 8%) and fixed compensation of ${formatDocumentAmount(charge.compensation, charge.compensationPence, currency)}. Interest to date is ${formatMoney(charge.interest, currency)} and is adding up at ${formatMoney(charge.dailyInterest, currency)} a day until the invoice is paid.`
     : null;
 
-  await sendEmail({
+  await sendClientEmail(row.invoice.companyId, {
     to: row.clientEmail,
     from: sender.from,
     replyTo: sender.replyTo,
@@ -407,42 +464,4 @@ async function deliverReminder(
     text: `${lead}${chargeText ? `\n\n${chargeText}` : ""}\n\n${link.text}`,
   });
   return true;
-}
-
-async function loadOrRenderPdf(
-  invoiceId: string,
-  detail: NonNullable<Awaited<ReturnType<typeof getInvoiceDetail>>>,
-  company: Awaited<ReturnType<typeof getCompanySettings>>,
-): Promise<Uint8Array> {
-  const original = await loadOriginalInvoiceDocument(detail.invoice);
-  if (original) return original;
-
-  // An import's cached PDF could predate the record marking.
-  if (detail.invoice.source !== "import" && detail.invoice.pdfBlobPath?.includes(".v2.")) {
-    try {
-      const stored = await getStorage().get(detail.invoice.pdfBlobPath);
-      return new Uint8Array(stored.body);
-    } catch {
-      // Fall through to render.
-    }
-  }
-
-  const pdfBytes = await renderInvoicePdfV2({
-    invoice: detail.invoice,
-    client: detail.client,
-    lines: detail.lines,
-    company,
-  });
-  const stored = await getStorage().put(
-    `invoices/${invoiceId}.v2.pdf`,
-    Buffer.from(pdfBytes),
-    "application/pdf",
-  );
-  const db = getDb();
-  await db
-    .update(invoices)
-    .set({ pdfBlobPath: stored.path })
-    .where(eq(invoices.id, invoiceId));
-  detail.invoice.pdfBlobPath = stored.path;
-  return pdfBytes;
 }

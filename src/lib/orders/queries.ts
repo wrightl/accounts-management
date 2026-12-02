@@ -1,5 +1,6 @@
 import "server-only";
-import { and, desc, eq } from "drizzle-orm";
+import type { StoredLineTax } from "@/lib/tax-codes";
+import { and, asc, count, desc, eq, type SQL } from "drizzle-orm";
 import { getDb } from "@/db";
 import { clientDisplayNameSql } from "@/lib/clients/sql";
 import {
@@ -8,10 +9,13 @@ import {
   orderLineItems,
   orderPaymentMilestones,
   orders,
-  quotePaymentMilestones,
   quotes,
 } from "@/db/schema";
-import { formatGBP } from "@/lib/money";
+import { rowOfCompany } from "@/lib/tenant-scope";
+import { type ListPaging, fetchPage } from "@/lib/list-paging";
+import { formatDocumentAmount, formatMoney } from "@/lib/money";
+import { sortExpr, sortNumbered, sortRank, sortText } from "@/lib/sql-paging";
+import type { TableSort } from "@/lib/table-sort";
 import {
   effectiveStatus,
   todayIsoDate,
@@ -20,32 +24,74 @@ import {
 import {
   getUsedMilestoneIds,
   resolveMilestoneAmountPence,
-  sumInvoicedPenceForOrder,
+  sumInvoicedForOrder,
 } from "@/lib/orders/invoice-from-order";
 import type { PaymentMilestoneInput } from "@/lib/quotes/payment-schedule";
 
-export async function listOrders(companyId: string) {
-  const db = getDb();
-  const rows = await db
-    .select({
-      id: orders.id,
-      number: orders.number,
-      status: orders.status,
-      issueDate: orders.issueDate,
-      grossPence: orders.grossPence,
-      clientName: clientDisplayNameSql.as("client_name"),
-      quoteNumber: quotes.number,
-    })
-    .from(orders)
-    .innerJoin(clients, eq(orders.clientId, clients.id))
-    .leftJoin(quotes, eq(orders.quoteId, quotes.id))
-    .where(eq(orders.companyId, companyId))
-    .orderBy(desc(orders.createdAt));
+export type OrderSortColumn = "created" | "number" | "client" | "quote" | "status" | "total";
+const ORDER_STATUS_ORDER = ["draft", "active", "completed", "cancelled"] as const;
 
-  return rows.map((r) => ({
-    ...r,
-    grossFormatted: formatGBP(r.grossPence),
-  }));
+function orderListOrderBy({ sort, dir }: TableSort<OrderSortColumn>): SQL[] {
+  const by = sortExpr(dir);
+  const tiebreak = [desc(orders.createdAt), desc(orders.id)];
+  switch (sort) {
+    case "number":
+      return [...sortNumbered(dir, orders.number), ...tiebreak];
+    case "client":
+      return [by(sortText(clientDisplayNameSql)), ...tiebreak];
+    case "quote":
+      return [...sortNumbered(dir, quotes.number), ...tiebreak];
+    case "status":
+      return [by(sortRank(orders.status, ORDER_STATUS_ORDER)), ...tiebreak];
+    case "total":
+      return [by(orders.grossPence), ...tiebreak];
+    case "created":
+      return dir === "asc" ? [asc(orders.createdAt), asc(orders.id)] : tiebreak;
+  }
+}
+
+/** One page of the orders list, sorted in the database. */
+export async function listOrderPage(
+  companyId: string,
+  options: TableSort<OrderSortColumn> & ListPaging,
+) {
+  const db = getDb();
+  const where = eq(orders.companyId, companyId);
+  const clientJoin = and(eq(orders.clientId, clients.id), eq(clients.companyId, companyId));
+  const quoteJoin = and(eq(orders.quoteId, quotes.id), eq(quotes.companyId, companyId));
+  const page = await fetchPage(
+    options,
+    async () =>
+      (await db.select({ n: count() }).from(orders).innerJoin(clients, clientJoin).where(where))[0]
+        ?.n ?? 0,
+    ({ limit, offset }) =>
+      db
+        .select({
+          id: orders.id,
+          number: orders.number,
+          status: orders.status,
+          issueDate: orders.issueDate,
+          grossPence: orders.grossPence,
+          grossMinor: orders.grossMinor,
+          currency: orders.currency,
+          clientName: clientDisplayNameSql.as("client_name"),
+          quoteNumber: quotes.number,
+        })
+        .from(orders)
+        .innerJoin(clients, clientJoin)
+        .leftJoin(quotes, quoteJoin)
+        .where(where)
+        .orderBy(...orderListOrderBy(options))
+        .limit(limit)
+        .offset(offset),
+  );
+  return {
+    ...page,
+    rows: page.rows.map((r) => ({
+      ...r,
+      grossFormatted: formatDocumentAmount(r.grossMinor, r.grossPence, r.currency),
+    })),
+  };
 }
 
 export async function getOrderDetail(companyId: string, id: string) {
@@ -53,8 +99,8 @@ export async function getOrderDetail(companyId: string, id: string) {
   const rows = await db
     .select({ order: orders, client: clients, quote: quotes })
     .from(orders)
-    .innerJoin(clients, eq(orders.clientId, clients.id))
-    .leftJoin(quotes, eq(orders.quoteId, quotes.id))
+    .innerJoin(clients, and(eq(orders.clientId, clients.id), eq(clients.companyId, orders.companyId)))
+    .leftJoin(quotes, and(eq(orders.quoteId, quotes.id), eq(quotes.companyId, orders.companyId)))
     .where(and(eq(orders.id, id), eq(orders.companyId, companyId)))
     .limit(1);
   if (!rows[0]) return null;
@@ -62,13 +108,23 @@ export async function getOrderDetail(companyId: string, id: string) {
   const lines = await db
     .select()
     .from(orderLineItems)
-    .where(eq(orderLineItems.orderId, id))
+    .where(
+      and(
+        eq(orderLineItems.orderId, id),
+        rowOfCompany(orderLineItems.orderId, orders, companyId),
+      ),
+    )
     .orderBy(orderLineItems.position);
 
   const milestones = await db
     .select()
     .from(orderPaymentMilestones)
-    .where(eq(orderPaymentMilestones.orderId, id))
+    .where(
+      and(
+        eq(orderPaymentMilestones.orderId, id),
+        rowOfCompany(orderPaymentMilestones.orderId, orders, companyId),
+      ),
+    )
     .orderBy(orderPaymentMilestones.position);
 
   const invoiceRows = await db
@@ -79,6 +135,8 @@ export async function getOrderDetail(companyId: string, id: string) {
       issueDate: invoices.issueDate,
       dueDate: invoices.dueDate,
       grossPence: invoices.grossPence,
+      grossMinor: invoices.grossMinor,
+      currency: invoices.currency,
       paymentMilestoneId: invoices.paymentMilestoneId,
     })
     .from(invoices)
@@ -86,18 +144,20 @@ export async function getOrderDetail(companyId: string, id: string) {
     .orderBy(desc(invoices.createdAt));
 
   const today = todayIsoDate();
-  const priorInvoicedPence = await sumInvoicedPenceForOrder(db, id);
+  // In the order's currency.
+  const priorInvoicedPence = await sumInvoicedForOrder(db, companyId, id);
   const usedMilestoneIds = await getUsedMilestoneIds(db, id);
 
   const order = rows[0].order;
-  const remainingPence = Math.max(0, order.grossPence - priorInvoicedPence);
+  const remainingPence = Math.max(0, order.grossMinor - priorInvoicedPence);
+  const money = (minor: number) => formatMoney(minor, order.currency);
 
   const availableMilestones = milestones
     .filter((m) => !usedMilestoneIds.has(m.id))
     .map((m) => {
       let amountPence: number;
       try {
-        amountPence = resolveMilestoneAmountPence(m, order.grossPence);
+        amountPence = resolveMilestoneAmountPence(m, order.grossMinor);
       } catch {
         amountPence = 0;
       }
@@ -105,7 +165,7 @@ export async function getOrderDetail(companyId: string, id: string) {
         id: m.id,
         label: m.label,
         amountPence,
-        amountFormatted: formatGBP(amountPence),
+        amountFormatted: money(amountPence),
         dueDate: m.dueDate,
         dueInDays: m.dueInDays,
         disabled: amountPence > remainingPence,
@@ -115,7 +175,7 @@ export async function getOrderDetail(companyId: string, id: string) {
   return {
     order: {
       ...order,
-      grossFormatted: formatGBP(order.grossPence),
+      grossFormatted: money(order.grossMinor),
     },
     client: rows[0].client,
     quote: rows[0].quote,
@@ -124,32 +184,22 @@ export async function getOrderDetail(companyId: string, id: string) {
     invoices: invoiceRows.map((inv) => ({
       ...inv,
       status: effectiveStatus(inv.status as InvoiceStatus, inv.dueDate, today),
-      grossFormatted: formatGBP(inv.grossPence),
+      grossFormatted: formatMoney(inv.grossMinor, inv.currency),
     })),
     priorInvoicedPence,
     remainingPence,
-    remainingFormatted: formatGBP(remainingPence),
+    remainingFormatted: money(remainingPence),
     availableMilestones,
   };
-}
-
-export async function getQuotePaymentMilestones(quoteId: string) {
-  const db = getDb();
-  return db
-    .select()
-    .from(quotePaymentMilestones)
-    .where(eq(quotePaymentMilestones.quoteId, quoteId))
-    .orderBy(quotePaymentMilestones.position);
 }
 
 export type OrderLineValue = {
   description: string;
   quantity: number;
   unitPricePence: number;
-  vatRate: number;
   discountPercent: number;
   position: number;
-};
+} & StoredLineTax;
 
 export function milestoneRowsToInsert(
   orderId: string,

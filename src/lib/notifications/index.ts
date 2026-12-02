@@ -17,6 +17,8 @@ export {
   loadUserChannelOverrides,
   saveCompanyChannelDefaults,
   saveUserChannelOverrides,
+  loadHidePushDetails,
+  saveHidePushDetails,
   type EventChannelMatrix,
 } from "./prefs";
 
@@ -24,6 +26,7 @@ export { notify, notifyUsers, type NotifyResult } from "./create";
 
 export {
   listNotifications,
+  listNotificationPage,
   countUnreadNotifications,
   getNotificationForUser,
   markNotificationRead,

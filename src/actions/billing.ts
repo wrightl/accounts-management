@@ -1,5 +1,6 @@
 'use server';
 
+import { refuseInDemo } from '@/lib/demo/guard';
 import { redirect } from 'next/navigation';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -49,6 +50,8 @@ export async function selectBillingPlan(
     const { requireActionPermission } = await import('@/lib/auth');
     const authz = await requireActionPermission('settings:manage');
     if (!authz.ok) return authz;
+    const refused = refuseInDemo(authz.user);
+    if (refused) return refused;
     if (!authz.user.companyId) {
         return { ok: false, error: 'Complete onboarding first.' };
     }
@@ -114,6 +117,8 @@ async function requireSubscribeGateCompany(): Promise<
     const { requireActionPermission } = await import('@/lib/auth');
     const authz = await requireActionPermission('settings:manage');
     if (!authz.ok) return authz;
+    const refused = refuseInDemo(authz.user);
+    if (refused) return refused;
     if (!authz.user.companyId) {
         return { ok: false, error: 'Complete onboarding first.' };
     }
@@ -195,6 +200,8 @@ async function requireCompanyBillingAuth(): Promise<
     const { requireActionPermission } = await import('@/lib/auth');
     const authz = await requireActionPermission('settings:manage');
     if (!authz.ok) return authz;
+    const refused = refuseInDemo(authz.user);
+    if (refused) return refused;
     if (!authz.user.companyId) {
         return { ok: false, error: 'Complete onboarding first.' };
     }

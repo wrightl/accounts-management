@@ -4,24 +4,32 @@ import { createTestDb, type TestDatabase } from "@/db/pglite";
 import { setTestDb, type Database } from "@/db";
 import {
   auditLog,
+  bankAccounts,
+  bankTransactions,
   clients,
   companies,
+  fxRates,
   invoiceImportBatches,
   invoiceImportDrafts,
   invoicePdfReads,
   invoices,
+  payments,
+  reconciliationMatches,
   users,
 } from "@/db/schema";
 import {
   approveImportDrafts,
   createPdfImportBatch,
+  findImportDraftBankMatches,
   updateImportDraft,
   uploadInvoicePdf,
 } from "@/actions/invoice-import-pdf";
 import {
   commitInvoiceImportChunk,
   discardInvoiceImport,
+  setImportDraftClient,
   setImportDraftsSkipped,
+  undoInvoiceImport,
 } from "@/actions/invoice-import";
 import { GET as draftDocument } from "@/app/api/invoice-imports/drafts/[id]/document/route";
 import { deleteCompanyById } from "@/lib/companies/delete";
@@ -32,7 +40,11 @@ import { getStorage } from "@/lib/storage";
 import { commitAll } from "@/lib/test/import-invoices";
 import { seedCompany } from "@/lib/test/seed-company";
 
-const { generateText } = vi.hoisted(() => ({ generateText: vi.fn() }));
+const { generateText, readLocally, ai } = vi.hoisted(() => ({
+  generateText: vi.fn(),
+  readLocally: vi.fn(),
+  ai: { on: true },
+}));
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({
@@ -54,8 +66,12 @@ vi.mock("ai", () => ({
   Output: { object: (opts: unknown) => opts },
 }));
 vi.mock("@/lib/ai/models", () => ({
-  aiGatewayConfigured: () => true,
+  aiGatewayConfigured: () => ai.on,
   INVOICE_EXTRACT_MODEL: "test/model",
+}));
+vi.mock("@/lib/invoices/import/pdf-local", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/invoices/import/pdf-local")>()),
+  readInvoicePdfLocally: readLocally,
 }));
 
 const reading = {
@@ -106,6 +122,9 @@ beforeEach(async () => {
   });
   generateText.mockReset();
   generateText.mockResolvedValue({ output: reading, usage: {} });
+  ai.on = true;
+  readLocally.mockReset();
+  readLocally.mockRejectedValue(new Error("No text found in the PDF"));
 });
 
 afterEach(async () => {
@@ -144,11 +163,46 @@ describe("uploading a PDF", () => {
     expect(await db.select().from(invoices)).toEqual([]);
   });
 
-  it("leaves an editable draft when reading fails", async () => {
+  it("leaves an editable draft when neither the model nor the local read can read it", async () => {
     generateText.mockRejectedValue(new Error("model down"));
     const draft = await upload(await newBatch());
+    expect(readLocally).toHaveBeenCalled();
     expect(draft.errors.join()).toContain("couldn't read");
     expect(draft.documentPath).toBeTruthy();
+  });
+
+  it("reads locally when the model fails, and says so", async () => {
+    generateText.mockRejectedValue(new Error("model down"));
+    readLocally.mockResolvedValue({ ...reading, issuerName: null, lines: [] });
+    const draft = await upload(await newBatch());
+    expect(draft.parsed).toMatchObject({ number: "PDF-1", grossPence: 12_000 });
+    expect(draft.warnings.join()).toContain("Read without AI");
+  });
+
+  it("doesn't count a failed AI read against the allowance", async () => {
+    generateText.mockRejectedValue(new Error("model down"));
+    await upload(await newBatch());
+    const [row] = await db.select().from(invoicePdfReads).where(eq(invoicePdfReads.companyId, companyId));
+    expect(row.reads).toBe(0);
+  });
+
+  it("gives the local read only the time left in the request", async () => {
+    generateText.mockRejectedValue(new Error("timed out"));
+    await upload(await newBatch());
+    const [, budget] = readLocally.mock.calls[0];
+    expect(budget).toBeGreaterThan(0);
+    expect(budget).toBeLessThanOrEqual(55_000);
+  });
+
+  it("reads locally with no AI call when AI isn't set up", async () => {
+    ai.on = false;
+    readLocally.mockResolvedValue({ ...reading, issuerName: null, lines: [] });
+    const draft = await upload(await newBatch());
+    expect(generateText).not.toHaveBeenCalled();
+    expect(draft.parsed).toMatchObject({ number: "PDF-1" });
+    expect(draft.warnings.join()).toContain("Read without AI");
+    const reads = await db.select().from(invoicePdfReads);
+    expect(reads).toEqual([]);
   });
 
   it("leaves an editable draft when the model's answer is unusable", async () => {
@@ -175,17 +229,17 @@ describe("uploading a PDF", () => {
     expect(generateText).not.toHaveBeenCalled();
   });
 
-  it("stops at the monthly limit, with no AI call", async () => {
+  it("reads locally at the monthly limit, with no AI call", async () => {
     const batchId = await newBatch();
     await db.insert(invoicePdfReads).values({
       companyId,
       month: todayIsoDate().slice(0, 7),
       reads: 25,
     });
-    const result = await uploadInvoicePdf(batchId, pdf());
-    expect(result.ok).toBe(false);
-    expect(!result.ok && result.error).toContain("limit");
+    readLocally.mockResolvedValue({ ...reading, issuerName: null, lines: [] });
+    const draft = await upload(batchId);
     expect(generateText).not.toHaveBeenCalled();
+    expect(draft.warnings.join()).toContain("25 AI reads are used up");
   });
 
   it("doesn't win back allowance by discarding", async () => {
@@ -198,9 +252,9 @@ describe("uploading a PDF", () => {
     await upload(first);
     await discardInvoiceImport(first);
     generateText.mockClear();
-    const result = await uploadInvoicePdf(await newBatch(), pdf());
-    expect(result.ok).toBe(false);
+    await uploadInvoicePdf(await newBatch(), pdf());
     expect(generateText).not.toHaveBeenCalled();
+    expect(readLocally).toHaveBeenCalledTimes(1);
   });
 
   it("can't exceed the limit with parallel uploads", async () => {
@@ -214,8 +268,9 @@ describe("uploading a PDF", () => {
       uploadInvoicePdf(batchId, pdf()),
       uploadInvoicePdf(batchId, pdf()),
     ]);
-    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.every((r) => r.ok)).toBe(true);
     expect(generateText).toHaveBeenCalledTimes(1);
+    expect(readLocally).toHaveBeenCalledTimes(1);
   });
 
   it("doesn't count a duplicate against the limit", async () => {
@@ -235,14 +290,80 @@ describe("uploading a PDF", () => {
     expect(draft.warnings.join()).toContain("bill you received");
   });
 
-  it("blocks a file holding several invoices, and non-GBP", async () => {
+  it("blocks a file holding several invoices, and a currency invoices can't be in", async () => {
     generateText.mockResolvedValue({
-      output: { ...reading, invoiceCount: 3, currency: "EUR" },
+      output: { ...reading, invoiceCount: 3, currency: "JPY" },
       usage: {},
     });
     const draft = await upload(await newBatch());
     expect(draft.errors.join()).toContain("several invoices");
-    expect(draft.errors.join()).toContain("EUR");
+    expect(draft.errors.join()).toContain("JPY");
+  });
+
+  it("keeps another currency on the draft and asks for it to be checked", async () => {
+    generateText.mockResolvedValue({ output: { ...reading, currency: "EUR" }, usage: {} });
+    const draft = await upload(await newBatch());
+    expect(draft.parsed.currency).toBe("EUR");
+    expect(draft.errors.join()).not.toContain("EUR");
+    expect(draft.warnings.join()).toContain("Read as EUR");
+  });
+});
+
+describe("choosing the client", () => {
+  it("links a later PDF for the same client to the one chosen earlier", async () => {
+    const [chosen] = await db
+      .insert(clients)
+      .values({ companyId, name: "Chosen Client" })
+      .returning();
+    const batchId = await newBatch();
+    const first = await upload(batchId);
+    expect(first.clientId).toBeNull();
+    expect((await setImportDraftClient(batchId, first.id, chosen.id)).ok).toBe(true);
+
+    generateText.mockResolvedValueOnce({ output: { ...reading, number: "PDF-2" }, usage: {} });
+    const second = await upload(batchId);
+    expect(second.clientId).toBe(chosen.id);
+  });
+
+  it("starts linked to an existing client with the same email", async () => {
+    const [existing] = await db
+      .insert(clients)
+      .values({ companyId, name: "Jane", email: "jane@acme.example" })
+      .returning();
+    const draft = await upload(await newBatch());
+    expect(draft.clientId).toBe(existing.id);
+  });
+});
+
+describe("uploading the same file again", () => {
+  it("allows a file held by an import that was never saved", async () => {
+    await upload(await newBatch(), pdf("%PDF-1.4 abandoned"));
+    const again = await uploadInvoicePdf(await newBatch(), pdf("%PDF-1.4 abandoned"));
+    expect(again.ok).toBe(true);
+  });
+
+  it("refuses it once it's on a saved invoice", async () => {
+    const batchId = await newBatch();
+    const draft = await upload(batchId, pdf("%PDF-1.4 saved"));
+    await approveImportDrafts(batchId, { draftId: draft.id });
+    await commitAll(batchId);
+    const again = await uploadInvoicePdf(await newBatch(), pdf("%PDF-1.4 saved"));
+    expect(again).toMatchObject({ ok: false, error: expect.stringContaining("already attached to invoice") });
+  });
+
+  it("won't save the same file from two open imports", async () => {
+    const first = await newBatch();
+    const a = await upload(first, pdf("%PDF-1.4 twice"));
+    generateText.mockResolvedValue({ output: { ...reading, number: "PDF-2" }, usage: {} });
+    const second = await newBatch();
+    const b = await upload(second, pdf("%PDF-1.4 twice"));
+    await approveImportDrafts(first, { draftId: a.id });
+    await approveImportDrafts(second, { draftId: b.id });
+    await commitAll(first);
+
+    const result = await commitInvoiceImportChunk(second);
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining("already attached to invoice PDF-1") });
+    expect(await db.select().from(invoices)).toHaveLength(1);
   });
 });
 
@@ -324,6 +445,25 @@ describe("reviewing", () => {
     await approveImportDrafts(batchId, { allWithoutProblems: true });
     const review = await getImportBatchReview(companyId, batchId);
     expect(review?.counts).toMatchObject({ ready: 1, needs_review: 1 });
+  });
+
+  it("never bulk-approves a draft read without AI, but approves it on its own", async () => {
+    const batchId = await newBatch();
+    await upload(batchId);
+    ai.on = false;
+    readLocally.mockResolvedValue({ ...reading, number: "PDF-2", issuerName: null, lines: [] });
+    const local = await upload(batchId);
+    expect(local.errors).toEqual([]);
+
+    expect((await getImportBatchReview(companyId, batchId))?.approvable).toBe(1);
+    await approveImportDrafts(batchId, { allWithoutProblems: true });
+    expect((await getImportBatchReview(companyId, batchId))?.counts).toMatchObject({
+      ready: 1,
+      needs_review: 1,
+    });
+
+    await approveImportDrafts(batchId, { draftId: local.id });
+    expect((await getImportBatchReview(companyId, batchId))?.counts).toMatchObject({ ready: 2 });
   });
 
   it("uses the same duplicate check as CSV", async () => {
@@ -471,6 +611,167 @@ describe("tenancy", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Security-Policy")).toBe("frame-ancestors 'self'");
     expect(res.headers.get("Content-Type")).toBe("application/pdf");
+  });
+});
+
+describe("linking a bank payment", () => {
+  async function credit(amountPence = 12_000, bookedAt = "2026-04-10") {
+    const [account] = await db
+      .insert(bankAccounts)
+      .values({ companyId, name: "Starling", provider: "starling" })
+      .returning();
+    const [tx] = await db
+      .insert(bankTransactions)
+      .values({
+        bankAccountId: account.id,
+        externalId: `tx-${Math.random()}`,
+        bookedAt,
+        amountPence,
+        counterparty: "ACME LTD",
+        reference: "PDF-1",
+      })
+      .returning();
+    return tx;
+  }
+
+  const paid = (parsed: typeof invoiceImportDrafts.$inferSelect["parsed"]) => ({
+    ...parsed,
+    amountPaidPence: parsed.grossPence,
+    paidDate: "2026-04-01",
+  });
+
+  it("offers matching payments, then reconciles on save and unlinks on undo", async () => {
+    const tx = await credit();
+    await credit(5_000);
+    const batchId = await newBatch();
+    const draft = await upload(batchId);
+
+    const found = await findImportDraftBankMatches(batchId, draft.id);
+    expect(found.ok && found.matches.map((m) => m.bankTransactionId)).toEqual([tx.id]);
+
+    expect(await updateImportDraft(batchId, draft.id, paid(draft.parsed), tx.id)).toMatchObject({ ok: true });
+    const [row] = await db.select().from(invoiceImportDrafts).where(eq(invoiceImportDrafts.id, draft.id));
+    expect(row.bankTransactionId).toBe(tx.id);
+    expect(row.parsed.paidDate).toBe("2026-04-10");
+
+    await approveImportDrafts(batchId, { draftId: draft.id });
+    await commitAll(batchId);
+    const [invoice] = await db.select().from(invoices);
+    expect(invoice.status).toBe("paid");
+    const [match] = await db.select().from(reconciliationMatches);
+    expect(match).toMatchObject({
+      bankTransactionId: tx.id,
+      matchType: "invoice_payment",
+      invoiceId: invoice.id,
+      confirmed: true,
+    });
+    const [payment] = await db.select().from(payments);
+    expect(match.paymentId).toBe(payment.id);
+
+    expect((await undoInvoiceImport(batchId)).ok).toBe(true);
+    expect(await db.select().from(invoices)).toEqual([]);
+    expect(await db.select().from(reconciliationMatches)).toEqual([]);
+  });
+
+  it("leaves a foreign invoice's bank payment to be linked once it's saved", async () => {
+    const tx = await credit();
+    await db
+      .insert(fxRates)
+      .values({ currency: "USD", observationDate: "2026-02-01", foreignPerGbp: 1.25 });
+    const batchId = await newBatch();
+    const draft = await upload(batchId);
+    const usd = { ...paid(draft.parsed), currency: "USD" };
+
+    const linked = await updateImportDraft(batchId, draft.id, usd, tx.id);
+    expect(linked).toMatchObject({ ok: false });
+    expect(!linked.ok && linked.error).toContain("from the invoice once the import is saved");
+
+    expect(await updateImportDraft(batchId, draft.id, usd)).toMatchObject({ ok: true });
+    expect(await findImportDraftBankMatches(batchId, draft.id)).toEqual({ ok: true, matches: [] });
+
+    // A link that got onto the draft anyway is caught on saving.
+    await approveImportDrafts(batchId, { draftId: draft.id });
+    await db
+      .update(invoiceImportDrafts)
+      .set({ bankTransactionId: tx.id })
+      .where(eq(invoiceImportDrafts.id, draft.id));
+    const saved = await commitInvoiceImportChunk(batchId);
+    expect(saved).toMatchObject({ ok: false });
+    expect(!saved.ok && saved.error).toContain("from the invoice once the import is saved");
+    expect(await db.select().from(invoices)).toEqual([]);
+  });
+
+  it("won't undo an import payment that was later reconciled by hand", async () => {
+    const tx = await credit();
+    const batchId = await newBatch();
+    const draft = await upload(batchId);
+    await updateImportDraft(batchId, draft.id, paid(draft.parsed));
+    await approveImportDrafts(batchId, { draftId: draft.id });
+    await commitAll(batchId);
+    const [invoice] = await db.select().from(invoices);
+    const [payment] = await db.select().from(payments);
+    await db.insert(reconciliationMatches).values({
+      bankTransactionId: tx.id,
+      matchType: "invoice_payment",
+      paymentId: payment.id,
+      invoiceId: invoice.id,
+      confirmed: true,
+    });
+
+    const result = await undoInvoiceImport(batchId);
+    expect(result).toMatchObject({
+      ok: true,
+      kept: [expect.objectContaining({ reason: "Matched to a bank transaction" })],
+    });
+    expect(await db.select().from(invoices)).toHaveLength(1);
+    expect(await db.select().from(reconciliationMatches)).toHaveLength(1);
+  });
+
+  it("refuses a payment for the wrong amount, one already reconciled, or an unpaid invoice", async () => {
+    const wrong = await credit(5_000);
+    const taken = await credit();
+    await db.insert(reconciliationMatches).values({
+      bankTransactionId: taken.id,
+      matchType: "transfer",
+      confirmed: true,
+    });
+    const fine = await credit();
+    const batchId = await newBatch();
+    const draft = await upload(batchId);
+
+    expect((await updateImportDraft(batchId, draft.id, paid(draft.parsed), wrong.id)).ok).toBe(false);
+    expect((await updateImportDraft(batchId, draft.id, paid(draft.parsed), taken.id)).ok).toBe(false);
+    expect((await updateImportDraft(batchId, draft.id, draft.parsed, fine.id)).ok).toBe(false);
+  });
+
+  it("won't save if the payment was reconciled elsewhere after review", async () => {
+    const tx = await credit();
+    const batchId = await newBatch();
+    const draft = await upload(batchId);
+    await updateImportDraft(batchId, draft.id, paid(draft.parsed), tx.id);
+    await approveImportDrafts(batchId, { draftId: draft.id });
+    await db.insert(reconciliationMatches).values({
+      bankTransactionId: tx.id,
+      matchType: "transfer",
+      confirmed: true,
+    });
+
+    const result = await commitInvoiceImportChunk(batchId);
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining("already reconciled") });
+    expect(await db.select().from(invoices)).toEqual([]);
+  });
+});
+
+describe("the client on a draft", () => {
+  it("can't be changed by editing the draft", async () => {
+    const batchId = await newBatch();
+    const draft = await upload(batchId);
+    await updateImportDraft(batchId, draft.id, {
+      ...draft.parsed,
+      client: { ...draft.parsed.client, name: "Someone else", key: "other" },
+    });
+    const [row] = await db.select().from(invoiceImportDrafts).where(eq(invoiceImportDrafts.id, draft.id));
+    expect(row.parsed.client).toEqual(draft.parsed.client);
   });
 });
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { Pencil } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition, type FormEvent } from "react";
 import { updateMyInboundAlias } from "@/actions/inbound-alias";
@@ -58,7 +59,7 @@ export function InboundAddress({
     return (
       <form
         onSubmit={onSave}
-        className="mt-4 rounded-lg border border-border bg-wash/50 px-4 py-3 text-sm"
+        className="mt-4 rounded-xl border border-border bg-wash/50 px-4 py-3 text-sm"
       >
         <Label htmlFor="inbound-alias">Your address for emailing receipts</Label>
         <div className="flex flex-wrap items-center gap-2">
@@ -104,7 +105,7 @@ export function InboundAddress({
   }
 
   return (
-    <div className="mt-4 rounded-lg border border-border bg-wash/50 px-4 py-3 text-sm">
+    <div className="mt-4 rounded-xl border border-border bg-wash/50 px-4 py-3 text-sm">
       <div className="flex flex-wrap items-center gap-3">
         <span className="min-w-0 flex-1 text-muted">
           Email receipts to{" "}
@@ -113,6 +114,7 @@ export function InboundAddress({
         </span>
         <CopyButton value={address} />
         <Button type="button" variant="secondary" className="text-xs" onClick={() => setEditing(true)}>
+          <Pencil className="h-4 w-4" />
           Change
         </Button>
       </div>

@@ -15,6 +15,7 @@ import {
   reimbursementUpdateRawFromFormData,
 } from "@/lib/reimbursements/schema";
 import { DisplayDate } from "@/components/date-format-provider";
+import { PAGE_WIDTH } from "@/components/ui/page-width";
 
 export function EditReimbursementForm({
   id,
@@ -62,7 +63,7 @@ export function EditReimbursementForm({
     <form
       ref={formRef}
       noValidate
-      className="max-w-xl space-y-4"
+      className={`${PAGE_WIDTH.reading} space-y-4`}
       onSubmit={preventResetSubmit((formData) => {
         formData.set("expenseIdsJson", JSON.stringify([...selected]));
         formData.set("reference", reference);
@@ -108,7 +109,7 @@ export function EditReimbursementForm({
             No reimbursable expenses available for this founder.
           </p>
         ) : (
-          <ul className="mt-2 max-h-64 space-y-2 overflow-y-auto rounded-lg border border-border p-3">
+          <ul className="mt-2 max-h-64 space-y-2 overflow-y-auto rounded-xl border border-border p-3">
             {expenses.map((e) => (
               <li key={e.id} className="flex items-center gap-3 text-sm">
                 <input

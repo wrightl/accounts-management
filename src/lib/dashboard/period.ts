@@ -1,18 +1,34 @@
 import {
   eachMonth,
+  financialYearEndDate,
   financialYearStartDate,
   formatPeriodRangeLabel,
+  resolveFinancialYearPeriod,
   resolvePeriod,
   todayIsoDate,
   type ResolvedSpendingPeriod,
 } from "@/lib/dates";
 
-/** Dashboard period chips — subset of spending presets plus trailing 12 months. */
+/**
+ * Dashboard period chips — subset of spending presets plus trailing 12 months,
+ * or an earlier financial year as `fy-<year it starts in>`.
+ */
 export type DashboardPeriodKey =
   | "this-month"
   | "last-3-months"
   | "fy"
-  | "trailing-12";
+  | "trailing-12"
+  | PastFinancialYearKey;
+
+export type PastFinancialYearKey = `fy-${number}`;
+
+const PAST_FY_KEY = /^fy-(\d{4})$/;
+
+/** The year an `fy-YYYY` key's financial year starts in, otherwise null. */
+export function pastFinancialYearStart(key: DashboardPeriodKey): number | null {
+  const match = PAST_FY_KEY.exec(key);
+  return match ? Number(match[1]) : null;
+}
 
 export const DASHBOARD_PERIOD_OPTIONS: Array<{
   value: DashboardPeriodKey;
@@ -35,7 +51,39 @@ export function parseDashboardPeriod(
   ) {
     return raw;
   }
+  if (raw && PAST_FY_KEY.test(raw)) {
+    return raw as PastFinancialYearKey;
+  }
   return "this-month";
+}
+
+/** Short label for the financial year starting in `fyStartYear`: "FY 2024/25", or "FY 2024" for a December year end. */
+export function financialYearShortLabel(fyEndMonth: number, fyStartYear: number): string {
+  if (fyEndMonth === 12) return `FY ${fyStartYear}`;
+  return `FY ${fyStartYear}/${String((fyStartYear + 1) % 100).padStart(2, "0")}`;
+}
+
+/**
+ * Finished financial years, newest first, back to the one holding
+ * `earliestIso` and at most `max` of them.
+ */
+export function pastFinancialYearOptions(
+  fyEndMonth: number,
+  earliestIso: string,
+  today: string = todayIsoDate(),
+  max = 6,
+): Array<{ value: PastFinancialYearKey; label: string }> {
+  const currentStartYear = parseIso(financialYearStartDate(fyEndMonth, today)).year;
+  const earliestStartYear = parseIso(financialYearStartDate(fyEndMonth, earliestIso)).year;
+  const options: Array<{ value: PastFinancialYearKey; label: string }> = [];
+  for (
+    let year = currentStartYear - 1;
+    year >= earliestStartYear && options.length < max;
+    year--
+  ) {
+    options.push({ value: `fy-${year}`, label: financialYearShortLabel(fyEndMonth, year) });
+  }
+  return options;
 }
 
 function parseIso(iso: string): { year: number; month: number; day: number } {
@@ -108,6 +156,32 @@ export function resolveDashboardPeriod(
     case "trailing-12":
       return resolveTrailing12(today);
   }
+  const fyStartYear = pastFinancialYearStart(key);
+  if (fyStartYear === null) {
+    throw new Error(`Unknown dashboard period: ${key}`);
+  }
+  return resolveFinancialYearPeriod(fyEndMonth, fyStartYear);
+}
+
+/**
+ * Months for the dashboard charts: the chosen financial year (this one or an
+ * earlier one), otherwise the 12 months to today. This financial year lists
+ * every month to its end, so later months show empty, but data runs only to
+ * today, like the tiles.
+ */
+export function dashboardChartMonths(
+  key: DashboardPeriodKey,
+  fyEndMonth: number,
+  today: string = todayIsoDate(),
+): { from: string; to: string; months: string[] } {
+  if (key === "fy") {
+    const from = financialYearStartDate(fyEndMonth, today);
+    return { from, to: today, months: eachMonth(from, financialYearEndDate(fyEndMonth, from)) };
+  }
+  const fyStartYear = pastFinancialYearStart(key);
+  if (fyStartYear === null) return trailingChartMonths(12, today);
+  const { from, to } = resolveFinancialYearPeriod(fyEndMonth, fyStartYear);
+  return { from, to, months: eachMonth(from, to) };
 }
 
 /** Month keys for the trailing chart window (always 12 months ending today). */
@@ -151,6 +225,27 @@ export function formatDeltaPercent(
     label: `${sign}${percent}%`,
     direction,
   };
+}
+
+export type HeroLine = { label: string; direction: "up" | "down" | "flat" };
+
+/** "the previous financial year" for "Prior FY"; month names stay as they are. */
+export function comparePhrase(compareLabel: string): string {
+  if (!compareLabel.startsWith("Prior ")) return compareLabel;
+  const rest = compareLabel.slice("Prior ".length).replace(/^FY$/, "financial year");
+  return `the previous ${rest}`;
+}
+
+/** "Up 29% on September 2026", "Same as the previous 3 months", "None in September 2026". */
+export function compareLine(
+  delta: { percent: number | null; direction: "up" | "down" | "flat" },
+  compareLabel: string,
+): HeroLine {
+  const than = comparePhrase(compareLabel);
+  if (delta.percent == null) return { label: `None in ${than}`, direction: "flat" };
+  if (delta.percent === 0) return { label: `Same as ${than}`, direction: "flat" };
+  const word = delta.percent > 0 ? "Up" : "Down";
+  return { label: `${word} ${Math.abs(delta.percent)}% on ${than}`, direction: delta.direction };
 }
 
 export function periodCompareCaption(period: ResolvedSpendingPeriod): string {

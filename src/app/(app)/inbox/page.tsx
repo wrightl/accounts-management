@@ -2,14 +2,17 @@ import { guardTenantPage } from "@/lib/auth";
 import { ensureLocalUser } from "@/lib/users";
 import {
   countUnreadNotifications,
-  listNotifications,
+  listNotificationPage,
 } from "@/lib/notifications";
+import { ListPagination } from "@/components/ui/list-pagination";
+import { listPageHref, parseListPaging } from "@/lib/list-paging";
 import { InboxClient } from "@/components/notifications/inbox-client";
+import { PageHeader } from "@/components/ui/page-header";
 
 export default async function InboxPage({
   searchParams,
 }: {
-  searchParams: Promise<{ filter?: string }>;
+  searchParams: Promise<Record<string, string | undefined>>;
 }) {
   const session = await guardTenantPage("workspace:read");
   const params = await searchParams;
@@ -17,29 +20,34 @@ export default async function InboxPage({
   const userId =
     session.localUserId ?? (await ensureLocalUser(session));
 
-  const [notifications, unreadCount] = await Promise.all([
-    listNotifications({
+  const [{ rows: notifications, ...paging }, unreadCount] = await Promise.all([
+    listNotificationPage({
       userId,
       companyId: session.companyId!,
       filter,
-      limit: 100,
+      ...parseListPaging(params),
     }),
     countUnreadNotifications(userId, session.companyId!),
   ]);
 
   return (
     <div>
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-display text-2xl font-semibold">Inbox</h1>
-          <p className="mt-1 text-sm text-muted">
-            {unreadCount > 0
-              ? `${unreadCount} unread notification${unreadCount === 1 ? "" : "s"}`
-              : "You're all caught up"}
-          </p>
-        </div>
-      </div>
-      <InboxClient initial={notifications} filter={filter} />
+      <PageHeader
+        className="mb-6"
+        title="Inbox"
+        description={
+          unreadCount > 0
+            ? `${unreadCount} unread notification${unreadCount === 1 ? "" : "s"}`
+            : "You're all caught up"
+        }
+      />
+      {/* A new page or filter starts the list's local state afresh. */}
+      <InboxClient
+        key={`${filter}:${paging.page}:${paging.pageSize}`}
+        initial={notifications}
+        filter={filter}
+      />
+      <ListPagination {...paging} href={(to) => listPageHref("/inbox", params, to)} />
     </div>
   );
 }

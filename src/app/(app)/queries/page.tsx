@@ -6,13 +6,16 @@ import { DisplayDate } from "@/components/date-format-provider";
 import { buttonClasses } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
-import { listQueries } from "@/lib/queries/queries";
+import { listQueryPage } from "@/lib/queries/queries";
+import { ListPagination } from "@/components/ui/list-pagination";
+import { listPageHref, parseListPaging } from "@/lib/list-paging";
 import {
   QUERY_STATUSES,
   isQueryStatus,
   queryStatusLabel,
 } from "@/lib/queries/status";
 import { can } from "@/lib/roles";
+import { PageHeader } from "@/components/ui/page-header";
 
 export default async function QueriesPage({
   searchParams,
@@ -21,23 +24,23 @@ export default async function QueriesPage({
 }) {
   const { companyId, role } = await guardTenantPage("queries:read");
   const canRaise = can(role, "queries:raise");
-  const { status: rawStatus } = await searchParams;
-  const status = isQueryStatus(rawStatus) ? rawStatus : undefined;
-  const rows = await listQueries(companyId, status);
+  const sp = await searchParams;
+  const status = isQueryStatus(sp.status) ? sp.status : undefined;
+  const { rows, ...paging } = await listQueryPage(companyId, { status, ...parseListPaging(sp) });
 
   return (
     <div>
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-semibold">Queries</h1>
-          <p className="mt-1 text-muted">
+      <PageHeader
+        title="Queries"
+        description={
+          <>
             {canRaise
               ? "Ask the team to clarify anything in the records."
               : "Questions from your accountant about the records."}
-          </p>
-        </div>
-        {canRaise ? <RaiseQueryButton /> : null}
-      </div>
+          </>
+        }
+        actions={canRaise ? <RaiseQueryButton /> : null}
+      />
 
       <nav aria-label="Filter by status" className="mt-4 flex flex-wrap gap-2">
         <Link
@@ -62,7 +65,7 @@ export default async function QueriesPage({
       <div className="mt-6">
         {rows.length === 0 ? (
           status ? (
-            <p className="text-sm text-muted">No queries with this status.</p>
+            <EmptyState description="No queries with this status." />
           ) : (
             <EmptyState
               title="No queries yet"
@@ -105,6 +108,7 @@ export default async function QueriesPage({
             </TBody>
           </Table>
         )}
+        <ListPagination {...paging} href={(to) => listPageHref("/queries", sp, to)} />
       </div>
     </div>
   );

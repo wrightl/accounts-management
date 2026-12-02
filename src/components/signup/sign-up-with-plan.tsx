@@ -10,14 +10,16 @@ import type { PricingPlan } from "@/lib/marketing-analytics";
 
 export function ClerkSignUp({
   forceRedirectUrl,
+  prompt = "Create your account to continue setup.",
 }: {
   /** Overrides the provider's default of sending new sign-ups to onboarding. */
   forceRedirectUrl?: string;
+  prompt?: string;
 }) {
   return (
     <div className="w-full max-w-md">
       <p className="mb-4 text-center text-sm text-white/70">
-        Create your account to continue setup.
+        {prompt}
       </p>
       <SignUp forceRedirectUrl={forceRedirectUrl} />
       <p className="mt-4 text-center text-xs text-white/70">
@@ -87,7 +89,7 @@ export function SignUpWithPlan({
   if (persistError) {
     return (
       <div className="mx-auto w-full max-w-4xl space-y-4">
-        <p className="text-center text-sm text-red-200" role="alert">
+        <p className="text-center text-sm text-destructive-on-dark" role="alert">
           {persistError}
         </p>
         <SignupPlanPicker

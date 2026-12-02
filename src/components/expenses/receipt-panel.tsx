@@ -1,5 +1,6 @@
 "use client";
 
+import { Trash2, Upload } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useTransition } from "react";
 import { Button } from "@/components/ui/button";
@@ -51,7 +52,7 @@ export function ReceiptPanel({
           {receipts.map((r) => (
             <li
               key={r.id}
-              className="rounded-lg border border-border px-3 py-2 text-sm"
+              className="rounded-xl border border-border px-3 py-2 text-sm"
             >
               <div className="flex items-center justify-between gap-3">
                 <a
@@ -80,6 +81,7 @@ export function ReceiptPanel({
                       });
                     }}
                   >
+                    <Trash2 className="h-4 w-4" />
                     Remove
                   </Button>
                 )}
@@ -155,6 +157,7 @@ export function ReceiptPanel({
             <FieldError id="receipt-error">{fieldErrors.receipt}</FieldError>
           </div>
           <Button type="submit" variant="secondary" disabled={pending}>
+            <Upload className="h-4 w-4" />
             {pending ? "Uploading…" : "Upload"}
           </Button>
         </form>
@@ -176,7 +179,7 @@ function ReceiptPreview({
       <iframe
         src={src}
         title={`Preview of ${receipt.filename}`}
-        className="mt-2 h-[32rem] w-full rounded border border-border bg-white"
+        className="mt-2 h-[32rem] w-full rounded-xl border border-border bg-white"
       />
     );
   }
@@ -187,7 +190,7 @@ function ReceiptPreview({
         src={src}
         alt={`Preview of ${receipt.filename}`}
         loading="lazy"
-        className="mt-2 max-h-[32rem] w-full rounded border border-border object-contain"
+        className="mt-2 max-h-[32rem] w-full rounded-xl border border-border object-contain"
       />
     );
   }

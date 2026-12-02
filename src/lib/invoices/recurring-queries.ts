@@ -3,17 +3,17 @@ import { and, count, desc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { clients, invoices, recurringInvoices } from "@/db/schema";
 import { clientDisplayNameSql } from "@/lib/clients/sql";
-import { formatGBP, lineNetPence } from "@/lib/money";
+import { formatDocumentAmount, formatMoney, lineNetPence } from "@/lib/money";
 import {
   effectiveStatus,
   todayIsoDate,
   type InvoiceStatus,
 } from "@/lib/invoices/status";
 import type { RecurringLineTemplate } from "@/lib/invoices/recurring";
+import { type ListPaging, fetchPage } from "@/lib/list-paging";
 
-export async function listRecurringInvoices(companyId: string) {
-  const db = getDb();
-  const rows = await db
+function recurringListQuery(companyId: string) {
+  return getDb()
     .select({
       id: recurringInvoices.id,
       name: recurringInvoices.name,
@@ -28,37 +28,62 @@ export async function listRecurringInvoices(companyId: string) {
       enabled: recurringInvoices.enabled,
       lastGeneratedAt: recurringInvoices.lastGeneratedAt,
       lineTemplate: recurringInvoices.lineTemplate,
+      currency: recurringInvoices.currency,
       createdAt: recurringInvoices.createdAt,
     })
     .from(recurringInvoices)
-    .innerJoin(clients, eq(recurringInvoices.clientId, clients.id))
+    .innerJoin(
+      clients,
+      and(eq(recurringInvoices.clientId, clients.id), eq(clients.companyId, companyId)),
+    )
     .where(eq(recurringInvoices.companyId, companyId))
-    .orderBy(desc(recurringInvoices.createdAt));
+    .orderBy(desc(recurringInvoices.createdAt), desc(recurringInvoices.id));
+}
 
-  return rows.map((r) => {
-    const lines = (r.lineTemplate as RecurringLineTemplate[]) ?? [];
-    const grossPence = lines.reduce(
-      (acc, l) => acc + lineNetPence(l),
-      0,
-    );
-    return {
-      id: r.id,
-      name: r.name,
-      clientId: r.clientId,
-      clientName: r.clientName,
-      dayOfMonth: r.dayOfMonth,
-      onGenerate: r.onGenerate as "draft" | "send",
-      endsOn: r.endsOn,
-      maxOccurrences: r.maxOccurrences,
-      occurrenceCount: r.occurrenceCount,
-      nextRunOn: r.nextRunOn,
-      enabled: r.enabled,
-      lastGeneratedAt: r.lastGeneratedAt,
-      createdAt: r.createdAt,
-      grossPence,
-      grossFormatted: formatGBP(grossPence),
-    };
-  });
+type RecurringListRow = Awaited<ReturnType<typeof recurringListQuery>>[number];
+
+function toRecurringListItem(r: RecurringListRow) {
+  const lines = (r.lineTemplate as RecurringLineTemplate[]) ?? [];
+  const grossPence = lines.reduce((acc, l) => acc + lineNetPence(l), 0);
+  return {
+    id: r.id,
+    name: r.name,
+    clientId: r.clientId,
+    clientName: r.clientName,
+    dayOfMonth: r.dayOfMonth,
+    onGenerate: r.onGenerate as "draft" | "send",
+    endsOn: r.endsOn,
+    maxOccurrences: r.maxOccurrences,
+    occurrenceCount: r.occurrenceCount,
+    nextRunOn: r.nextRunOn,
+    enabled: r.enabled,
+    lastGeneratedAt: r.lastGeneratedAt,
+    createdAt: r.createdAt,
+    /** In the template's currency. */
+    grossPence,
+    currency: r.currency,
+    grossFormatted: formatMoney(grossPence, r.currency),
+  };
+}
+
+export async function listRecurringInvoices(companyId: string) {
+  return (await recurringListQuery(companyId)).map(toRecurringListItem);
+}
+
+/** One page of recurring schedules, newest first. */
+export async function listRecurringInvoicePage(companyId: string, paging: ListPaging) {
+  const page = await fetchPage(
+    paging,
+    async () =>
+      (
+        await getDb()
+          .select({ n: count() })
+          .from(recurringInvoices)
+          .where(eq(recurringInvoices.companyId, companyId))
+      )[0]?.n ?? 0,
+    ({ limit, offset }) => recurringListQuery(companyId).limit(limit).offset(offset),
+  );
+  return { ...page, rows: page.rows.map(toRecurringListItem) };
 }
 
 export async function getRecurringInvoiceDetail(
@@ -72,7 +97,7 @@ export async function getRecurringInvoiceDetail(
       client: clients,
     })
     .from(recurringInvoices)
-    .innerJoin(clients, eq(recurringInvoices.clientId, clients.id))
+    .innerJoin(clients, and(eq(recurringInvoices.clientId, clients.id), eq(clients.companyId, recurringInvoices.companyId)))
     .where(
       and(
         eq(recurringInvoices.id, id),
@@ -91,6 +116,8 @@ export async function getRecurringInvoiceDetail(
       issueDate: invoices.issueDate,
       dueDate: invoices.dueDate,
       grossPence: invoices.grossPence,
+      grossMinor: invoices.grossMinor,
+      currency: invoices.currency,
       createdAt: invoices.createdAt,
     })
     .from(invoices)
@@ -116,13 +143,13 @@ export async function getRecurringInvoiceDetail(
       onGenerate: rows[0].template.onGenerate as "draft" | "send",
       lineTemplate: lines,
       grossPence,
-      grossFormatted: formatGBP(grossPence),
+      grossFormatted: formatMoney(grossPence, rows[0].template.currency),
     },
     client: rows[0].client,
     generatedInvoices: generated.map((inv) => ({
       ...inv,
       status: effectiveStatus(inv.status as InvoiceStatus, inv.dueDate, today),
-      grossFormatted: formatGBP(inv.grossPence),
+      grossFormatted: formatDocumentAmount(inv.grossMinor, inv.grossPence, inv.currency),
     })),
   };
 }

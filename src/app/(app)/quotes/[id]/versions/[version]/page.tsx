@@ -1,19 +1,19 @@
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { guardTenantPage } from "@/lib/auth";
 import { getQuoteVersionDetail } from "@/lib/quotes/queries";
-import { buttonClasses } from "@/components/ui/button";
 import { Card, CardTitle, CardValue } from "@/components/ui/card";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
 import {
   formatDiscountPercent,
-  formatGBP,
+  formatMoney,
   formatQuantity,
   hasLineDiscount,
   lineNetPence,
 } from "@/lib/money";
 import { clientDisplayName } from "@/lib/clients/display";
 import { DisplayDate } from "@/components/date-format-provider";
+import { Callout } from "@/components/ui/callout";
+import { PageHeader } from "@/components/ui/page-header";
 
 export default async function QuoteVersionPage({
   params,
@@ -33,31 +33,30 @@ export default async function QuoteVersionPage({
 
   return (
     <div>
-      <div className="mb-6">
-        <Link href={`/quotes/${id}`} className={buttonClasses("ghost")}>
-          ← Current quote
-        </Link>
-      </div>
+      <PageHeader
+        backHref={`/quotes/${id}`}
+        backLabel="Current quote"
+        title={detail.quote.reference}
+        description={
+          <>
+            <p className="capitalize">
+              {detail.quote.status} · {clientDisplayName(detail.client)}
+            </p>
+            <p className="mt-1 text-sm">
+              Issued <DisplayDate value={detail.quote.issueDate} />
+              {detail.quote.validUntil ? <> · Valid until <DisplayDate value={detail.quote.validUntil} /></> : null}
+            </p>
+          </>
+        }
+      />
 
-      <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-        Viewing {detail.quote.versionLabel} — not the current version (
-        {detail.currentVersion ? `v${detail.currentVersion}` : "unknown"}).
-      </div>
+      <Callout tone="warning" className="mt-4">
+        You&apos;re viewing {detail.quote.versionLabel}, not the current version
+        {detail.currentVersion ? ` (v${detail.currentVersion})` : ""}.
+      </Callout>
 
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-semibold">
-            {detail.quote.reference}
-          </h1>
-          <p className="mt-1 capitalize text-muted">
-            {detail.quote.status} · {clientDisplayName(detail.client)}
-          </p>
-          <p className="mt-1 text-sm text-muted">
-            Issued <DisplayDate value={detail.quote.issueDate} />
-            {detail.quote.validUntil ? <> · Valid until <DisplayDate value={detail.quote.validUntil} /></> : null}
-          </p>
-        </div>
-        <Card className="min-w-[140px]">
+      <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Card>
           <CardTitle>Total</CardTitle>
           <CardValue>{detail.quote.grossFormatted}</CardValue>
         </Card>
@@ -88,13 +87,13 @@ export default async function QuoteVersionPage({
               <TR key={l.id}>
                 <TD>{l.description}</TD>
                 <TD className="text-right">{formatQuantity(l.quantity)}</TD>
-                <TD className="text-right">{formatGBP(l.unitPricePence)}</TD>
+                <TD className="text-right">{formatMoney(l.unitPricePence, detail.quote.currency)}</TD>
                 {hasLineDiscount(detail.lines) ? (
                   <TD className="text-right">
                     {formatDiscountPercent(l.discountPercent)}
                   </TD>
                 ) : null}
-                <TD className="text-right">{formatGBP(lineNetPence(l))}</TD>
+                <TD className="text-right">{formatMoney(lineNetPence(l), detail.quote.currency)}</TD>
               </TR>
             ))}
           </TBody>

@@ -1,5 +1,6 @@
 'use client';
 
+import { X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useRef, useState, useTransition } from 'react';
 import { updateQuoteStatus } from '@/actions/quotes';
@@ -129,6 +130,8 @@ export function QuoteStatusActions({
     return (
         <>
             <SplitButton
+                // A draft's main job is sending it (Send PDF); after that it's the status.
+                variant={status === 'draft' ? 'ghost' : 'primary'}
                 primaryLabel={transitionLabel(primary, status)}
                 onPrimary={() => runTransition(primary)}
                 options={menuTransitions.map((target) => ({
@@ -272,6 +275,7 @@ export function QuoteStatusActions({
                             Cancel
                         </button>
                         <Button type="submit" disabled={pending}>
+                            <X className="h-4 w-4" />
                             {pending ? 'Saving…' : 'Decline quote'}
                         </Button>
                     </DialogActions>

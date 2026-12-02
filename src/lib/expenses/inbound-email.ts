@@ -1,4 +1,5 @@
 import "server-only";
+import { aiCallAllowed } from "@/lib/demo/guard";
 import { and, count, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
@@ -9,6 +10,18 @@ import {
   users,
 } from "@/db/schema";
 import { writeAudit } from "@/lib/audit";
+import { capturedExpenseTax } from "@/lib/expenses/tax";
+import { parseVatPounds } from "@/lib/expenses/vat-amount";
+
+/** A receipt's VAT as pence, when it reads as an amount below the total. */
+function receiptVatPence(vatPounds: string | undefined, amountPence: number): number | null {
+  try {
+    const pence = parseVatPounds(vatPounds);
+    return pence != null && pence > 0 && pence < amountPence ? pence : null;
+  } catch {
+    return null;
+  }
+}
 import { safeFilename } from "@/lib/files";
 import {
   externalSenderOf,
@@ -32,6 +45,7 @@ import {
   type ReceiptOcrProvider,
 } from "@/lib/expenses/receipt-ocr";
 import { mapWithConcurrency } from "@/lib/concurrency";
+import { type ListPaging, fetchPage } from "@/lib/list-paging";
 import {
   isForeignCurrency,
   isReceiptOcrProvider,
@@ -47,6 +61,7 @@ import {
 } from "@/lib/expenses/inbound-mailbox";
 import { formatExpenseAmount, poundsToPence } from "@/lib/money";
 import { sterlingFromForeign } from "@/lib/expenses/convert";
+import { receiptSha256 } from "@/lib/expenses/receipt-hash";
 import { getResendClient } from "@/lib/resend/client";
 import { getReceiptOcrSettings } from "@/lib/platform-settings";
 import { getStorage, type StoredObject } from "@/lib/storage";
@@ -564,9 +579,12 @@ async function deliverInboundEmail(
   const companyId = job.companyId;
   const ocr = await getReceiptOcrSettings();
   const providerRaw = ocr.provider ?? "local";
-  const provider: ReceiptOcrProvider = isReceiptOcrProvider(providerRaw)
+  const configured: ReceiptOcrProvider = isReceiptOcrProvider(providerRaw)
     ? providerRaw
     : "local";
+  // A demo company over its AI allowance reads receipts locally instead.
+  const provider: ReceiptOcrProvider =
+    configured === "local" || (await aiCallAllowed(companyId)) ? configured : "local";
 
   const subject = email.subject ?? job.subject ?? "";
   const bodyExtraction = parseEmailBodyText(subject, email.text ?? "");
@@ -734,6 +752,11 @@ async function deliverInboundEmail(
     // now() is fixed within a transaction; step createdAt so attachment order survives.
     const createdBase = Date.now();
     expenseIds = await db.transaction(async (tx) => {
+      const [company] = await tx
+        .select({ vatRegistered: companies.vatRegistered })
+        .from(companies)
+        .where(eq(companies.id, companyId));
+      const capturedTax = capturedExpenseTax(company ?? { vatRegistered: false });
       for (const [i, draft] of drafts.entries()) {
         const merged = draft.extraction;
         const { amountPence, currency, originalAmountMinor } = amounts[i]!;
@@ -745,7 +768,10 @@ async function deliverInboundEmail(
           category: merged.category ?? null,
           spentAt: draft.spentAt ?? null,
           amountPence,
+          ...capturedTax,
           vatPence: 0,
+          // Kept for approval: used once a rated code is chosen (sterling receipts only).
+          receiptVatPence: currency ? null : receiptVatPence(merged.vatPounds, amountPence),
           status: "pending",
           source: "email",
           billable: false,
@@ -771,6 +797,7 @@ async function deliverInboundEmail(
             filename: receipt.filename,
             contentType: receipt.contentType,
             sizeBytes: stored.size,
+            contentSha256: receiptSha256(receipt.bytes),
           });
         }
       }
@@ -1043,13 +1070,11 @@ export type InboundEmailJobListFilter =
   | "rejected"
   | "processed";
 
-export async function listInboundEmailJobs(input: {
-  companyId: string;
-  filter?: InboundEmailJobListFilter;
-  limit?: number;
-}) {
+/** One page of inbound email jobs, newest first. */
+export async function listInboundEmailJobPage(
+  input: { companyId: string; filter?: InboundEmailJobListFilter } & Partial<ListPaging>,
+) {
   const db = getDb();
-  const limit = input.limit ?? 100;
   const filter = input.filter ?? "all";
 
   const conditions = [eq(inboundEmailJobs.companyId, input.companyId)];
@@ -1073,26 +1098,33 @@ export async function listInboundEmailJobs(input: {
       break;
   }
 
-  return db
-    .select({
-      id: inboundEmailJobs.id,
-      resendEmailId: inboundEmailJobs.resendEmailId,
-      fromEmail: inboundEmailJobs.fromEmail,
-      toEmail: inboundEmailJobs.toEmail,
-      subject: inboundEmailJobs.subject,
-      status: inboundEmailJobs.status,
-      attempts: inboundEmailJobs.attempts,
-      lastError: inboundEmailJobs.lastError,
-      createdAt: inboundEmailJobs.createdAt,
-      processedAt: inboundEmailJobs.processedAt,
-      expenseId: inboundEmailJobs.expenseId,
-      // Qualified by hand: Drizzle leaves columns unqualified in a one-table select.
-      expenseCount: sql<number>`(select count(*)::int from "expenses" e where e."inbound_email_job_id" = "inbound_email_jobs"."id")`,
-    })
-    .from(inboundEmailJobs)
-    .where(and(...conditions))
-    .orderBy(desc(inboundEmailJobs.createdAt))
-    .limit(limit);
+  const where = and(...conditions);
+  return fetchPage(
+    input,
+    async () => (await db.select({ n: count() }).from(inboundEmailJobs).where(where))[0]?.n ?? 0,
+    ({ limit, offset }) =>
+      db
+        .select({
+          id: inboundEmailJobs.id,
+          resendEmailId: inboundEmailJobs.resendEmailId,
+          fromEmail: inboundEmailJobs.fromEmail,
+          toEmail: inboundEmailJobs.toEmail,
+          subject: inboundEmailJobs.subject,
+          status: inboundEmailJobs.status,
+          attempts: inboundEmailJobs.attempts,
+          lastError: inboundEmailJobs.lastError,
+          createdAt: inboundEmailJobs.createdAt,
+          processedAt: inboundEmailJobs.processedAt,
+          expenseId: inboundEmailJobs.expenseId,
+          // Qualified by hand: Drizzle leaves columns unqualified in a one-table select.
+          expenseCount: sql<number>`(select count(*)::int from "expenses" e where e."inbound_email_job_id" = "inbound_email_jobs"."id" and e."company_id" = "inbound_email_jobs"."company_id")`,
+        })
+        .from(inboundEmailJobs)
+        .where(where)
+        .orderBy(desc(inboundEmailJobs.createdAt), desc(inboundEmailJobs.id))
+        .limit(limit)
+        .offset(offset),
+  );
 }
 
 /** Expenses an inbound email created, in the order of its attachments. */
@@ -1166,7 +1198,7 @@ export async function getExpenseEmailBody(companyId: string, expenseId: string) 
   const [row] = await getDb()
     .select({ html: inboundEmailJobs.bodyHtml, text: inboundEmailJobs.bodyText })
     .from(expenses)
-    .innerJoin(inboundEmailJobs, eq(expenses.inboundEmailJobId, inboundEmailJobs.id))
+    .innerJoin(inboundEmailJobs, and(eq(expenses.inboundEmailJobId, inboundEmailJobs.id), eq(inboundEmailJobs.companyId, expenses.companyId)))
     .where(and(eq(expenses.id, expenseId), eq(expenses.companyId, companyId)))
     .limit(1);
   return row ?? null;

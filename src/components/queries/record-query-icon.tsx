@@ -1,6 +1,6 @@
 "use client";
 
-import { MessageCircleCheck, MessageCircleQuestion } from "lucide-react";
+import { MessageCircleCheck, MessageCircleQuestion, MessageSquarePlus } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { QueryStatusBadge } from "@/components/queries/query-status-badge";
@@ -17,8 +17,8 @@ import {
 import { cn } from "@/lib/utils";
 
 const ICON_STYLES: Record<QueryStatus, string> = {
-  open: "fill-current/20 text-amber-600 dark:text-amber-300",
-  answered: "fill-current/20 text-navy dark:text-accent",
+  open: "fill-current/20 text-warning",
+  answered: "fill-current/20 text-navy",
   closed: "text-muted",
 };
 
@@ -91,6 +91,7 @@ export function RecordQueryIcon({
             </Button>
             {canRaise ? (
               <Button type="button" onClick={() => setDialog("raise")}>
+                <MessageSquarePlus className="h-4 w-4" />
                 Raise another
               </Button>
             ) : null}

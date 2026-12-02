@@ -1,12 +1,17 @@
+import { Plus } from "lucide-react";
 import Link from "next/link";
 import { guardTenantPage, hasPermission } from "@/lib/auth";
-import { listClients } from "@/lib/clients/queries";
+import { listClientPage } from "@/lib/clients/queries";
 import { ClientImportButton } from "@/components/clients/client-import-panel";
+import { SetupStepBanner } from "@/components/data-onboarding/setup-step-banner";
 import { buttonClasses } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
 import { sortHeaders } from "@/components/ui/sortable-th";
-import { defineTableSort, parseTableSort, sortRows } from "@/lib/table-sort";
+import { ListPagination } from "@/components/ui/list-pagination";
+import { listPageHref, parseListPaging } from "@/lib/list-paging";
+import { defineTableSort, parseTableSort } from "@/lib/table-sort";
+import { PageHeader } from "@/components/ui/page-header";
 
 const SORT = defineTableSort({
   columns: ["name", "company", "email"],
@@ -19,35 +24,31 @@ export default async function ClientsPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
-  const { companyId } = await guardTenantPage("accounts:read");
+  const { companyId, entityType } = await guardTenantPage("accounts:read");
   const canWrite = await hasPermission("accounts:write");
   const sp = await searchParams;
   const sort = parseTableSort(sp, SORT);
   const th = sortHeaders("/clients", sp, SORT, sort);
 
-  // Sorted here too, so name order is case-insensitive like the other columns.
-  const rows = sortRows(await listClients(companyId), sort, {
-    name: (r) => r.name,
-    company: (r) => r.companyName,
-    email: (r) => r.email,
-  });
+  const { rows, ...paging } = await listClientPage(companyId, { ...sort, ...parseListPaging(sp) });
 
   return (
     <div>
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-semibold">Clients</h1>
-          <p className="mt-1 text-muted">People and companies you invoice.</p>
-        </div>
-        {canWrite ? (
-          <div className="flex flex-wrap gap-2">
-            <ClientImportButton canWrite={canWrite} />
-            <Link href="/clients/new" className={buttonClasses("primary")}>
-              New client
-            </Link>
-          </div>
-        ) : null}
-      </div>
+      <SetupStepBanner stepId="clients" entityType={entityType} from={sp.from} />
+      <PageHeader
+        title="Clients"
+        actions={
+          canWrite ? (
+            <>
+              <ClientImportButton canWrite={canWrite} defaultOpen={sp.import === "1"} />
+              <Link href="/clients/new" className={buttonClasses("primary")}>
+                <Plus className="h-4 w-4" />
+                Create client
+              </Link>
+            </>
+          ) : null
+        }
+      />
 
       <div className="mt-6">
         {rows.length === 0 ? (
@@ -55,7 +56,8 @@ export default async function ClientsPage({
             title="No clients yet"
             description="Add the people or companies you invoice so quotes and invoices have somewhere to go."
             actionHref={canWrite ? "/clients/new" : undefined}
-            actionLabel={canWrite ? "Add a client" : undefined}
+            actionLabel={canWrite ? "Create client" : undefined}
+            actionIcon={<Plus className="h-4 w-4" />}
           />
         ) : (
           <Table>
@@ -86,6 +88,7 @@ export default async function ClientsPage({
             </TBody>
           </Table>
         )}
+        <ListPagination {...paging} href={(to) => listPageHref("/clients", sp, to)} />
       </div>
     </div>
   );

@@ -1,15 +1,17 @@
 import "server-only";
+import { storedLineTax } from "@/lib/documents/schema";
+import { isForeignDocumentCurrency } from "@/lib/currency";
+import { priceDocument, type DocumentCurrencyColumns } from "@/lib/document-rate";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { clients, invoiceLineItems, invoices } from "@/db/schema";
 import { allocateInvoiceNumber } from "@/lib/invoices/allocate";
 import { defaultDueDate } from "@/lib/invoices/status";
 import type { InvoiceParsed } from "@/lib/invoices/schema";
-import { invoiceTotals, poundsToPence } from "@/lib/money";
+import { poundsToPence } from "@/lib/money";
 import { periodLockError } from "@/lib/period-lock";
 import { checkRebillExpenses } from "@/lib/profitability/queries";
 import { getOrCreateCompanySettings } from "@/lib/settings/queries";
-import { parseVatRate, resolveLineVatRate } from "@/lib/vat";
 import type { ActionResult } from "@/actions/result";
 
 export function buildLineValues(
@@ -22,12 +24,36 @@ export function buildLineValues(
       description: l.description,
       quantity: l.quantity,
       unitPricePence,
-      vatRate: resolveLineVatRate(company, parseVatRate(l.vatRate)),
+      ...storedLineTax(company, l),
       discountPercent: l.discountPercent ?? 0,
       position: i,
       expenseId: l.expenseId ?? null,
     };
   });
+}
+
+export type InvoiceCurrencyFields = DocumentCurrencyColumns;
+
+/**
+ * The currency, rate and both sets of totals for an invoice's lines (see
+ * priceDocument). Recharged expenses stay on sterling invoices.
+ */
+export async function invoiceCurrencyFields(
+  data: Pick<InvoiceParsed, "currency" | "fxRate">,
+  issueDate: string,
+  lineValues: ReturnType<typeof buildLineValues>,
+  fetchImpl: typeof fetch = fetch,
+): Promise<
+  | { ok: true; fields: InvoiceCurrencyFields }
+  | { ok: false; error: string; fieldErrors?: Record<string, string> }
+> {
+  if (isForeignDocumentCurrency(data.currency) && lineValues.some((l) => l.expenseId)) {
+    // Expenses are recharged at their sterling cost; converting them would
+    // bury an exchange difference in the recharge.
+    const error = "Recharged expenses can only go on a GBP invoice";
+    return { ok: false, error, fieldErrors: { lines: error } };
+  }
+  return priceDocument(data, issueDate, lineValues, fetchImpl);
 }
 
 export function rebilledExpenseIds(lines: Array<{ expenseId: string | null }>): string[] {
@@ -64,7 +90,8 @@ export async function createDraftInvoiceRecord(
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Invalid amount" };
   }
-  const totals = invoiceTotals(lineValues);
+  const priced = await invoiceCurrencyFields(data, issueDate, lineValues);
+  if (!priced.ok) return priced;
   const rebillError = await checkRebillExpenses(
     companyId,
     data.clientId,
@@ -85,9 +112,7 @@ export async function createDraftInvoiceRecord(
         issueDate,
         dueDate,
         notes: data.notes,
-        netPence: totals.netPence,
-        vatPence: totals.vatPence,
-        grossPence: totals.grossPence,
+        ...priced.fields,
         createdByUserId: localUserId,
       })
       .returning({ id: invoices.id });

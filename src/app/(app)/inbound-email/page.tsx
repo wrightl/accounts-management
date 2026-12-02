@@ -2,7 +2,7 @@ import Link from "next/link";
 import { guardTenantPage } from "@/lib/auth";
 import {
   countInboundEmailIssues,
-  listInboundEmailJobs,
+  listInboundEmailJobPage,
   type InboundEmailJobListFilter,
 } from "@/lib/expenses/inbound-email";
 import {
@@ -19,6 +19,10 @@ import { buttonClasses } from "@/components/ui/button";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { SettingsPageHeader } from "@/components/settings/settings-page-header";
 import { DisplayDate } from "@/components/date-format-provider";
+import { ListPagination } from "@/components/ui/list-pagination";
+import { listPageHref, parseListPaging } from "@/lib/list-paging";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Callout } from "@/components/ui/callout";
 
 const FILTERS: { value: InboundEmailJobListFilter; label: string }[] = [
   { value: "attention", label: "Needs attention" },
@@ -38,8 +42,8 @@ export default async function InboundEmailPage({
   const sp = await searchParams;
   const filter = (sp.filter as InboundEmailJobListFilter | undefined) ?? "attention";
 
-  const [rows, issueCount] = await Promise.all([
-    listInboundEmailJobs({ companyId,  filter, limit: 100 }),
+  const [{ rows, ...paging }, issueCount] = await Promise.all([
+    listInboundEmailJobPage({ companyId, filter, ...parseListPaging(sp) }),
     countInboundEmailIssues(companyId),
   ]);
 
@@ -47,16 +51,16 @@ export default async function InboundEmailPage({
     <div>
       <SettingsPageHeader
         title="Inbound email"
-        description="Receipts emailed in. Retry or dismiss any that could not be read."
+        description="Receipts emailed in, with any that couldn't be read to retry or dismiss."
         actions={<RetryAllInboundIssuesButton issueCount={issueCount} />}
       />
 
       {issueCount > 0 ? (
-        <div className="mb-4 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm">
-          <span className="font-medium text-destructive">{issueCount}</span> job
-          {issueCount === 1 ? "" : "s"} need attention — usually attachment download or OCR
-          failures. Retry after fixing network or Resend configuration.
-        </div>
+        <Callout tone="danger" className="mb-4">
+          {issueCount === 1 ? "1 email needs" : `${issueCount} emails need`} attention, usually
+          because an attachment couldn&apos;t be downloaded or read. Retry once the network or
+          Resend settings are fixed.
+        </Callout>
       ) : null}
 
       <div className="flex flex-wrap gap-2">
@@ -74,7 +78,7 @@ export default async function InboundEmailPage({
 
       <div className="mt-6">
         {rows.length === 0 ? (
-          <p className="text-sm text-muted">No inbound email jobs match this filter.</p>
+          <EmptyState description="No inbound email jobs match this filter." />
         ) : (
           <Table>
             <THead>
@@ -151,6 +155,7 @@ export default async function InboundEmailPage({
             </TBody>
           </Table>
         )}
+        <ListPagination {...paging} href={(to) => listPageHref("/inbound-email", sp, to)} />
       </div>
     </div>
   );

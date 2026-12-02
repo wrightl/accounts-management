@@ -6,12 +6,12 @@ import { getOrCreateCompanySettings } from "@/lib/settings/queries";
 import { OrderActions } from "@/components/orders/order-actions";
 import { InvoiceDueDate } from "@/components/invoices/invoice-due-date";
 import { StatusBadge } from "@/components/ui/badge";
-import { buttonClasses } from "@/components/ui/button";
 import { Card, CardTitle, CardValue } from "@/components/ui/card";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
 import {
   formatDiscountPercent,
   formatGBP,
+  formatMoney,
   formatQuantity,
   hasLineDiscount,
   lineNetPence,
@@ -22,6 +22,8 @@ import type { InvoiceStatus } from "@/lib/invoices/status";
 import { getOrderProfitability, listProjectExpenses } from "@/lib/profitability/queries";
 import { MarginCards, ProjectExpenses, marginLabel } from "@/components/profitability/project-costs";
 import { DisplayDate } from "@/components/date-format-provider";
+import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/ui/empty-state";
 
 export default async function OrderDetailPage({
   params,
@@ -45,61 +47,66 @@ export default async function OrderDetailPage({
 
   return (
     <div>
-      <div className="mb-6">
-        <Link href="/orders" className={buttonClasses("ghost")}>
-          ← Orders
-        </Link>
-      </div>
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0 flex-1">
-          <h1 className="font-display text-2xl font-semibold">{detail.order.number}</h1>
-          <p className="mt-1 text-muted capitalize">
-            {detail.order.status} ·{" "}
-            <Link
-              href={`/clients/${detail.client.id}`}
-              className="text-foreground hover:underline"
-            >
-              {clientDisplayName(detail.client)}
-            </Link>
-            {" · Created "}
-            <DisplayDate value={detail.order.createdAt} />
-          </p>
-          {detail.quote ? (
-            <p className="mt-1 text-sm">
-              From quote{" "}
+      <PageHeader
+        backHref="/orders"
+        backLabel="Orders"
+        title={detail.order.number}
+        description={
+          <>
+            <p>
+              <span className="capitalize">{detail.order.status}</span> ·{" "}
               <Link
-                href={`/quotes/${detail.quote.id}`}
-                className="text-foreground underline"
+                href={`/clients/${detail.client.id}`}
+                className="text-foreground hover:underline"
               >
-                {detail.quote.number}
+                {clientDisplayName(detail.client)}
               </Link>
+              {" · Created "}
+              <DisplayDate value={detail.order.createdAt} />
             </p>
-          ) : null}
-          {canWrite ? (
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <OrderActions
-                orderId={detail.order.id}
-                canWrite={canWrite}
-                remainingPence={detail.remainingPence}
-                orderGrossPence={detail.order.grossPence}
-                availableMilestones={detail.availableMilestones}
-                defaultDueDate={defaultDue}
-              />
-              {detail.remainingPence <= 0 ? (
-                <span className="text-sm text-muted">Fully invoiced</span>
-              ) : null}
-            </div>
+            {detail.quote ? (
+              <p className="mt-1 text-sm">
+                From quote{" "}
+                <Link
+                  href={`/quotes/${detail.quote.id}`}
+                  className="text-foreground underline"
+                >
+                  {detail.quote.number}
+                </Link>
+              </p>
+            ) : null}
+          </>
+        }
+      />
+
+      {canWrite ? (
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <OrderActions
+            orderId={detail.order.id}
+            canWrite={canWrite}
+            remainingPence={detail.remainingPence}
+            orderGrossPence={detail.order.grossMinor}
+            currency={detail.order.currency}
+            availableMilestones={detail.availableMilestones}
+            defaultDueDate={defaultDue}
+          />
+          {detail.remainingPence <= 0 ? (
+            <span className="text-sm text-muted">Fully invoiced</span>
           ) : null}
         </div>
-        <Card className="min-w-[140px]">
+      ) : null}
+
+      <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Card>
           <CardTitle>Total</CardTitle>
           <CardValue>{detail.order.grossFormatted}</CardValue>
-          {detail.priorInvoicedPence > 0 ? (
-            <p className="mt-2 text-xs text-muted">
-              Remaining {detail.remainingFormatted}
-            </p>
-          ) : null}
         </Card>
+        {detail.priorInvoicedPence > 0 ? (
+          <Card>
+            <CardTitle>Still to invoice</CardTitle>
+            <CardValue>{detail.remainingFormatted}</CardValue>
+          </Card>
+        ) : null}
       </div>
 
       <div className="mt-8">
@@ -120,13 +127,13 @@ export default async function OrderDetailPage({
               <TR key={l.id}>
                 <TD>{l.description}</TD>
                 <TD className="text-right">{formatQuantity(l.quantity)}</TD>
-                <TD className="text-right">{formatGBP(l.unitPricePence)}</TD>
+                <TD className="text-right">{formatMoney(l.unitPricePence, detail.order.currency)}</TD>
                 {hasLineDiscount(detail.lines) ? (
                   <TD className="text-right">
                     {formatDiscountPercent(l.discountPercent)}
                   </TD>
                 ) : null}
-                <TD className="text-right">{formatGBP(lineNetPence(l))}</TD>
+                <TD className="text-right">{formatMoney(lineNetPence(l), detail.order.currency)}</TD>
               </TR>
             ))}
           </TBody>
@@ -148,7 +155,8 @@ export default async function OrderDetailPage({
           }}
         />
         <p className="mt-2 text-xs text-muted">
-          Net of VAT. Revenue is invoiced on this order, less credit notes
+          {company.vatRegistered ? "Net of VAT. " : null}Revenue is invoiced on this order, less
+          credit notes
           {profit.rebilledElsewherePence > 0
             ? `, plus ${formatGBP(profit.rebilledElsewherePence)} of its costs recharged on other invoices`
             : ""}
@@ -161,7 +169,7 @@ export default async function OrderDetailPage({
               href={`/invoices/new?clientId=${detail.client.id}&orderId=${detail.order.id}`}
               className="font-medium text-foreground underline-offset-2 hover:underline"
             >
-              Invoice them →
+              Invoice them
             </Link>
           </p>
         ) : null}
@@ -192,7 +200,7 @@ export default async function OrderDetailPage({
                   <TD>{m.label}</TD>
                   <TD className="text-right">
                     {m.amountPence != null
-                      ? formatGBP(m.amountPence)
+                      ? formatMoney(m.amountPence, detail.order.currency)
                       : m.percentBasisPoints != null
                         ? `${m.percentBasisPoints / 100}%`
                         : "—"}
@@ -210,7 +218,7 @@ export default async function OrderDetailPage({
       <div className="mt-8">
         <h2 className="mb-3 font-display text-lg font-semibold">Invoices</h2>
         {detail.invoices.length === 0 ? (
-          <p className="text-sm text-muted">No invoices for this order yet.</p>
+          <EmptyState description="No invoices for this order yet." />
         ) : (
           <Table>
             <THead>

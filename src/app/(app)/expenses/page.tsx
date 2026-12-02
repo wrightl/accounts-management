@@ -1,12 +1,13 @@
 import Link from "next/link";
-import { Link2 } from "lucide-react";
+import { Link2, Plus } from "lucide-react";
 import { guardTenantPage, hasPermission, requireUser } from "@/lib/auth";
 import { can } from "@/lib/roles";
-import { recordScopeFor, withoutTeamAnnotations } from "@/lib/accountant/record-scope";
+import { recordScopeFor, forAccountant } from "@/lib/accountant/record-scope";
 import {
+  findPossibleDuplicates,
   getEmailExpensesFingerprint,
   getReimbursableSummary,
-  listExpenses,
+  listExpensePage,
   listFounders,
 } from "@/lib/expenses/queries";
 import {
@@ -22,9 +23,11 @@ import {
 import { buttonClasses } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
+import { formatExpenseRef } from "@/lib/references";
 import { findLocalUser } from "@/lib/users";
 import { getCompany } from "@/lib/tenant";
 import { ExpenseImportButton } from "@/components/expenses/expense-import-panel";
+import { SetupStepBanner } from "@/components/data-onboarding/setup-step-banner";
 import { ExpenseLiveRefresh } from "@/components/expenses/expense-live-refresh";
 import { InboundAddress } from "@/components/expenses/inbound-address";
 import { sortHeaders } from "@/components/ui/sortable-th";
@@ -44,21 +47,25 @@ import { DisplayDate } from "@/components/date-format-provider";
 import { ManageLabelsButton } from "@/components/labels/manage-labels";
 import { RowLabels } from "@/components/labels/row-labels";
 import { RowNote } from "@/components/labels/row-note";
+import { ListPagination } from "@/components/ui/list-pagination";
 import { RecordQueryIcon } from "@/components/queries/record-query-icon";
 import { recordQueriesFor } from "@/lib/queries/queries";
 import { listLabels } from "@/lib/labels/queries";
+import { PageHeader } from "@/components/ui/page-header";
+import { PossibleDuplicateChip } from "@/components/expenses/possible-duplicates";
 
 export default async function ExpensesPage({
   searchParams,
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
-  const { companyId, role } = await guardTenantPage("records:read");
+  const { companyId, role, entityType } = await guardTenantPage("records:read");
   const scope = recordScopeFor(role);
   const canWrite = await hasPermission("accounts:write");
   const canRaiseQuery = can(role, "queries:raise");
   const user = await requireUser();
-  const parsed = parseExpenseListParams(await searchParams);
+  const sp = await searchParams;
+  const parsed = parseExpenseListParams(sp);
 
   const [localUser, settings, labels] = await Promise.all([
     findLocalUser(user.userId),
@@ -76,8 +83,8 @@ export default async function ExpensesPage({
   const dateRange = resolveExpenseListDateRange(params, settings.financialYearEndMonth);
   const filtered = hasActiveExpenseFilters(params);
 
-  const [listed, founders, reimbSummary, company, emailFingerprint] = await Promise.all([
-    listExpenses(companyId, {
+  const [{ rows: listed, ...paging }, founders, reimbSummary, company, emailFingerprint] = await Promise.all([
+    listExpensePage(companyId, {
       q: params.q,
       from: dateRange.from,
       to: dateRange.to,
@@ -88,6 +95,8 @@ export default async function ExpensesPage({
       labels: params.labels,
       sort: { sort: params.sort, dir: params.dir },
       scope,
+      page: params.page,
+      pageSize: params.pageSize,
     }),
     listFounders(companyId),
     getReimbursableSummary(companyId),
@@ -97,15 +106,16 @@ export default async function ExpensesPage({
 
   const rows =
     scope === "pack"
-      ? listed.map((r) => ({ ...withoutTeamAnnotations(r), createdByName: null }))
+      ? listed.map((r) => ({ ...forAccountant(r), createdByName: null }))
       : listed;
 
   const queries = await recordQueriesFor(role, companyId, "expense", rows.map((r) => r.id));
 
-  const paymentSources = await getPaymentSourceSuggestions(
-    companyId,
-    rows.filter((r) => r.status === "pending").map((r) => r.id),
-  );
+  const pendingIds = rows.filter((r) => r.status === "pending").map((r) => r.id);
+  const [paymentSources, duplicates] = await Promise.all([
+    getPaymentSourceSuggestions(companyId, pendingIds),
+    findPossibleDuplicates(companyId, scope === "all" ? pendingIds : []),
+  ]);
 
   const isFounder = localUser?.role === "admin" || localUser?.role === "user";
   // Given out when someone becomes a founder, and backfilled for earlier founders.
@@ -126,21 +136,22 @@ export default async function ExpensesPage({
   return (
     <div>
       {scope === "all" ? <ExpenseLiveRefresh initialFingerprint={emailFingerprint} /> : null}
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-semibold">Expenses</h1>
-          <p className="mt-1 text-muted">Log spend and attach receipts.</p>
-        </div>
-        {canWrite && (
-          <div className="flex flex-wrap gap-2">
-            <ManageLabelsButton labels={labels} />
-            <ExpenseImportButton canWrite={canWrite} />
-            <Link href="/expenses/new" className={buttonClasses("primary")}>
-              New expense
-            </Link>
-          </div>
-        )}
-      </div>
+      <SetupStepBanner stepId="expenses" entityType={entityType} from={sp.from} />
+      <PageHeader
+        title="Expenses"
+        actions={
+          canWrite ? (
+            <>
+              <ManageLabelsButton labels={labels} />
+              <ExpenseImportButton canWrite={canWrite} defaultOpen={sp.import === "1"} />
+              <Link href="/expenses/new" className={buttonClasses("primary")}>
+                <Plus className="h-4 w-4" />
+                Create expense
+              </Link>
+            </>
+          ) : null
+        }
+      />
 
       {inboundAlias ? (
         <InboundAddress
@@ -151,7 +162,7 @@ export default async function ExpensesPage({
       ) : null}
 
       {scope === "all" && reimbSummary.count > 0 && (
-        <div className="mt-4 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-wash/50 px-4 py-3 text-sm">
+        <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-wash/50 px-4 py-3 text-sm">
           <span>
             <span className="font-medium text-foreground">{reimbSummary.count}</span>{" "}
             reimbursable expenses totalling{" "}
@@ -161,7 +172,7 @@ export default async function ExpensesPage({
             href="/reimbursements"
             className="font-medium text-foreground underline-offset-2 hover:underline"
           >
-            Create reimbursement run →
+            Create reimbursement run
           </Link>
         </div>
       )}
@@ -202,13 +213,14 @@ export default async function ExpensesPage({
       <div className="mt-6">
         {rows.length === 0 ? (
           filtered || myReimbursable ? (
-            <p className="text-sm text-muted">No expenses match these filters.</p>
+            <EmptyState description="No expenses match these filters." />
           ) : (
             <EmptyState
               title="No expenses yet"
-              description="Log spend with New expense, import a CSV, or email a receipt."
+              description="Log spend with Create expense, import a CSV, or email a receipt."
               actionHref={canWrite ? "/expenses/new" : undefined}
-              actionLabel={canWrite ? "New expense" : undefined}
+              actionLabel={canWrite ? "Create expense" : undefined}
+              actionIcon={<Plus className="h-4 w-4" />}
             />
           )
         ) : (
@@ -224,6 +236,7 @@ export default async function ExpensesPage({
                 <TH className="w-8 pr-0">
                   <span className="sr-only">Notes and queries</span>
                 </TH>
+                <TH>Ref</TH>
                 {sortHeader("Date", "date")}
                 {sortHeader("Description", "description")}
                 {sortHeader("Category", "category")}
@@ -236,9 +249,24 @@ export default async function ExpensesPage({
             </THead>
             <TBody>
               {rows.map((e) => (
-                <TR key={e.id} className={e.status === "pending" ? "bg-amber-50/50 dark:bg-amber-950/20" : undefined}>
-                  <TD className="w-8 pr-0">
-                    <RowNote kind="expense" rowId={e.id} note={e.notes} canWrite={canWrite} />
+                <TR
+                  key={e.id}
+                  className={e.status === "pending" ? "bg-warning/10 hover:bg-warning/15" : undefined}
+                >
+                  <TD
+                    className={
+                      e.status === "pending"
+                        ? "w-8 pr-0 shadow-[inset_4px_0_0_var(--color-amber-500)]"
+                        : "w-8 pr-0"
+                    }
+                  >
+                    <RowNote
+                      kind="expense"
+                      rowId={e.id}
+                      note={e.notes}
+                      shared={e.noteSharedWithAccountant}
+                      canWrite={canWrite}
+                    />
                     <RecordQueryIcon
                       recordKind="expense"
                       recordId={e.id}
@@ -246,6 +274,7 @@ export default async function ExpensesPage({
                       canRaise={canRaiseQuery}
                     />
                   </TD>
+                  <TD className="whitespace-nowrap text-muted">{formatExpenseRef(e.refNumber)}</TD>
                   <TD className="text-muted"><DisplayDate value={e.spentAt} /></TD>
                   <TD>
                     <Link
@@ -261,9 +290,12 @@ export default async function ExpensesPage({
                       </span>
                     ) : null}
                     {e.status === "pending" && e.externalSenderEmail ? (
-                      <span className="block text-xs text-amber-800 dark:text-amber-200">
+                      <span className="block text-xs text-warning">
                         Sent by {e.externalSenderEmail}, check before approving
                       </span>
+                    ) : null}
+                    {duplicates.get(e.id) ? (
+                      <PossibleDuplicateChip matches={duplicates.get(e.id)!} />
                     ) : null}
                     <RowLabels
                       kind="expense"
@@ -303,6 +335,10 @@ export default async function ExpensesPage({
           </Table>
           </>
         )}
+        <ListPagination
+          {...paging}
+          href={(to) => expenseListHref(params, to as Partial<typeof params>)}
+        />
       </div>
     </div>
   );

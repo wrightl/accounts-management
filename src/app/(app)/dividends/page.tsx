@@ -1,10 +1,13 @@
+import { Download, Plus } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { guardTenantPage, hasPermission } from "@/lib/auth";
 import {
   defaultReportPeriod,
-  listDividendDeclarations,
+  listDividendDeclarationPage,
 } from "@/lib/reports/queries";
+import { ListPagination } from "@/components/ui/list-pagination";
+import { listPageHref, parseListPaging } from "@/lib/list-paging";
 import { recordScopeFor } from "@/lib/accountant/record-scope";
 import { can } from "@/lib/roles";
 import { RecordQueryIcon } from "@/components/queries/record-query-icon";
@@ -17,6 +20,8 @@ import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
 import { formatGBP } from "@/lib/money";
 import { getOrCreateCompanySettings } from "@/lib/settings/queries";
 import { DisplayDate } from "@/components/date-format-provider";
+import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/ui/empty-state";
 
 export default async function DividendsPage({
   searchParams,
@@ -39,36 +44,38 @@ export default async function DividendsPage({
   const from = sp.from ?? defaults.from;
   const to = sp.to ?? defaults.to;
 
-  const [declarations, company] = await Promise.all([
-    listDividendDeclarations(companyId, { from, to }),
+  const [{ rows: declarations, periodTotalPence, ...paging }, company] = await Promise.all([
+    listDividendDeclarationPage(companyId, { from, to, ...parseListPaging(sp) }),
     getOrCreateCompanySettings(companyId),
   ]);
   const queries = await recordQueriesFor(role, companyId, "dividend_declaration", declarations.map((d) => d.id));
   const hasDirectors = Boolean(company.directorNames?.trim());
-  const totalPence = declarations.reduce((sum, d) => sum + d.totalPence, 0);
 
   return (
     <div>
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-semibold">Dividends</h1>
-          <p className="mt-1 text-muted">
+      <PageHeader
+        title="Dividends"
+        description={
+          <>
             Declare a total that splits pro rata across the{" "}
             <Link href="/shareholders" className="underline">
               share register
             </Link>
             . Exported in the accountant pack.
-          </p>
-        </div>
-        {canWrite && (
-          <Link
-            href="/dividends/new"
-            className={buttonClasses("primary")}
-          >
-            New dividend
-          </Link>
-        )}
-      </div>
+          </>
+        }
+        actions={
+          canWrite ? (
+            <Link
+              href="/dividends/new"
+              className={buttonClasses("primary")}
+            >
+              <Plus className="h-4 w-4" />
+              Create dividend
+            </Link>
+          ) : null
+        }
+      />
 
       <form className="mt-6 flex flex-wrap items-end gap-3">
         <div>
@@ -87,11 +94,11 @@ export default async function DividendsPage({
       <div className="mt-6 grid gap-4 sm:grid-cols-2">
         <Card>
           <CardTitle>Declared in period</CardTitle>
-          <CardValue>{formatGBP(totalPence)}</CardValue>
+          <CardValue>{formatGBP(periodTotalPence)}</CardValue>
         </Card>
         <Card>
           <CardTitle>Declarations</CardTitle>
-          <CardValue>{declarations.length}</CardValue>
+          <CardValue>{paging.total}</CardValue>
         </Card>
       </div>
 
@@ -118,9 +125,7 @@ export default async function DividendsPage({
         </p>
         <div className="mt-4 space-y-8">
           {declarations.length === 0 ? (
-            <p className="text-sm text-muted">
-              No dividend declarations in this period.
-            </p>
+            <EmptyState description="No dividend declarations in this period." />
           ) : (
             declarations.map((d) => (
               <div key={d.id}>
@@ -145,8 +150,9 @@ export default async function DividendsPage({
                     {inPack ? null : (
                       <a
                         href={`/api/dividends/${d.id}/paperwork`}
-                        className={buttonClasses("secondary")}
+                        className={buttonClasses("ghost")}
                       >
+                        <Download className="h-4 w-4" />
                         Minutes and vouchers (PDF)
                       </a>
                     )}
@@ -176,6 +182,7 @@ export default async function DividendsPage({
             ))
           )}
         </div>
+        <ListPagination {...paging} href={(to) => listPageHref("/dividends", sp, to)} />
       </section>
     </div>
   );

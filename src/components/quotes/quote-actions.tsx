@@ -1,5 +1,6 @@
 "use client";
 
+import { Download, Send } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { sendQuote } from "@/actions/quotes";
@@ -60,13 +61,18 @@ export function QuoteActions({
   return (
     <>
       <div className="flex flex-wrap gap-2">
-        <a href={`/api/quotes/${quoteId}/pdf`}>
-          <Button type="button" variant="secondary" disabled={pending}>
-            Download PDF
-          </Button>
+        <a href={`/api/quotes/${quoteId}/pdf`} className={buttonClasses("ghost")}>
+          <Download className="h-4 w-4" />
+          Download PDF
         </a>
         {canSend && (
-          <Button type="button" disabled={pending} onClick={openSendDialog}>
+          <Button
+            type="button"
+            variant={status === "draft" ? "primary" : "ghost"}
+            disabled={pending}
+            onClick={openSendDialog}
+          >
+            <Send className="h-4 w-4" />
             Send PDF
           </Button>
         )}
@@ -155,6 +161,7 @@ export function QuoteActions({
               Cancel
             </button>
             <Button type="submit" disabled={pending}>
+              <Send className="h-4 w-4" />
               {pending ? "Sending…" : "Send"}
             </Button>
           </DialogActions>

@@ -5,6 +5,7 @@ import type { ActionResult } from "@/actions/result";
 import { isLabelColor } from "@/lib/labels/colors";
 import { isUuid } from "@/lib/labels/params";
 import {
+  addLabelsToBankRows,
   createLabel,
   deleteLabel,
   setRowLabels,
@@ -76,22 +77,47 @@ export async function setRowLabelsAction(
   );
 }
 
-/** The audit entry records that the note changed, never what it says. */
+/** Add labels to several bank transactions at once, keeping their existing labels. */
+export async function addBankLabelsAction(
+  rowIds: string[],
+  labelIds: string[],
+): Promise<ActionResult> {
+  if (!rowIds.every(isUuid)) return { ok: false, error: "Row not found" };
+  if (!labelIds.every(isUuid)) return { ok: false, error: "Label not found" };
+  return mutate(
+    "accounts:write",
+    async ({ companyId }) => addLabelsToBankRows(companyId, rowIds, labelIds),
+    {
+      audit: {
+        action: "bank.add_labels",
+        entityType: "bank_transaction",
+        meta: { count: new Set(rowIds).size, labelIds },
+      },
+      paths: ["/transactions"],
+    },
+  );
+}
+
+/** The audit entry records that the note changed and who can see it, never what it says. */
 export async function setRowNoteAction(
   kind: RowKind,
   rowId: string,
   note: string | null,
+  sharedWithAccountant = false,
 ): Promise<ActionResult> {
   if (!isUuid(rowId)) return { ok: false, error: "Row not found" };
   const names = rowAuditNames(kind);
+  const hasNote = Boolean(note?.trim());
+  const shared = hasNote && sharedWithAccountant === true;
   return mutate(
     "accounts:write",
-    async ({ companyId }) => setRowNote(companyId, kind, rowId, note),
+    async ({ companyId }) => setRowNote(companyId, kind, rowId, note, shared),
     {
       audit: {
-        action: `${names.prefix}.${note?.trim() ? "update_note" : "delete_note"}`,
+        action: `${names.prefix}.${hasNote ? "update_note" : "delete_note"}`,
         entityType: names.entityType,
         entityId: rowId,
+        ...(hasNote ? { meta: { sharedWithAccountant: shared } } : {}),
       },
       paths: [names.path],
     },

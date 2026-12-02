@@ -1,24 +1,38 @@
 "use client";
 
+import { ClientSelect } from "@/components/clients/client-select";
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
-import { FieldError, Input, Label, Select, Textarea } from "@/components/ui/form";
+import { FieldError, Input, Label, Textarea } from "@/components/ui/form";
 import { FormStickyActions } from "@/components/ui/form-sticky-actions";
 import { scheduleFocusFirstFieldError } from "@/components/ui/focus-first-field-error";
 import { preventResetSubmit } from "@/components/ui/prevent-reset-submit";
 import { useFieldErrors } from "@/components/ui/use-field-errors";
-import { formatGBP, invoiceTotals, lineNetPence, poundsToPence } from "@/lib/money";
+import {
+  expenseCurrencySymbol,
+  formatGBP,
+  formatMoney,
+  invoiceTotals,
+  lineNetPence,
+  poundsToPence,
+} from "@/lib/money";
+import { toSterlingPence } from "@/lib/currency";
+import {
+  DocumentCurrencyFields,
+  useDocumentCurrency,
+} from "@/components/documents/document-currency-fields";
 import { PaymentScheduleEditor } from "@/components/quotes/payment-schedule-editor";
 import { createQuote, updateQuote } from "@/actions/quotes";
 import { parseQuoteInput, quoteRawFromFormData } from "@/lib/quotes/schema";
-import { clientDisplayName } from "@/lib/clients/display";
 import {
-  VatRateField,
-  choiceFromVatRate,
-  vatRateFromChoice,
-  type VatRateFieldValue,
-} from "@/components/documents/vat-rate-field";
+  TaxCodeField,
+  choiceFromLineTax,
+  lineTaxFromChoice,
+  postedLineTax,
+  type TaxCodeFieldValue,
+} from "@/components/documents/tax-code-field";
+import type { TaxCode } from "@/lib/tax-codes";
 import { Plus, Trash2 } from "lucide-react";
 
 export type QuoteLineDraft = {
@@ -29,6 +43,8 @@ export type QuoteLineDraft = {
   /** Percent off the line; blank for no discount. */
   discountPercent: string;
   vatRate: number;
+  /** Unset on lines saved before tax codes; the rate then implies it. */
+  taxCode?: TaxCode;
 };
 
 function newLine(defaultVatRate: number): QuoteLineDraft {
@@ -70,7 +86,12 @@ export function QuoteForm({
   cardPayments = false,
 }: {
   mode: "create" | "edit";
-  clients: { id: string; name: string; companyName?: string | null }[];
+  clients: {
+    id: string;
+    name: string;
+    companyName?: string | null;
+    defaultCurrency?: string | null;
+  }[];
   quote?: {
     id: string;
     clientId: string;
@@ -78,6 +99,9 @@ export function QuoteForm({
     validUntil: string | null;
     notes: string | null;
     depositOnAccept?: boolean;
+    currency: string;
+    fxRate: number;
+    fxRateSource: "boe" | "manual" | null;
   };
   initialLines?: QuoteLineDraft[];
   initialMilestones?: Array<{
@@ -104,13 +128,23 @@ export function QuoteForm({
   const formRef = useRef<HTMLFormElement>(null);
   const [pending, startTransition] = useTransition();
   const lineDefault = vatRegistered ? defaultVatRate : 0;
+  const [issueDate, setIssueDate] = useState(
+    quote?.issueDate ?? new Date().toISOString().slice(0, 10),
+  );
+  const money = useDocumentCurrency({
+    clients,
+    clientId: quote?.clientId ?? "",
+    document: quote,
+    issueDate,
+  });
   const [lines, setLines] = useState<QuoteLineDraft[]>(
     initialLines && initialLines.length > 0
       ? initialLines.map((l) => ({
           ...l,
-          vatRate: vatRegistered ? l.vatRate : 0,
+          ...postedLineTax(l, vatRegistered),
         }))
-      : [newLine(lineDefault)],
+      : // A fixed key: keys feed DOM ids, and a random one fails hydration.
+        [{ ...newLine(lineDefault), key: "initial-0" }],
   );
 
   const totals = useMemo(() => {
@@ -122,7 +156,7 @@ export function QuoteForm({
             quantity: Number(l.quantity) || 0,
             unitPricePence: poundsToPence(l.unitPricePounds),
             discountPercent: Number(l.discountPercent) || 0,
-            vatRate: vatRegistered ? l.vatRate : 0,
+            ...postedLineTax(l, vatRegistered),
           })),
       );
     } catch {
@@ -130,10 +164,10 @@ export function QuoteForm({
     }
   }, [lines, vatRegistered]);
 
-  function setLineVat(index: number, value: VatRateFieldValue) {
+  function setLineVat(index: number, value: TaxCodeFieldValue) {
     setLines((prev) =>
       prev.map((l, i) =>
-        i === index ? { ...l, vatRate: vatRateFromChoice(value) } : l,
+        i === index ? { ...l, ...lineTaxFromChoice(value) } : l,
       ),
     );
   }
@@ -153,7 +187,7 @@ export function QuoteForm({
           unitPricePounds: l.unitPricePounds,
           discountPercent:
             l.discountPercent.trim() === "" ? 0 : Number(l.discountPercent),
-          vatRate: vatRegistered ? l.vatRate : 0,
+          ...postedLineTax(l, vatRegistered),
         })),
       ),
     );
@@ -178,8 +212,8 @@ export function QuoteForm({
   }
 
   const lineGrid = vatRegistered
-    ? "sm:grid-cols-[1fr_70px_100px_80px_110px_90px_2.5rem]"
-    : "sm:grid-cols-[1fr_70px_100px_80px_90px_2.5rem]";
+    ? "sm:grid-cols-[1.5rem_1fr_70px_100px_80px_110px_90px_2.5rem]"
+    : "sm:grid-cols-[1.5rem_1fr_70px_100px_80px_90px_2.5rem]";
 
   return (
     <form ref={formRef} noValidate className="space-y-4" onSubmit={preventResetSubmit(onSubmit)}>
@@ -187,22 +221,20 @@ export function QuoteForm({
         <Label htmlFor="clientId" required>
           Client
         </Label>
-        <Select
+        <ClientSelect
           id="clientId"
           name="clientId"
+          clients={clients}
           defaultValue={quote?.clientId ?? ""}
+          placeholder="Select…"
           disabled={pending}
           aria-invalid={Boolean(fieldErrors.clientId)}
           aria-describedby={fieldErrors.clientId ? "clientId-error" : undefined}
-          onChange={() => clearField("clientId")}
-        >
-          <option value="">Select…</option>
-          {clients.map((c) => (
-            <option key={c.id} value={c.id}>
-              {clientDisplayName(c)}
-            </option>
-          ))}
-        </Select>
+          onChange={(id, created) => {
+            clearField("clientId");
+            money.clientChanged(id, created);
+          }}
+        />
         <FieldError id="clientId-error">{fieldErrors.clientId}</FieldError>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -214,13 +246,14 @@ export function QuoteForm({
             id="issueDate"
             name="issueDate"
             type="date"
-            defaultValue={
-              quote?.issueDate ?? new Date().toISOString().slice(0, 10)
-            }
+            defaultValue={issueDate}
             disabled={pending}
             aria-invalid={Boolean(fieldErrors.issueDate)}
             aria-describedby={fieldErrors.issueDate ? "issueDate-error" : undefined}
-            onChange={() => clearField("issueDate")}
+            onChange={(e) => {
+              clearField("issueDate");
+              if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) setIssueDate(e.target.value);
+            }}
           />
           <FieldError id="issueDate-error">{fieldErrors.issueDate}</FieldError>
         </div>
@@ -234,6 +267,16 @@ export function QuoteForm({
             disabled={pending}
           />
         </div>
+        <DocumentCurrencyFields
+          currency={money.currency}
+          onCurrencyChange={money.pickCurrency}
+          manualRate={money.manualRate}
+          onManualRateChange={money.setManualRate}
+          bankRate={money.bankRate}
+          disabled={pending}
+          fieldErrors={fieldErrors}
+          clearField={clearField}
+        />
       </div>
       <div className="space-y-2">
         <Label required>Line items</Label>
@@ -241,9 +284,13 @@ export function QuoteForm({
         <div
           className={`hidden gap-2 text-xs font-medium text-muted sm:grid ${lineGrid}`}
         >
+          <span aria-hidden="true" />
           <span>Description</span>
           <span>Qty</span>
-          <span>Unit £ (ex VAT)</span>
+          <span>
+            Unit Cost {expenseCurrencySymbol(money.currency)}
+            {vatRegistered ? " (ex VAT)" : ""}
+          </span>
           <span>Disc %</span>
           {vatRegistered ? <span>VAT</span> : null}
           <span className="text-right">Total</span>
@@ -257,6 +304,9 @@ export function QuoteForm({
           const discountKey = `lines.${index}.discountPercent`;
           return (
             <div key={line.key} className={`grid gap-2 ${lineGrid}`}>
+              <span className="text-sm text-muted tabular-nums sm:pt-[9px] sm:text-right">
+                {index + 1}.
+              </span>
               <div className="min-w-0">
                 <Input
                   placeholder="Description"
@@ -306,7 +356,7 @@ export function QuoteForm({
               </div>
               <div className="min-w-0">
                 <Input
-                  placeholder="£"
+                  placeholder="unit cost"
                   value={line.unitPricePounds}
                   disabled={pending}
                   aria-invalid={Boolean(fieldErrors[priceKey])}
@@ -355,17 +405,17 @@ export function QuoteForm({
                 </FieldError>
               </div>
               {vatRegistered ? (
-                <VatRateField
+                <TaxCodeField
                   id={`vat-${line.key}`}
                   label=""
                   compact
-                  value={choiceFromVatRate(line.vatRate)}
+                  value={choiceFromLineTax(line)}
                   onChange={(v) => setLineVat(index, v)}
                   disabled={pending}
                 />
               ) : null}
               <p className="flex items-center justify-end text-sm font-medium tabular-nums">
-                {totalPence === null ? "—" : formatGBP(totalPence)}
+                {totalPence === null ? "—" : formatMoney(totalPence, money.currency)}
               </p>
               <Button
                 type="button"
@@ -391,18 +441,29 @@ export function QuoteForm({
           {vatRegistered && totals.vatPence > 0 ? (
             <>
               <p className="text-sm text-muted">
-                Net {formatGBP(totals.netPence)}
+                Net {formatMoney(totals.netPence, money.currency)}
               </p>
               <p className="text-sm text-muted">
-                VAT {formatGBP(totals.vatPence)}
+                VAT {formatMoney(totals.vatPence, money.currency)}
               </p>
             </>
           ) : null}
-          <p className="font-medium">Total {formatGBP(totals.grossPence)}</p>
+          <p className="font-medium">Total {formatMoney(totals.grossPence, money.currency)}</p>
+          {money.foreign && money.effectiveRate ? (
+            <p className="text-sm text-muted">
+              About{" "}
+              {formatGBP(
+                toSterlingPence(totals.netPence, money.effectiveRate) +
+                  toSterlingPence(totals.vatPence, money.effectiveRate),
+              )}{" "}
+              in your books
+            </p>
+          ) : null}
         </div>
       </div>
       <PaymentScheduleEditor
         grossPence={totals.grossPence}
+        currency={money.currency}
         initialMilestones={initialMilestones}
         disabled={pending}
         depositOption={{

@@ -64,6 +64,7 @@ import {
   platformSettingsRawFromFormData,
 } from "@/lib/platform/schema";
 import { deleteCompanyById } from "@/lib/companies/delete";
+import { NotDemoCompanyError, resetDemoCompany } from "@/lib/demo/reset";
 
 async function inboundJobCompanyId(jobId: string): Promise<string | null> {
   const [job] = await getDb()
@@ -190,6 +191,33 @@ export async function deleteCompanyAsPlatform(
         meta: { confirmationName: parsed.data.confirmationName },
       },
       paths: ["/platform", "/platform/companies"],
+    },
+  );
+}
+
+/** Rebuild a demo company's records so they run up to today. Demo companies only. */
+export async function resetDemoCompanyAsPlatform(companyId: string): Promise<ActionResult> {
+  const parsed = z.string().uuid().safeParse(companyId);
+  if (!parsed.success) return { ok: false, error: "Company not found" };
+
+  return platformMutate(
+    async ({ localUserId }) => {
+      try {
+        await resetDemoCompany({ companyId: parsed.data, actorUserId: localUserId });
+      } catch (err) {
+        if (err instanceof NotDemoCompanyError) return { ok: false, error: err.message };
+        throw err;
+      }
+      return { ok: true, id: parsed.data };
+    },
+    {
+      audit: {
+        action: "platform.company.demo_reset",
+        entityType: "company",
+        entityId: parsed.data,
+        companyId: null,
+      },
+      paths: [`/platform/companies/${parsed.data}`],
     },
   );
 }
@@ -708,6 +736,20 @@ export async function grantComplimentaryAccess(
       );
       await ensureCompanyBilling(parsed.data.companyId);
       const db = getDb();
+      const [row] = await db
+        .select({ status: companyBilling.status })
+        .from(companyBilling)
+        .where(eq(companyBilling.companyId, parsed.data.companyId))
+        .limit(1);
+      // Not on a paid subscription: Stripe would keep billing a company that
+      // is meant to be free. Trials (running or ended), cancelled and unpaid are fine.
+      if (row?.status === "active" || row?.status === "past_due") {
+        return {
+          ok: false,
+          error:
+            "This company has a paid subscription. Complimentary access can't be granted until it is cancelled.",
+        };
+      }
       const expiresAt = parsed.data.expiresAt
         ? new Date(parsed.data.expiresAt)
         : null;
@@ -818,7 +860,7 @@ export async function extendCompanyTrial(
         return {
           ok: false,
           error:
-            "This company has a paid subscription. Extending a trial would replace its plan. Grant complimentary access instead.",
+            "This company has a paid subscription. Extending a trial would replace its plan.",
         };
       }
       const base =
@@ -863,6 +905,8 @@ export async function updateSubscriptionTier(
     vatExport: formData.get("vatExport") ?? "",
     liveBankFeed: formData.get("liveBankFeed") ?? "",
     prioritySupport: formData.get("prioritySupport") ?? "",
+    invoiceTemplates: formData.get("invoiceTemplates") ?? "",
+    invoiceDesigner: formData.get("invoiceDesigner") ?? "",
   });
   if (!parsed.ok) {
     return {
@@ -882,6 +926,8 @@ export async function updateSubscriptionTier(
           vatExport: parsed.data.vatExport,
           liveBankFeed: parsed.data.liveBankFeed,
           prioritySupport: parsed.data.prioritySupport,
+          invoiceTemplates: parsed.data.invoiceTemplates,
+          invoiceDesigner: parsed.data.invoiceDesigner,
           updatedAt: new Date(),
         })
         .where(eq(subscriptionTiers.slug, parsed.data.slug));

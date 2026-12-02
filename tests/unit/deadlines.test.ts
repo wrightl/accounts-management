@@ -117,3 +117,32 @@ describe("deadlineStatus", () => {
     expect(deadlineStatus("2026-11-12", "2026-10-12", false)).toBe("upcoming");
   });
 });
+
+describe("VAT periods from HMRC", () => {
+  const obligations = [
+    { periodStart: "2026-07-01", periodEnd: "2026-09-30", dueDate: "2026-11-07", status: "fulfilled" as const, receivedOn: "2026-11-02" },
+    // A non-standard period, which the calculated quarters could never show.
+    { periodStart: "2026-10-01", periodEnd: "2026-11-30", dueDate: "2027-01-07", status: "open" as const, receivedOn: null },
+  ];
+
+  it("replaces the calculated quarters when HMRC's periods are known", () => {
+    const vat = listDeadlines({ ...ltd, vatRegistered: true }, "2026-10-01", "2027-03-31", obligations).filter(
+      (d) => d.kind === "vat_return",
+    );
+    expect(vat.map((d) => [d.dueDate, d.source, d.hmrcReceivedOn, d.period])).toEqual([
+      ["2026-11-07", "hmrc", "2026-11-02", "1 July 2026 to 30 September 2026"],
+      ["2027-01-07", "hmrc", null, "1 October 2026 to 30 November 2026"],
+    ]);
+  });
+
+  it("shows no VAT at all when HMRC has no periods for the company", () => {
+    const vat = listDeadlines({ ...ltd, vatRegistered: true }, "2026-10-01", "2027-03-31", []).filter(
+      (d) => d.kind === "vat_return",
+    );
+    expect(vat).toEqual([]);
+  });
+
+  it("ignores HMRC's periods for a company no longer VAT registered", () => {
+    expect(listDeadlines(ltd, "2026-10-01", "2027-03-31", obligations).some((d) => d.kind === "vat_return")).toBe(false);
+  });
+});

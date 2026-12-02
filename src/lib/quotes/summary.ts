@@ -58,7 +58,7 @@ export async function getQuotesSummary(
       declinedReasonCategory: quotes.declinedReasonCategory,
     })
     .from(quotes)
-    .innerJoin(clients, eq(quotes.clientId, clients.id))
+    .innerJoin(clients, and(eq(quotes.clientId, clients.id), eq(clients.companyId, quotes.companyId)))
     .where(where);
 
   const today = new Date().toISOString().slice(0, 10);
@@ -191,7 +191,7 @@ export async function listExpiringQuotes(
       companyName: clients.companyName,
     })
     .from(quotes)
-    .innerJoin(clients, eq(quotes.clientId, clients.id))
+    .innerJoin(clients, and(eq(quotes.clientId, clients.id), eq(clients.companyId, quotes.companyId)))
     .where(
       and(
         eq(quotes.companyId, companyId),

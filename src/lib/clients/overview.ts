@@ -2,9 +2,10 @@ import "server-only";
 import { and, desc, eq, inArray, ne, sum } from "drizzle-orm";
 import { getDb } from "@/db";
 import { clients, invoices, orders, payments, quotes } from "@/db/schema";
+import { rowOfCompany } from "@/lib/tenant-scope";
 import { formatGBP } from "@/lib/money";
 import { creditAdjustmentsByInvoice } from "@/lib/credit-notes/adjustments";
-import { invoiceAmountDuePence } from "@/lib/invoices/balance";
+import { invoiceAmountDue, settlementPence } from "@/lib/invoices/balance";
 import {
   effectiveStatus,
   todayIsoDate,
@@ -140,18 +141,19 @@ export async function getClientOverview(
         total: sum(payments.amountPence).mapWith(Number),
       })
       .from(payments)
-      .where(inArray(payments.invoiceId, openIds))
+      .where(
+        and(
+          inArray(payments.invoiceId, openIds),
+          rowOfCompany(payments.invoiceId, invoices, companyId),
+        ),
+      )
       .groupBy(payments.invoiceId);
 
     const paidMap = new Map(paidByInvoice.map((r) => [r.invoiceId, r.total ?? 0]));
-    const credits = await creditAdjustmentsByInvoice(db, openIds);
+    const credits = await creditAdjustmentsByInvoice(db, companyId, openIds);
 
     for (const inv of openInvoices) {
-      const balance = invoiceAmountDuePence({
-        grossPence: inv.grossPence,
-        paidPence: paidMap.get(inv.id) ?? 0,
-        ...credits.get(inv.id),
-      });
+      const balance = invoiceAmountDue(settlementPence(inv, paidMap.get(inv.id) ?? 0, credits.get(inv.id)));
       if (balance === 0) continue;
       outstandingPence += balance;
       const eff = effectiveStatus(inv.status as InvoiceStatus, inv.dueDate, today);
@@ -162,8 +164,14 @@ export async function getClientOverview(
   const [paidRow] = await db
     .select({ total: sum(payments.amountPence).mapWith(Number) })
     .from(payments)
-    .innerJoin(invoices, eq(payments.invoiceId, invoices.id))
-    .where(and(eq(invoices.clientId, clientId), ne(invoices.status, "void")));
+    .innerJoin(invoices, and(eq(payments.invoiceId, invoices.id), eq(invoices.companyId, companyId)))
+    .where(
+      and(
+        eq(invoices.clientId, clientId),
+        ne(invoices.status, "void"),
+        rowOfCompany(payments.invoiceId, invoices, companyId),
+      ),
+    );
 
   const paidToDatePence = paidRow?.total ?? 0;
 

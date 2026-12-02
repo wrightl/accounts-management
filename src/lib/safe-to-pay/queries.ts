@@ -1,4 +1,6 @@
 import "server-only";
+import { latestStoredRates } from "@/lib/document-rate";
+import { toSterlingPence } from "@/lib/currency";
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lte, ne, sum } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
@@ -10,12 +12,13 @@ import {
   payments,
   recurringInvoices,
 } from "@/db/schema";
+import { rowOfCompany } from "@/lib/tenant-scope";
 import { parseStatementBalancePence } from "@/lib/bank/summary";
 import { listMilestonesReadyToBill } from "@/lib/close/checklist";
 import { creditAdjustmentsByInvoice } from "@/lib/credit-notes/adjustments";
 import { DEFAULT_DATE_FORMAT, formatIsoDate, todayIsoDate, type DateFormat } from "@/lib/dates";
 import { splitDividendPence } from "@/lib/dividends/split";
-import { invoiceAmountDuePence } from "@/lib/invoices/balance";
+import { invoiceAmountDue, settlementPence } from "@/lib/invoices/balance";
 import { addDays, ctPaymentDueDate } from "@/lib/ledger/corporation-tax";
 import { getReservesPosition } from "@/lib/ledger/queries";
 import { invoiceTotals, type LineItem } from "@/lib/money";
@@ -28,6 +31,8 @@ import {
   vatQuarterFor,
 } from "@/lib/safe-to-pay/calc";
 import { getActiveShareholdersForSplit } from "@/lib/shareholders/queries";
+import { getStoredVatAccount } from "@/lib/hmrc/vat-account";
+import { hmrcChargesPeriod, liabilityLabel, outstandingLiabilities } from "@/lib/vat-return/hmrc-account";
 
 export type CashAtBank =
   | { known: true; cashPence: number; asOf: string; source: "statement" | "opening" }
@@ -49,7 +54,12 @@ export async function getCashAtBank(companyId: string): Promise<CashAtBank> {
       const [row] = await db
         .select({ raw: bankTransactions.raw, bookedAt: bankTransactions.bookedAt })
         .from(bankTransactions)
-        .where(eq(bankTransactions.bankAccountId, a.id))
+        .where(
+          and(
+            eq(bankTransactions.bankAccountId, a.id),
+            rowOfCompany(bankTransactions.bankAccountId, bankAccounts, companyId),
+          ),
+        )
         .orderBy(desc(bankTransactions.bookedAt), desc(bankTransactions.createdAt))
         .limit(1);
       return row ? { balance: parseStatementBalancePence(row.raw), bookedAt: row.bookedAt } : null;
@@ -82,6 +92,7 @@ export async function getCashAtBank(companyId: string): Promise<CashAtBank> {
               accounts.map((a) => a.id),
             ),
             gt(bankTransactions.bookedAt, company.asAt),
+            rowOfCompany(bankTransactions.bankAccountId, bankAccounts, companyId),
           ),
         )
     : [{ total: 0 }];
@@ -94,7 +105,11 @@ export async function getCashAtBank(companyId: string): Promise<CashAtBank> {
   };
 }
 
-/** VAT for the quarter so far, plus last quarter's until its payment deadline. */
+/**
+ * VAT for the quarter so far, plus last quarter's until its payment deadline.
+ * Once Alfa has checked with HMRC, what HMRC says is still owed replaces the
+ * estimate for any quarter HMRC has charged, and older unpaid VAT counts too.
+ */
 async function getVatOwed(
   companyId: string,
   firstQuarterEndMonth: number,
@@ -104,17 +119,31 @@ async function getVatOwed(
   const current = vatQuarterFor(today, firstQuarterEndMonth);
   const previous = vatQuarterFor(addDays(current.start, -1), firstQuarterEndMonth);
   const previousDue = vatDueDate(previous.end);
+  const account = await getStoredVatAccount(companyId);
+  const estimateLast = today <= previousDue && !(account && hmrcChargesPeriod(account.liabilities, previous));
   const [now, last] = await Promise.all([
     getVatSummary(companyId, current.start, today),
-    today <= previousDue
-      ? getVatSummary(companyId, previous.start, previous.end)
-      : Promise.resolve(null),
+    estimateLast ? getVatSummary(companyId, previous.start, previous.end) : Promise.resolve(null),
   ]);
-  const parts = [
-    { label: `This quarter to date (ends ${formatIsoDate(current.end, dateFormat)})`, pence: now.netVatPence },
-    ...(last ? [{ label: `Last quarter, due ${formatIsoDate(previousDue, dateFormat)}`, pence: last.netVatPence }] : []),
+  const fmt = (iso: string) => formatIsoDate(iso, dateFormat);
+  const parts: Array<{ label: string; pence: number; source?: "hmrc" }> = [
+    { label: `This quarter to date (ends ${fmt(current.end)})`, pence: now.netVatPence },
+    ...(last ? [{ label: `Last quarter, due ${fmt(previousDue)}`, pence: last.netVatPence }] : []),
+    ...(account
+      ? outstandingLiabilities(account.liabilities).map((l) => ({
+          label: `${liabilityLabel(l, fmt)}, owed to HMRC${
+            l.dueDate ? `${l.dueDate < today ? ", overdue since" : ", due"} ${fmt(l.dueDate)}` : ""
+          }`,
+          pence: l.outstandingAmountPence!,
+          source: "hmrc" as const,
+        }))
+      : []),
   ];
-  return { pence: Math.max(0, parts.reduce((t, p) => t + p.pence, 0)), parts };
+  return {
+    pence: Math.max(0, parts.reduce((t, p) => t + p.pence, 0)),
+    parts,
+    checkedWithHmrcAt: account?.syncedAt ?? null,
+  };
 }
 
 /** Average monthly spending (gross) over the last three months. */
@@ -154,27 +183,40 @@ async function invoicesDueSoonPence(companyId: string, today: string, until: str
     db
       .select({ invoiceId: payments.invoiceId, total: sum(payments.amountPence).mapWith(Number) })
       .from(payments)
-      .where(inArray(payments.invoiceId, ids))
+      .where(
+        and(
+          inArray(payments.invoiceId, ids),
+          rowOfCompany(payments.invoiceId, invoices, companyId),
+        ),
+      )
       .groupBy(payments.invoiceId),
-    creditAdjustmentsByInvoice(db, ids),
+    creditAdjustmentsByInvoice(db, companyId, ids),
   ]);
   const paid = new Map(paidRows.map((r) => [r.invoiceId, r.total ?? 0]));
   return open.reduce(
     (t, inv) =>
       t +
-      invoiceAmountDuePence({
-        grossPence: inv.grossPence,
-        paidPence: paid.get(inv.id) ?? 0,
-        ...credits.get(inv.id),
-      }),
+      invoiceAmountDue(settlementPence(inv, paid.get(inv.id) ?? 0, credits.get(inv.id))),
     0,
   );
 }
 
-/** Recurring invoices that will be raised in the window (one run each). */
-async function recurringDueSoonPence(companyId: string, today: string, until: string) {
+/**
+ * Recurring invoices that will be raised in the window (one run each), in
+ * sterling, and how many foreign templates were left out for want of a rate.
+ */
+export async function recurringDueSoon(
+  companyId: string,
+  today: string,
+  until: string,
+): Promise<{ pence: number; unpriced: number }> {
   const rows = await getDb()
-    .select({ lines: recurringInvoices.lineTemplate, endsOn: recurringInvoices.endsOn, nextRunOn: recurringInvoices.nextRunOn })
+    .select({
+      lines: recurringInvoices.lineTemplate,
+      currency: recurringInvoices.currency,
+      endsOn: recurringInvoices.endsOn,
+      nextRunOn: recurringInvoices.nextRunOn,
+    })
     .from(recurringInvoices)
     .where(
       and(
@@ -185,9 +227,19 @@ async function recurringDueSoonPence(companyId: string, today: string, until: st
       ),
     )
     .orderBy(asc(recurringInvoices.nextRunOn));
-  return rows
-    .filter((r) => !r.endsOn || (r.nextRunOn && r.nextRunOn <= r.endsOn))
-    .reduce((t, r) => t + invoiceTotals((r.lines as LineItem[]) ?? []).grossPence, 0);
+  // Template prices are in its currency; this figure is sterling.
+  const rates = await latestStoredRates(rows.map((r) => r.currency));
+  let pence = 0;
+  let unpriced = 0;
+  for (const r of rows.filter((r) => !r.endsOn || (r.nextRunOn && r.nextRunOn <= r.endsOn))) {
+    const rate = rates.get(r.currency);
+    if (rate == null) {
+      unpriced += 1;
+      continue;
+    }
+    pence += toSterlingPence(invoiceTotals((r.lines as LineItem[]) ?? []).grossPence, rate);
+  }
+  return { pence, unpriced };
 }
 
 /** Everything behind the "safe to pay yourself" figure. */
@@ -214,13 +266,13 @@ export async function getSafeToPay(
       getCashAtBank(companyId),
       company.vatRegistered
         ? getVatOwed(companyId, company.vatQuarterEndMonth, today, dateFormat)
-        : Promise.resolve({ pence: 0, parts: [] }),
+        : Promise.resolve({ pence: 0, parts: [], checkedWithHmrcAt: null }),
       getReservesPosition(companyId, today),
       getReimbursementBalances(companyId),
       averageMonthlySpendPence(companyId, today),
       invoicesDueSoonPence(companyId, today, until),
       listMilestonesReadyToBill(companyId, today, LOOKAHEAD_DAYS),
-      recurringDueSoonPence(companyId, today, until),
+      recurringDueSoon(companyId, today, until),
       getActiveShareholdersForSplit(companyId),
     ]);
 
@@ -237,7 +289,15 @@ export async function getSafeToPay(
   const expectedParts = [
     { label: "Invoices falling due", pence: invoicesDue },
     { label: "Milestones to bill", pence: milestonesPence },
-    { label: "Recurring invoices", pence: recurring },
+    {
+      // A foreign template with no stored rate can't be valued; say so rather
+      // than quietly understate what's coming in.
+      label:
+        recurring.unpriced > 0
+          ? `Recurring invoices (leaves out ${recurring.unpriced} with no exchange rate yet)`
+          : "Recurring invoices",
+      pence: recurring.pence,
+    },
   ];
 
   const result = computeSafeToPay({
@@ -261,6 +321,7 @@ export async function getSafeToPay(
     cash,
     result,
     vatParts: vat.parts,
+    vatCheckedWithHmrcAt: vat.checkedWithHmrcAt,
     vatRegistered: company.vatRegistered,
     vatQuarterEndMonth: company.vatQuarterEndMonth,
     taxParts,

@@ -19,6 +19,46 @@ import {
 } from "drizzle-orm/pg-core";
 import type { GenericCsvMapping } from "@/lib/bank/types";
 import type { ParsedInvoice } from "@/lib/invoices/import/parse";
+import { TAX_CODES } from "@/lib/tax-codes";
+import { VAT_ACCOUNTING_SCHEMES } from "@/lib/vat-schemes";
+
+/**
+ * Currency columns shared by client documents (invoices, quotes, orders).
+ * The `*_pence` totals are always sterling book values; the `*_minor` totals
+ * are what the client sees and owes, in `currency`. Line-item prices are in
+ * `currency`. For GBP documents the two sets are equal and `fx_rate` is 1.
+ */
+function documentCurrencyColumns() {
+  return {
+    currency: text("currency").notNull().default("GBP"),
+    /** Units of `currency` per £1 (same convention as `fx_rates`). */
+    fxRate: doublePrecision("fx_rate").notNull().default(1),
+    /** Bank of England observation date the rate came from, or the date it was set by hand. */
+    fxRateDate: date("fx_rate_date"),
+    fxRateSource: text("fx_rate_source").$type<"boe" | "manual">(),
+    netMinor: integer("net_minor").notNull().default(0),
+    vatMinor: integer("vat_minor").notNull().default(0),
+    grossMinor: integer("gross_minor").notNull().default(0),
+  };
+}
+
+/** A GBP document's document-currency totals equal its sterling totals. */
+function sterlingTotalsMatch(t: {
+  currency: AnyPgColumn;
+  netPence: AnyPgColumn;
+  vatPence: AnyPgColumn;
+  grossPence: AnyPgColumn;
+  netMinor: AnyPgColumn;
+  vatMinor: AnyPgColumn;
+  grossMinor: AnyPgColumn;
+}) {
+  return sql`${t.currency} <> 'GBP' OR (${t.netMinor} = ${t.netPence} AND ${t.vatMinor} = ${t.vatPence} AND ${t.grossMinor} = ${t.grossPence})`;
+}
+
+/** Only standard and reduced carry a rate; every other tax code stores 0%. */
+function taxCodeMatchesRate(t: { taxCode: AnyPgColumn; vatRate: AnyPgColumn }) {
+  return sql`${t.taxCode} IS NULL OR ${t.taxCode} IN ('standard', 'reduced') OR ${t.vatRate} = 0`;
+}
 
 export const roleEnum = pgEnum("role", [
   "admin",
@@ -31,7 +71,16 @@ export const entityTypeEnum = pgEnum("entity_type", [
   "limited_company",
   "sole_trader",
 ]);
+/** How a sole trader's profit is worked out: when money moves, or when it is earned and owed. */
+export const accountingBasisEnum = pgEnum("accounting_basis", ["cash", "accruals"]);
 export const invoiceSourceEnum = pgEnum("invoice_source", ["alfa", "import"]);
+/** Where an expense's VAT figure came from: worked out from the rate, read from the receipt, or typed. */
+export const vatPenceSourceEnum = pgEnum("vat_pence_source", ["derived", "receipt", "manual"]);
+/** VAT tax codes; see src/lib/tax-codes.ts. */
+export const taxCodeEnum = pgEnum("tax_code", TAX_CODES);
+
+export { VAT_ACCOUNTING_SCHEMES, type VatAccountingScheme } from "@/lib/vat-schemes";
+export const vatAccountingSchemeEnum = pgEnum("vat_accounting_scheme", VAT_ACCOUNTING_SCHEMES);
 export const invoiceStatusEnum = pgEnum("invoice_status", [
   "draft",
   "sent",
@@ -39,12 +88,13 @@ export const invoiceStatusEnum = pgEnum("invoice_status", [
   "overdue",
   "void",
 ]);
+// Order matches the database: "pending" was added later with ADD VALUE.
 export const expenseStatusEnum = pgEnum("expense_status", [
-  "pending", // submitted by email, awaiting review
   "recorded", // logged, not yet classified
   "reimbursable", // owed back to a founder
   "reimbursed", // paid back to the founder
   "company_paid", // paid directly by the company
+  "pending", // submitted by email, awaiting review
 ]);
 export const expenseSourceEnum = pgEnum("expense_source", ["manual", "email"]);
 export const expensePaymentSourceEnum = pgEnum("expense_payment_source", [
@@ -93,8 +143,17 @@ export const companies = pgTable("companies", {
   vatRegistered: boolean("vat_registered").notNull().default(false),
   /** Default VAT rate percentage for new lines when registered (e.g. 20). */
   defaultVatRate: integer("default_vat_rate").notNull().default(20),
+  /** How the company accounts for VAT; only "standard" can file from Alfa for now. */
+  vatAccountingScheme: vatAccountingSchemeEnum("vat_accounting_scheme").notNull().default("standard"),
+  /** Default tax code for new lines when registered. Null until set; then it wins over the rate. */
+  defaultTaxCode: taxCodeEnum("default_tax_code"),
   addressLines: text("address_lines"),
   email: text("email"),
+  /**
+   * Where clients write about money: shown on documents and used as Reply-To on
+   * client email. Optional; `email` and the sending user stand in when null.
+   */
+  accountsEmail: text("accounts_email"),
   /**
    * Catalog slug from `BANK_PROVIDERS` (`starling`, `monzo`, …, `other`).
    * Null until the company picks a bank in Settings / onboarding.
@@ -107,6 +166,33 @@ export const companies = pgTable("companies", {
   accountNumber: text("account_number"),
   financialYearEndMonth: integer("financial_year_end_month").notNull().default(3),
   logoUrl: text("logo_url"),
+  /**
+   * Named library template (`TEMPLATES` in lib/pdf/templates/registry) used
+   * for invoice PDFs. Quotes and credit notes have their own below.
+   */
+  invoiceTemplateKey: text("invoice_template_key").notNull().default("modern"),
+  /**
+   * A design from the template designer, used for invoices in place of the
+   * library template while the plan includes the designer.
+   */
+  invoiceCustomTemplateId: uuid("invoice_custom_template_id").references(
+    (): AnyPgColumn => invoiceTemplates.id,
+    { onDelete: "set null" },
+  ),
+  /** Library template for quotes; see invoiceTemplateKey. */
+  quoteTemplateKey: text("quote_template_key").notNull().default("modern"),
+  /** A quote design from the template designer, used in place of the library template. */
+  quoteCustomTemplateId: uuid("quote_custom_template_id").references(
+    (): AnyPgColumn => invoiceTemplates.id,
+    { onDelete: "set null" },
+  ),
+  /** Library template for credit notes; see invoiceTemplateKey. */
+  creditNoteTemplateKey: text("credit_note_template_key").notNull().default("modern"),
+  /** A credit note design from the template designer, used in place of the library template. */
+  creditNoteCustomTemplateId: uuid("credit_note_custom_template_id").references(
+    (): AnyPgColumn => invoiceTemplates.id,
+    { onDelete: "set null" },
+  ),
   /** Invoice number prefix, e.g. "DD" → DD-2026-0001. */
   invoiceNumberPrefix: text("invoice_number_prefix").notNull().default("DD"),
   /** Quote number prefix, e.g. "Q" → Q-2026-0001. */
@@ -128,7 +214,7 @@ export const companies = pgTable("companies", {
    * Stripe Connect account (Standard: the company's own Stripe account) that
    * receives online invoice payments. Null until connected in Settings.
    */
-  stripeConnectAccountId: text("stripe_connect_account_id").unique(),
+  stripeConnectAccountId: text("stripe_connect_account_id"),
   /** Mirrors the account's `charges_enabled`; pay-now shows only when true. */
   stripeConnectChargesEnabled: boolean("stripe_connect_charges_enabled")
     .notNull()
@@ -191,6 +277,34 @@ export const companies = pgTable("companies", {
   safeToPayBufferMonths: integer("safe_to_pay_buffer_months").notNull().default(1),
   /** Date of incorporation (Ltd), from Companies House or entered by hand. */
   incorporatedOn: date("incorporated_on"),
+  /**
+   * Sole trader only: the accounting year is the tax year, 6 April to 5 April,
+   * rather than ending on the last day of financialYearEndMonth.
+   */
+  yearEndOnFifthApril: boolean("year_end_on_fifth_april").notNull().default(true),
+  /** Sole trader only: cash basis or traditional accruals. Null until chosen. */
+  accountingBasis: accountingBasisEnum("accounting_basis"),
+  /** Sole trader only: the date the business started trading. */
+  tradingStartedOn: date("trading_started_on"),
+  /**
+   * Sole trader only: the owner's National Insurance number, which HMRC's
+   * Income Tax APIs take (roadmap item 19). Sealed with
+   * src/lib/crypto/secret-box.ts like the HMRC tokens, never stored in the
+   * clear: read and write it through src/lib/income-tax/settings.ts.
+   */
+  nino: text("nino"),
+  /**
+   * Sole trader only: income from self-employment and property, before
+   * expenses, by tax year ("2025-26" to pence), as the owner gave it for the
+   * check on when Making Tax Digital for Income Tax applies to them.
+   */
+  itsaQualifyingIncome: jsonb("itsa_qualifying_income").$type<Record<string, number>>(),
+  /** Sole trader only: the member who owns the business. Null means the earliest admin. */
+  ownerUserId: uuid("owner_user_id").references((): AnyPgColumn => users.id, {
+    onDelete: "set null",
+  }),
+  /** Equipment costing more than this (net) is listed at the year end as a possible fixed asset. */
+  fixedAssetThresholdPence: integer("fixed_asset_threshold_pence").notNull().default(25000),
   /** Current directors, one per line, for board minutes and vouchers. */
   directorNames: text("director_names"),
   /** Next annual accounts deadline as Companies House records it. */
@@ -202,12 +316,60 @@ export const companies = pgTable("companies", {
   /** When set, tenant writes and outbound cron for this company are blocked. */
   suspendedAt: timestamp("suspended_at", { withTimezone: true }),
   suspendedReason: text("suspended_reason"),
+  /**
+   * A fictional company for sales demos (see `src/lib/demo`). Only the demo
+   * code sets it. Its data can be wiped and rebuilt, and it never emails clients.
+   */
+  isDemo: boolean("is_demo").notNull().default(false),
+  /**
+   * A prospect's own copy of a demo (`src/lib/demo/copy.ts`): who asked for
+   * it. Null for the shared demos the demo script sets up.
+   */
+  demoOwnerUserId: uuid("demo_owner_user_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+  /** When a prospect's demo copy is deleted by the daily cron; null keeps it. */
+  demoExpiresAt: timestamp("demo_expires_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (t) => [
+  uniqueIndex("companies_stripe_connect_account_id_unique").on(t.stripeConnectAccountId),
+  index("idx_companies_demo_expires").on(t.demoExpiresAt).where(sql`${t.demoExpiresAt} is not null`),
+  index("idx_companies_demo_owner").on(t.demoOwnerUserId).where(sql`${t.demoOwnerUserId} is not null`),
+]);
 
-/** @deprecated Use `companies`. Alias kept for gradual migration of imports. */
-export const companySettings = companies;
+/** Invoice, quote and credit note designs a company made in the template designer. */
+export const invoiceTemplates = pgTable(
+  "invoice_templates",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references((): AnyPgColumn => companies.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    /** The document it is for: "invoice", "quote" or "credit-note" (a `DocumentKind`). */
+    kind: text("kind").notNull().default("invoice"),
+    /** A `TemplateDesign` (lib/pdf/designer/schema); validated on every read. */
+    design: jsonb("design").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("idx_invoice_templates_company").on(t.companyId)],
+);
+
+/** Images uploaded for use in a company's designs. */
+export const invoiceTemplateAssets = pgTable(
+  "invoice_template_assets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references((): AnyPgColumn => companies.id, { onDelete: "cascade" }),
+    blobPath: text("blob_path").notNull(),
+    contentType: text("content_type").notNull(),
+    filename: text("filename").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("idx_invoice_template_assets_company").on(t.companyId)],
+);
 
 export const documentSequenceKindEnum = pgEnum("document_sequence_kind", [
   "invoice",
@@ -228,6 +390,26 @@ export const documentSequences = pgTable(
     nextSeq: integer("next_seq").notNull(),
   },
   (t) => [primaryKey({ columns: [t.companyId, t.kind, t.year] })],
+);
+
+/**
+ * The last reference number given to an expense or reimbursement in each company.
+ * Written only by the assign_record_number trigger (migration 0093), in the same
+ * transaction as the insert it numbers, so numbers never repeat and are never reused.
+ */
+export const recordCounters = pgTable(
+  "record_counters",
+  {
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    lastNumber: integer("last_number").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.companyId, t.kind] }),
+    check("record_counters_kind_known", sql`${t.kind} in ('expense', 'reimbursement')`),
+  ],
 );
 
 /** Local mirror of Clerk users, with the app role and optional tenant.
@@ -260,7 +442,9 @@ export const users = pgTable(
       .notNull()
       .default(sql`'{}'::jsonb`),
     /** Set when an admin invites this user; used for invite-accepted notifications. */
-    invitedByUserId: uuid("invited_by_user_id"),
+    invitedByUserId: uuid("invited_by_user_id").references((): AnyPgColumn => users.id, {
+      onDelete: "set null",
+    }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
@@ -346,6 +530,8 @@ export const clients = pgTable(
     email: text("email"),
     addressLines: text("address_lines"),
     notes: text("notes"),
+    /** Currency new documents for this client start in. Null means GBP. */
+    defaultCurrency: text("default_currency"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [index("idx_clients_company").on(t.companyId)],
@@ -363,13 +549,14 @@ export const invoices = pgTable(
       .notNull()
       .references(() => clients.id, { onDelete: "restrict" }),
     status: invoiceStatusEnum("status").notNull().default("draft"),
-    currency: text("currency").notNull().default("GBP"),
     issueDate: date("issue_date"),
     dueDate: date("due_date"),
     notes: text("notes"),
+    /** Sterling book values. */
     netPence: integer("net_pence").notNull().default(0),
     vatPence: integer("vat_pence").notNull().default(0),
     grossPence: integer("gross_pence").notNull().default(0),
+    ...documentCurrencyColumns(),
     createdByUserId: uuid("created_by_user_id").references(() => users.id, {
       onDelete: "set null",
     }),
@@ -417,6 +604,7 @@ export const invoices = pgTable(
       "invoices_brought_forward_requires_import",
       sql`NOT ${t.broughtForward} OR ${t.source} = 'import'`,
     ),
+    check("invoices_sterling_totals_match", sterlingTotalsMatch(t)),
     uniqueIndex("uniq_invoices_company_number").on(t.companyId, t.number),
     /** One non-void invoice per payment milestone (matches drizzle/0012). */
     uniqueIndex("uniq_invoice_milestone_active")
@@ -428,6 +616,7 @@ export const invoices = pgTable(
     index("idx_invoices_status").on(t.status),
     index("idx_invoices_order").on(t.orderId),
     index("idx_invoices_payment_milestone").on(t.paymentMilestoneId),
+    index("idx_invoices_import_batch").on(t.importBatchId),
     uniqueIndex("uniq_invoices_public_token").on(t.publicToken),
   ],
 );
@@ -446,17 +635,6 @@ export const invoiceImportBatches = pgTable(
       .notNull()
       .default("draft"),
     filename: text("filename"),
-    columnMapping: jsonb("column_mapping").$type<Record<string, string>>(),
-    dateFormat: text("date_format"),
-    /** How each client in the file resolves: an existing client id, or null to create one. */
-    clientResolutions: jsonb("client_resolutions")
-      .$type<Record<string, string | null>>()
-      .notNull()
-      .default(sql`'{}'::jsonb`),
-    createdClientIds: uuid("created_client_ids")
-      .array()
-      .notNull()
-      .default(sql`'{}'::uuid[]`),
     skippedRows: jsonb("skipped_rows")
       .$type<{ rows: number[]; number: string | null; reason: string }[]>()
       .notNull()
@@ -468,7 +646,14 @@ export const invoiceImportBatches = pgTable(
     committedAt: timestamp("committed_at", { withTimezone: true }),
     undoneAt: timestamp("undone_at", { withTimezone: true }),
   },
-  (t) => [index("idx_invoice_import_batches_company").on(t.companyId, t.createdAt)],
+  (t) => [
+    index("idx_invoice_import_batches_company").on(t.companyId, t.createdAt),
+    check("invoice_import_batches_kind_known", sql`${t.kind} in ('csv', 'pdf')`),
+    check(
+      "invoice_import_batches_status_known",
+      sql`${t.status} in ('draft', 'committed', 'undone', 'discarded')`,
+    ),
+  ],
 );
 
 /** PDFs read per calendar month (YYYY-MM), which deleting a draft doesn't reduce. */
@@ -500,6 +685,10 @@ export const invoiceImportDrafts = pgTable(
       .$type<"needs_review" | "ready" | "skipped" | "committed">()
       .notNull(),
     parsed: jsonb("parsed").$type<ParsedInvoice>().notNull(),
+    /** The client this invoice is saved against. Null creates one from the file on saving. */
+    clientId: uuid("client_id").references(() => clients.id, { onDelete: "set null" }),
+    /** The import created this client, so undoing it can remove the client too. */
+    clientCreated: boolean("client_created").notNull().default(false),
     errors: jsonb("errors").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
     warnings: jsonb("warnings").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
     /** The uploaded PDF, which becomes the invoice's original when the draft is saved. */
@@ -510,11 +699,21 @@ export const invoiceImportDrafts = pgTable(
     invoiceId: uuid("invoice_id").references((): AnyPgColumn => invoices.id, {
       onDelete: "set null",
     }),
+    /** The bank payment chosen on review. Saving records the payment against it. */
+    bankTransactionId: uuid("bank_transaction_id").references(
+      (): AnyPgColumn => bankTransactions.id,
+      { onDelete: "set null" },
+    ),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
     index("idx_invoice_import_drafts_batch").on(t.batchId, t.position),
     index("idx_invoice_import_drafts_company_sha").on(t.companyId, t.documentSha256),
+    index("idx_invoice_import_drafts_client").on(t.clientId),
+    check(
+      "invoice_import_drafts_status_known",
+      sql`${t.status} in ('needs_review', 'ready', 'skipped', 'committed')`,
+    ),
   ],
 );
 
@@ -530,8 +729,13 @@ export const invoiceLineItems = pgTable(
     quantity: numeric("quantity", { precision: 12, scale: 3, mode: "number" })
       .notNull()
       .default(1),
+    /** In the invoice's currency (minor units); pence only for GBP invoices. */
     unitPricePence: integer("unit_price_pence").notNull().default(0),
     vatRate: integer("vat_rate").notNull().default(0),
+    /** What kind of supply this is (item 17). Required since migration 0099. */
+    taxCode: taxCodeEnum("tax_code").notNull(),
+    /** The backfill could only guess the tax code; a person should check it. */
+    taxCodeNeedsReview: boolean("tax_code_needs_review").notNull().default(false),
     /** Line discount percentage (0–100), applied before VAT. */
     discountPercent: numeric("discount_percent", { precision: 5, scale: 2, mode: "number" })
       .notNull()
@@ -544,6 +748,7 @@ export const invoiceLineItems = pgTable(
   },
   (t) => [
     index("idx_line_items_invoice").on(t.invoiceId),
+    check("invoice_line_items_tax_code_rate", taxCodeMatchesRate(t)),
     index("idx_line_items_expense").on(t.expenseId),
   ],
 );
@@ -555,16 +760,26 @@ export const payments = pgTable(
     invoiceId: uuid("invoice_id")
       .notNull()
       .references(() => invoices.id, { onDelete: "cascade" }),
+    /** Sterling that reached the company (book value). */
     amountPence: integer("amount_pence").notNull(),
+    /** Amount paid in the invoice's currency; settles the invoice. */
+    amountMinor: integer("amount_minor").notNull(),
+    /** Sterling was estimated at the BoE rate because the actual figure wasn't known yet. */
+    amountPenceEstimated: boolean("amount_pence_estimated").notNull().default(false),
     method: text("method"),
     reference: text("reference"),
     receivedAt: timestamp("received_at", { withTimezone: true }).defaultNow().notNull(),
     /** Set for online card payments; makes webhook delivery idempotent. */
     stripeCheckoutSessionId: text("stripe_checkout_session_id"),
+    /** Sent by the phone so a retried Record payment isn't saved twice. */
+    clientRequestId: text("client_request_id"),
   },
   (t) => [
     index("idx_payments_invoice").on(t.invoiceId),
     uniqueIndex("uniq_payments_stripe_checkout_session").on(t.stripeCheckoutSessionId),
+    uniqueIndex("uniq_payments_client_request")
+      .on(t.invoiceId, t.clientRequestId)
+      .where(sql`${t.clientRequestId} is not null`),
   ],
 );
 
@@ -593,11 +808,18 @@ export const creditNotes = pgTable(
     status: creditNoteStatusEnum("status").notNull().default("issued"),
     issueDate: date("issue_date").notNull(),
     reason: text("reason").notNull(),
+    /** Sterling book values, converted at the invoice's rate. */
     netPence: integer("net_pence").notNull().default(0),
     vatPence: integer("vat_pence").notNull().default(0),
     grossPence: integer("gross_pence").notNull().default(0),
-    /** Money returned to the client against this credit note. */
+    /** Amounts in the invoice's currency. */
+    netMinor: integer("net_minor").notNull().default(0),
+    vatMinor: integer("vat_minor").notNull().default(0),
+    grossMinor: integer("gross_minor").notNull().default(0),
+    /** Money returned to the client against this credit note (sterling). */
     refundedPence: integer("refunded_pence").notNull().default(0),
+    /** The same refund in the invoice's currency. */
+    refundedMinor: integer("refunded_minor").notNull().default(0),
     refundedAt: date("refunded_at"),
     refundReference: text("refund_reference"),
     sentAt: timestamp("sent_at", { withTimezone: true }),
@@ -615,6 +837,49 @@ export const creditNotes = pgTable(
   ],
 );
 
+export const invoiceWriteOffKindEnum = pgEnum("invoice_write_off_kind", [
+  "bank_charges",
+  "bad_debt",
+  "fx_difference",
+]);
+
+/**
+ * Part of an invoice's balance the company has stopped expecting: fees the
+ * client's bank kept (bank charges) or money that won't be collected (bad
+ * debt). Reduces the amount due without changing the invoice or its VAT; it
+ * counts as an expense on its date. An agreed discount is a credit note instead.
+ */
+export const invoiceWriteOffs = pgTable(
+  "invoice_write_offs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    invoiceId: uuid("invoice_id")
+      .notNull()
+      .references(() => invoices.id, { onDelete: "restrict" }),
+    kind: invoiceWriteOffKindEnum("kind").notNull(),
+    /**
+     * Sterling book value. For `fx_difference` it is signed: positive is an
+     * exchange loss, negative a gain.
+     */
+    amountPence: integer("amount_pence").notNull(),
+    /** Amount in the invoice's currency; 0 for `fx_difference`. */
+    amountMinor: integer("amount_minor").notNull(),
+    writtenOffOn: date("written_off_on").notNull(),
+    note: text("note"),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("idx_invoice_write_offs_company").on(t.companyId),
+    index("idx_invoice_write_offs_invoice").on(t.invoiceId),
+  ],
+);
+
 export const creditNoteLineItems = pgTable(
   "credit_note_line_items",
   {
@@ -628,12 +893,19 @@ export const creditNoteLineItems = pgTable(
       .default(1),
     unitPricePence: integer("unit_price_pence").notNull().default(0),
     vatRate: integer("vat_rate").notNull().default(0),
+    /** What kind of supply this is (item 17). Required since migration 0099. */
+    taxCode: taxCodeEnum("tax_code").notNull(),
+    /** The backfill could only guess the tax code; a person should check it. */
+    taxCodeNeedsReview: boolean("tax_code_needs_review").notNull().default(false),
     discountPercent: numeric("discount_percent", { precision: 5, scale: 2, mode: "number" })
       .notNull()
       .default(0),
     position: integer("position").notNull().default(0),
   },
-  (t) => [index("idx_credit_note_lines_credit_note").on(t.creditNoteId)],
+  (t) => [
+    index("idx_credit_note_lines_credit_note").on(t.creditNoteId),
+    check("credit_note_line_items_tax_code_rate", taxCodeMatchesRate(t)),
+  ],
 );
 
 export const expenses = pgTable(
@@ -643,13 +915,30 @@ export const expenses = pgTable(
     companyId: uuid("company_id")
       .notNull()
       .references(() => companies.id, { onDelete: "cascade" }),
+    /**
+     * Shown as EXP-0001. Set once by a database trigger when the row is inserted,
+     * whatever value is supplied, and never changed or reused. The default only
+     * lets inserts leave it out.
+     */
+    refNumber: integer("ref_number").notNull().default(0),
     description: text("description").notNull(),
     category: text("category"),
     spentAt: date("spent_at"),
     amountPence: integer("amount_pence").notNull().default(0),
     /** VAT rate percentage used to derive vatPence from inclusive amountPence. */
     vatRate: integer("vat_rate").notNull().default(0),
+    /** What kind of supply this is (item 17). Required since migration 0099. */
+    taxCode: taxCodeEnum("tax_code").notNull(),
+    /** The backfill could only guess the tax code; a person should check it. */
+    taxCodeNeedsReview: boolean("tax_code_needs_review").notNull().default(false),
     vatPence: integer("vat_pence").notNull().default(0),
+    /**
+     * Where vatPence came from. "derived" works it out from the rate and the
+     * gross amount; "receipt" and "manual" keep the figure as given.
+     */
+    vatPenceSource: vatPenceSourceEnum("vat_pence_source").notNull().default("derived"),
+    /** The VAT the receipt shows, in pence, kept to compare even when it isn't used. GBP receipts only. */
+    receiptVatPence: integer("receipt_vat_pence"),
     status: expenseStatusEnum("status").notNull().default("recorded"),
     source: expenseSourceEnum("source").notNull().default("manual"),
     /** Rebillable: recharge this to the client on a later invoice. */
@@ -693,6 +982,14 @@ export const expenses = pgTable(
      */
     externalSenderEmail: text("external_sender_email"),
     notes: text("notes"),
+    /**
+     * The period this cost pays for, when it runs past the day it was spent
+     * (an annual subscription, insurance). Listed at the year end as a possible prepayment.
+     */
+    coversFrom: date("covers_from"),
+    coversTo: date("covers_to"),
+    /** The team chose to show this note to their accountant (screens and pack). */
+    noteSharedWithAccountant: boolean("note_shared_with_accountant").notNull().default(false),
     /** The inbound email this expense came from; one email can create several. */
     inboundEmailJobId: uuid("inbound_email_job_id").references(
       (): AnyPgColumn => inboundEmailJobs.id,
@@ -701,15 +998,22 @@ export const expenses = pgTable(
     createdByUserId: uuid("created_by_user_id").references(() => users.id, {
       onDelete: "set null",
     }),
+    /** Set by the phone so a capture retried after going offline isn't saved twice. */
+    clientRequestId: text("client_request_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
     index("idx_expenses_company").on(t.companyId),
+    uniqueIndex("uniq_expenses_company_ref_number").on(t.companyId, t.refNumber),
+    uniqueIndex("uniq_expenses_client_request")
+      .on(t.companyId, t.clientRequestId)
+      .where(sql`${t.clientRequestId} is not null`),
     index("idx_expenses_inbound_email_job").on(t.inboundEmailJobId),
     index("idx_expenses_status").on(t.status),
     index("idx_expenses_paid_by").on(t.paidByUserId),
     index("idx_expenses_client").on(t.clientId),
     index("idx_expenses_order").on(t.orderId),
+    check("expenses_tax_code_rate", taxCodeMatchesRate(t)),
     check(
       "expenses_category_known",
       sql`${t.category} is null or ${t.category} in (
@@ -717,6 +1021,7 @@ export const expenses = pgTable(
         'Professional fees', 'Equipment', 'Training', 'Other'
       )`,
     ),
+    check("expenses_ref_number_assigned", sql`${t.refNumber} > 0`),
     check(
       "expenses_stated_payment_source_via_known",
       sql`${t.statedPaymentSourceVia} is null or ${t.statedPaymentSourceVia} in ('email', 'reply')`,
@@ -736,9 +1041,14 @@ export const expenseReceipts = pgTable(
     filename: text("filename").notNull(),
     contentType: text("content_type"),
     sizeBytes: integer("size_bytes"),
+    /** SHA-256 of the file, so the same receipt sent twice can be spotted. Null on older uploads. */
+    contentSha256: text("content_sha256"),
     uploadedAt: timestamp("uploaded_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (t) => [index("idx_receipts_expense").on(t.expenseId)],
+  (t) => [
+    index("idx_receipts_expense").on(t.expenseId),
+    index("idx_receipts_sha256").on(t.contentSha256),
+  ],
 );
 
 export const reimbursements = pgTable(
@@ -751,15 +1061,22 @@ export const reimbursements = pgTable(
     payeeUserId: uuid("payee_user_id")
       .notNull()
       .references(() => users.id, { onDelete: "restrict" }),
+    /** Shown as REIMB-0001. Set once by a database trigger on insert, like expenses.refNumber. */
+    refNumber: integer("ref_number").notNull().default(0),
     status: reimbursementStatusEnum("status").notNull().default("pending"),
     totalPence: integer("total_pence").notNull().default(0),
+    /** Free text typed by the user, such as a bank payment reference. */
     reference: text("reference"),
     /** Date the run is paid on. Optional while pending; set from paidAt once paid. */
     reimbursementDate: date("reimbursement_date"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     paidAt: timestamp("paid_at", { withTimezone: true }),
   },
-  (t) => [index("idx_reimbursements_company").on(t.companyId)],
+  (t) => [
+    index("idx_reimbursements_company").on(t.companyId),
+    uniqueIndex("uniq_reimbursements_company_ref_number").on(t.companyId, t.refNumber),
+    check("reimbursements_ref_number_assigned", sql`${t.refNumber} > 0`),
+  ],
 );
 
 export const reimbursementItems = pgTable(
@@ -823,6 +1140,13 @@ export const bankAccounts = pgTable(
      * shown on an emailed receipt can be recognised as a company card.
      */
     cardLast4s: text("card_last4s").array().notNull().default([]),
+    /**
+     * The account's balance at the close of openingBalanceDate, from a bank
+     * statement. Balances at any other date are worked out from it and the
+     * imported transactions.
+     */
+    openingBalancePence: integer("opening_balance_pence"),
+    openingBalanceDate: date("opening_balance_date"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [index("idx_bank_accounts_company").on(t.companyId)],
@@ -874,6 +1198,8 @@ export const bankTransactions = pgTable(
       .default(false),
     tags: text("tags").array().notNull().default([]),
     notes: text("notes"),
+    /** The team chose to show this note to their accountant (screens and pack). */
+    noteSharedWithAccountant: boolean("note_shared_with_accountant").notNull().default(false),
     raw: jsonb("raw"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
@@ -949,6 +1275,9 @@ export const reconciliationMatchTypeEnum = pgEnum("reconciliation_match_type", [
   "other_income",
   "transfer",
   "tax_or_loan",
+  "drawings", // sole trader: the owner took money out
+  "money_put_in", // sole trader: the owner paid money in
+  "salary", // limited company: net pay to a director or employee
 ]);
 
 export const reconciliationMatches = pgTable(
@@ -969,6 +1298,10 @@ export const reconciliationMatches = pgTable(
       onDelete: "set null",
     }),
     reimbursementId: uuid("reimbursement_id").references(() => reimbursements.id, {
+      onDelete: "set null",
+    }),
+    /** Who a salary payment went to. */
+    personUserId: uuid("person_user_id").references(() => users.id, {
       onDelete: "set null",
     }),
     /** Free-text note for credit explanations (other income / transfer / tax). */
@@ -1070,6 +1403,53 @@ export const directorLoanEntries = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [index("idx_director_loan_entries_company").on(t.companyId)],
+);
+
+/**
+ * What a trial balance line was taken as, when one is imported for the
+ * opening position. Alfa has no balance sheet, so only bank, director's loan
+ * and retained earnings (with the year's profit and loss lines) feed figures;
+ * the rest are kept for the accountant in the year-end pack.
+ */
+export const openingBalanceLineKindEnum = pgEnum("opening_balance_line_kind", [
+  "bank",
+  "debtors",
+  "creditors",
+  "vat",
+  "corporation_tax",
+  "paye",
+  "director_loan",
+  "share_capital",
+  "retained_earnings",
+  "profit_and_loss",
+  "fixed_assets",
+  "other_asset",
+  "other_liability",
+]);
+
+export type OpeningBalanceLineKind = (typeof openingBalanceLineKindEnum.enumValues)[number];
+
+/** The lines of the trial balance imported for companies.opening_balances_as_at. */
+export const openingBalanceLines = pgTable(
+  "opening_balance_lines",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    asAt: date("as_at").notNull(),
+    position: integer("position").notNull(),
+    accountName: text("account_name").notNull(),
+    accountCode: text("account_code"),
+    debitPence: integer("debit_pence").notNull().default(0),
+    creditPence: integer("credit_pence").notNull().default(0),
+    kind: openingBalanceLineKindEnum("kind").notNull(),
+    bankAccountId: uuid("bank_account_id").references(() => bankAccounts.id, { onDelete: "set null" }),
+    directorUserId: uuid("director_user_id").references(() => users.id, { onDelete: "set null" }),
+    importedByUserId: uuid("imported_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("idx_opening_balance_lines_company").on(t.companyId, t.asAt)],
 );
 
 export const dividendDeclarations = pgTable(
@@ -1191,15 +1571,18 @@ export const orders = pgTable(
     status: orderStatusEnum("status").notNull().default("active"),
     issueDate: date("issue_date"),
     notes: text("notes"),
+    /** Sterling estimate at the order's rate. */
     netPence: integer("net_pence").notNull().default(0),
     vatPence: integer("vat_pence").notNull().default(0),
     grossPence: integer("gross_pence").notNull().default(0),
+    ...documentCurrencyColumns(),
     createdByUserId: uuid("created_by_user_id").references(() => users.id, {
       onDelete: "set null",
     }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
+    check("orders_sterling_totals_match", sterlingTotalsMatch(t)),
     uniqueIndex("uniq_orders_company_number").on(t.companyId, t.number),
     index("idx_orders_company").on(t.companyId),
     index("idx_orders_client").on(t.clientId),
@@ -1221,13 +1604,20 @@ export const orderLineItems = pgTable(
       .default(1),
     unitPricePence: integer("unit_price_pence").notNull().default(0),
     vatRate: integer("vat_rate").notNull().default(0),
+    /** What kind of supply this is (item 17). Required since migration 0099. */
+    taxCode: taxCodeEnum("tax_code").notNull(),
+    /** The backfill could only guess the tax code; a person should check it. */
+    taxCodeNeedsReview: boolean("tax_code_needs_review").notNull().default(false),
     /** Line discount percentage (0–100), applied before VAT. */
     discountPercent: numeric("discount_percent", { precision: 5, scale: 2, mode: "number" })
       .notNull()
       .default(0),
     position: integer("position").notNull().default(0),
   },
-  (t) => [index("idx_order_lines_order").on(t.orderId)],
+  (t) => [
+    index("idx_order_lines_order").on(t.orderId),
+    check("order_line_items_tax_code_rate", taxCodeMatchesRate(t)),
+  ],
 );
 
 export const orderPaymentMilestones = pgTable(
@@ -1264,9 +1654,11 @@ export const quotes = pgTable(
     issueDate: date("issue_date"),
     validUntil: date("valid_until"),
     notes: text("notes"),
+    /** Sterling estimate at the quote's rate. */
     netPence: integer("net_pence").notNull().default(0),
     vatPence: integer("vat_pence").notNull().default(0),
     grossPence: integer("gross_pence").notNull().default(0),
+    ...documentCurrencyColumns(),
     orderId: uuid("order_id")
       .unique()
       .references(() => orders.id, { onDelete: "set null" }),
@@ -1292,9 +1684,12 @@ export const quotes = pgTable(
     pdfBlobPath: text("pdf_blob_path"),
   },
   (t) => [
+    check("quotes_sterling_totals_match", sterlingTotalsMatch(t)),
     uniqueIndex("uniq_quotes_company_number").on(t.companyId, t.number),
     index("idx_quotes_company").on(t.companyId),
-    uniqueIndex("uniq_quotes_public_token").on(t.publicToken),
+    uniqueIndex("uniq_quotes_public_token")
+      .on(t.publicToken)
+      .where(sql`${t.publicToken} is not null`),
   ],
 );
 
@@ -1310,9 +1705,11 @@ export const quoteVersions = pgTable(
     issueDate: date("issue_date"),
     validUntil: date("valid_until"),
     notes: text("notes"),
+    /** Sterling estimate at the quote version's rate. */
     netPence: integer("net_pence").notNull().default(0),
     vatPence: integer("vat_pence").notNull().default(0),
     grossPence: integer("gross_pence").notNull().default(0),
+    ...documentCurrencyColumns(),
     /** [{ description, quantity, unitPricePence, vatRate, discountPercent?, position }] */
     lines: jsonb("lines").notNull(),
     source: quoteVersionSourceEnum("source").notNull(),
@@ -1323,6 +1720,7 @@ export const quoteVersions = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
+    check("quote_versions_sterling_totals_match", sterlingTotalsMatch(t)),
     uniqueIndex("uniq_quote_versions_quote_version").on(t.quoteId, t.version),
     index("idx_quote_versions_quote").on(t.quoteId),
   ],
@@ -1342,13 +1740,20 @@ export const quoteLineItems = pgTable(
       .default(1),
     unitPricePence: integer("unit_price_pence").notNull().default(0),
     vatRate: integer("vat_rate").notNull().default(0),
+    /** What kind of supply this is (item 17). Required since migration 0099. */
+    taxCode: taxCodeEnum("tax_code").notNull(),
+    /** The backfill could only guess the tax code; a person should check it. */
+    taxCodeNeedsReview: boolean("tax_code_needs_review").notNull().default(false),
     /** Line discount percentage (0–100), applied before VAT. */
     discountPercent: numeric("discount_percent", { precision: 5, scale: 2, mode: "number" })
       .notNull()
       .default(0),
     position: integer("position").notNull().default(0),
   },
-  (t) => [index("idx_quote_lines_quote").on(t.quoteId)],
+  (t) => [
+    index("idx_quote_lines_quote").on(t.quoteId),
+    check("quote_line_items_tax_code_rate", taxCodeMatchesRate(t)),
+  ],
 );
 
 export const quotePaymentMilestones = pgTable(
@@ -1455,6 +1860,8 @@ export const recurringInvoices = pgTable(
     /** Display name for the schedule (e.g. "Acme retainer"). */
     name: text("name").notNull(),
     /** JSON line template: [{description, quantity, unitPricePence, vatRate, discountPercent?}] */
+    /** Currency of generated invoices; template prices are in it. */
+    currency: text("currency").notNull().default("GBP"),
     lineTemplate: jsonb("line_template").notNull(),
     notes: text("notes"),
     /** Day of month to generate (1–28). */
@@ -1472,7 +1879,14 @@ export const recurringInvoices = pgTable(
     lastGeneratedAt: timestamp("last_generated_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (t) => [index("idx_recurring_invoices_company").on(t.companyId)],
+  (t) => [
+    index("idx_recurring_invoices_company").on(t.companyId),
+    check(
+      "recurring_invoices_day_of_month_range",
+      sql`${t.dayOfMonth} >= 1 and ${t.dayOfMonth} <= 28`,
+    ),
+    check("recurring_invoices_on_generate", sql`${t.onGenerate} in ('draft', 'send')`),
+  ],
 );
 
 export const billingPlanEnum = pgEnum("billing_plan", [
@@ -1548,6 +1962,10 @@ export const subscriptionTiers = pgTable("subscription_tiers", {
   vatExport: boolean("vat_export").notNull().default(false),
   liveBankFeed: boolean("live_bank_feed").notNull().default(false),
   prioritySupport: boolean("priority_support").notNull().default(false),
+  /** Choose from the library of invoice, credit note and quote templates. */
+  invoiceTemplates: boolean("invoice_templates").notNull().default(true),
+  /** Design custom invoice, quote and credit note templates. */
+  invoiceDesigner: boolean("invoice_designer").notNull().default(false),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .defaultNow()
     .notNull(),
@@ -1705,6 +2123,70 @@ export const accountantQueryMessages = pgTable(
 );
 
 /** Ledger for install-time data migrations (see src/db/data-migrate.ts). */
+/**
+ * One row per accounting period someone has reviewed or exported on the Year
+ * end page. No row means the year has not been started.
+ */
+export const yearEndRuns = pgTable(
+  "year_end_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    periodFrom: date("period_from").notNull(),
+    periodTo: date("period_to").notNull(),
+    /** When the checks were last looked at, and how many items they listed. */
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }).defaultNow().notNull(),
+    outstandingChecks: integer("outstanding_checks").notNull().default(0),
+    exportedAt: timestamp("exported_at", { withTimezone: true }),
+    exportedByUserId: uuid("exported_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+  },
+  (t) => [
+    uniqueIndex("uniq_year_end_runs_period").on(t.companyId, t.periodFrom, t.periodTo),
+  ],
+);
+
+/**
+ * What the owner said about one item of a period's Notes for the accountant:
+ * a confirmation, an explanation, or a yes/no answer. One row per item.
+ */
+export const yearEndResponses = pgTable(
+  "year_end_responses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    periodFrom: date("period_from").notNull(),
+    periodTo: date("period_to").notNull(),
+    /** Which note item this answers, e.g. `bank-close:<bank account id>` or `general`. Never shown. */
+    itemKey: text("item_key").notNull(),
+    explanation: text("explanation"),
+    /** The answer to the item's yes/no question; null until answered. */
+    answer: boolean("answer"),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+    confirmedByUserId: uuid("confirmed_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    /** The figure that was confirmed. The confirmation only stands while the note still shows it. */
+    confirmedValue: text("confirmed_value"),
+    /** Why an earlier confirmation was removed, until the item is confirmed again. */
+    clearedReason: text("cleared_reason"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("uniq_year_end_responses_item").on(
+      t.companyId,
+      t.periodFrom,
+      t.periodTo,
+      t.itemKey,
+    ),
+  ],
+);
+
 export const dataMigrationStatusEnum = pgEnum("data_migration_status", [
   "pending_effects",
   "applied",
@@ -1789,6 +2271,8 @@ export const userNotificationPreferences = pgTable(
       .$type<Record<string, unknown>>()
       .notNull()
       .default(sql`'{}'::jsonb`),
+    /** Push alerts say only "New notification in Alfa", so nothing shows on a locked phone. */
+    hidePushDetails: boolean("hide_push_details").notNull().default(false),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
@@ -1867,12 +2351,310 @@ export const assistantDraftRequests = pgTable(
   (t) => [uniqueIndex("uniq_assistant_draft_requests_key").on(t.companyId, t.userId, t.requestKey)],
 );
 
+/**
+ * Fixed-window counters for rate limits (see src/lib/rate-limit.ts). Keys
+ * name who is limited, such as an IP or an assistant connection; no company
+ * owns a row. The daily cron deletes old windows.
+ */
+export const rateLimitBuckets = pgTable(
+  "rate_limit_buckets",
+  {
+    key: text("key").notNull(),
+    windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+    count: integer("count").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.key, t.windowStart] }), index("idx_rate_limit_buckets_window").on(t.windowStart)],
+);
+
 export type EntityType = (typeof entityTypeEnum.enumValues)[number];
 export type Company = typeof companies.$inferSelect;
 export type PlatformSettings = typeof platformSettings.$inferSelect;
 export type PlatformLogLevel = "error" | "warn" | "info";
 export type BillingPlan = (typeof billingPlanEnum.enumValues)[number];
 export type BillingStatus = (typeof billingStatusEnum.enumValues)[number];
+/** Which HMRC environment a connection is for. */
+export const hmrcEnvironmentEnum = pgEnum("hmrc_environment", ["sandbox", "production"]);
+
+/**
+ * A company's authority for Alfa to call HMRC's APIs on its behalf (roadmap
+ * item 17). Tokens are sealed with src/lib/crypto/secret-box.ts and are never
+ * stored in the clear. At most one active connection per company and
+ * environment; disconnecting keeps the row, with its tokens cleared.
+ */
+export const hmrcConnections = pgTable(
+  "hmrc_connections",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    /** Space-separated scopes HMRC granted, e.g. "read:vat write:vat". */
+    scopes: text("scopes").notNull(),
+    /** Sealed; null once disconnected. */
+    accessTokenSealed: text("access_token_sealed"),
+    refreshTokenSealed: text("refresh_token_sealed"),
+    accessTokenExpiresAt: timestamp("access_token_expires_at", { withTimezone: true }).notNull(),
+    /** When the company's grant (and so the refresh token) runs out: 18 months after connecting. */
+    grantExpiresAt: timestamp("grant_expires_at", { withTimezone: true }).notNull(),
+    connectedByUserId: uuid("connected_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    connectedAt: timestamp("connected_at", { withTimezone: true }).defaultNow().notNull(),
+    lastRefreshedAt: timestamp("last_refreshed_at", { withTimezone: true }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedByUserId: uuid("revoked_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    /** When VAT obligations were last fetched over this connection; null until the first sync. */
+    vatObligationsSyncedAt: timestamp("vat_obligations_synced_at", { withTimezone: true }),
+    /** When VAT liabilities and payments were last fetched over this connection; null until the first sync. */
+    vatAccountSyncedAt: timestamp("vat_account_synced_at", { withTimezone: true }),
+    /** When Income Tax businesses and obligations were last fetched over this connection; null until the first sync. */
+    itsaSyncedAt: timestamp("itsa_synced_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("idx_hmrc_connections_company").on(t.companyId),
+    uniqueIndex("uniq_hmrc_connections_active")
+      .on(t.companyId, t.environment)
+      .where(sql`${t.revokedAt} is null`),
+    check(
+      "hmrc_connections_tokens_while_active",
+      sql`(${t.revokedAt} is null) = (${t.accessTokenSealed} is not null and ${t.refreshTokenSealed} is not null)`,
+    ),
+  ],
+);
+
+/**
+ * A pending "Connect to HMRC": the state sent to HMRC, stored as a hash, so
+ * the callback can only finish a connection that this company's admin
+ * started, once, within a few minutes.
+ */
+export const hmrcOauthStates = pgTable(
+  "hmrc_oauth_states",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    /** SHA-256 of the state, base64url. */
+    stateHash: text("state_hash").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("uniq_hmrc_oauth_states_hash").on(t.stateHash),
+    index("idx_hmrc_oauth_states_company").on(t.companyId),
+  ],
+);
+
+/** What was sent to HMRC. VAT returns first (roadmap item 18); more kinds later. */
+export const taxSubmissionKindEnum = pgEnum("tax_submission_kind", ["vat_return", "itsa_quarterly", "itsa_final_declaration"]);
+
+/**
+ * Every submission Alfa makes to HMRC for a company, accepted or not: what
+ * was sent and what came back (with secrets removed), HMRC's receipt, who
+ * submitted it and the books lock date it applied. Recorded by
+ * src/lib/tax/submissions.ts, which moves the lock in the same transaction.
+ */
+export const taxSubmissions = pgTable(
+  "tax_submissions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    kind: taxSubmissionKindEnum("kind").notNull(),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    /** HMRC's key for the period, e.g. "24A1" for a VAT return. */
+    periodKey: text("period_key").notNull(),
+    periodStart: date("period_start", { mode: "string" }),
+    periodEnd: date("period_end", { mode: "string" }),
+    /** The body sent, with secrets removed. */
+    request: jsonb("request").$type<Record<string, unknown>>().notNull(),
+    /** HMRC's answer, with secrets removed; null when HMRC couldn't be reached. */
+    response: jsonb("response").$type<Record<string, unknown>>(),
+    /** HTTP status HMRC answered with; null when it couldn't be reached. */
+    httpStatus: integer("http_status"),
+    /** HMRC's receipt (the form bundle number for a VAT return), set once accepted. */
+    receiptId: text("receipt_id"),
+    /** HMRC's X-CorrelationId, for support queries. */
+    correlationId: text("correlation_id"),
+    submittedByUserId: uuid("submitted_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }).defaultNow().notNull(),
+    /** The books lock date after this submission; null when it didn't move the lock. */
+    lockedThrough: date("locked_through", { mode: "string" }),
+  },
+  (t) => [
+    index("idx_tax_submissions_company").on(t.companyId, t.kind, t.periodKey),
+    uniqueIndex("uniq_tax_submissions_accepted")
+      .on(t.companyId, t.environment, t.kind, t.periodKey)
+      .where(sql`${t.receiptId} is not null`),
+  ],
+);
+
+/**
+ * A VAT return someone has prepared (roadmap item 18, PR 3): the boxes as they
+ * stood, so whoever submits can see whether anything has changed since. One
+ * per company and period; preparing again replaces it.
+ */
+export const vatReturnPreparations = pgTable(
+  "vat_return_preparations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    periodStart: date("period_start", { mode: "string" }).notNull(),
+    periodEnd: date("period_end", { mode: "string" }).notNull(),
+    /** HMRC's key for the period, when it came from HMRC's obligations. */
+    periodKey: text("period_key"),
+    /** The nine boxes when it was prepared (pence for 1 to 5, whole pounds for 6 to 9). */
+    boxes: jsonb("boxes").$type<Record<string, number>>().notNull(),
+    note: text("note"),
+    preparedByUserId: uuid("prepared_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    preparedAt: timestamp("prepared_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("uniq_vat_return_preparations_period").on(t.companyId, t.periodStart, t.periodEnd)],
+);
+
+export const vatObligationStatusEnum = pgEnum("vat_obligation_status", ["open", "fulfilled"]);
+
+/**
+ * The VAT return periods HMRC expects from a company (roadmap item 18), as
+ * HMRC's obligations API last reported them. Deadlines show these in place of
+ * the calculated quarters once a sync has run for the active connection.
+ */
+export const vatObligations = pgTable(
+  "vat_obligations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    /** HMRC's key for the period, sent back when the return is submitted. */
+    periodKey: text("period_key").notNull(),
+    periodStart: date("period_start", { mode: "string" }).notNull(),
+    periodEnd: date("period_end", { mode: "string" }).notNull(),
+    dueDate: date("due_date", { mode: "string" }).notNull(),
+    status: vatObligationStatusEnum("status").notNull(),
+    /** When HMRC received the return; null while open. */
+    receivedOn: date("received_on", { mode: "string" }),
+    syncedAt: timestamp("synced_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    uniqueIndex("uniq_vat_obligations_period").on(t.companyId, t.environment, t.periodKey),
+    index("idx_vat_obligations_due").on(t.companyId, t.environment, t.dueDate),
+  ],
+);
+
+/**
+ * What HMRC says the company owes for VAT (roadmap item 18, PR 5), as its
+ * liabilities API last reported it. HMRC gives these no id, so each sync
+ * replaces the company's rows for the environment.
+ */
+export const vatLiabilities = pgTable(
+  "vat_liabilities",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    /** HMRC's charge type, such as "VAT Return Debit Charge". */
+    type: text("type").notNull(),
+    periodStart: date("period_start", { mode: "string" }),
+    periodEnd: date("period_end", { mode: "string" }),
+    originalAmountPence: integer("original_amount_pence").notNull(),
+    /** Still to pay; null when HMRC doesn't say, which it does once a charge is cleared. */
+    outstandingAmountPence: integer("outstanding_amount_pence"),
+    dueDate: date("due_date", { mode: "string" }),
+    syncedAt: timestamp("synced_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("idx_vat_liabilities_company").on(t.companyId, t.environment)],
+);
+
+/** VAT payments HMRC has received from the company, as its payments API last reported them. */
+export const vatPayments = pgTable(
+  "vat_payments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    amountPence: integer("amount_pence").notNull(),
+    /** When HMRC received it; HMRC leaves this out for some payment types. */
+    receivedOn: date("received_on", { mode: "string" }),
+    syncedAt: timestamp("synced_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("idx_vat_payments_company").on(t.companyId, t.environment)],
+);
+
+/**
+ * The VAT returns HMRC holds for filed periods (roadmap item 18, PR 6), read
+ * back once each, so a filed period can show HMRC's figures beside what Alfa
+ * sent and what the books say now. A filed return doesn't change at HMRC:
+ * errors are corrected on a later return.
+ */
+export const vatFiledReturns = pgTable(
+  "vat_filed_returns",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    periodKey: text("period_key").notNull(),
+    /**
+     * The nine boxes as HMRC holds them, in Alfa's units (pence for 1 to 5,
+     * whole pounds for 6 to 9). Null when HMRC has no copy to give, as for
+     * returns filed before Making Tax Digital.
+     */
+    boxes: jsonb("boxes").$type<Record<string, number>>(),
+    fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [uniqueIndex("uniq_vat_filed_returns_period").on(t.companyId, t.environment, t.periodKey)],
+);
+
+/**
+ * A correction of earlier VAT return errors carried into a later return
+ * (roadmap item 18, PR 6; HMRC VAT Notice 700/45). Only errors under the
+ * threshold can be corrected this way. The amount is fixed when the
+ * correction is added, so later changes to the earlier period show as a new
+ * error rather than moving a correction already made.
+ */
+export const vatReturnCorrections = pgTable(
+  "vat_return_corrections",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    /** The filed return the error was on. */
+    sourcePeriodKey: text("source_period_key").notNull(),
+    sourcePeriodStart: date("source_period_start", { mode: "string" }).notNull(),
+    sourcePeriodEnd: date("source_period_end", { mode: "string" }).notNull(),
+    /** The return the correction goes on. */
+    periodKey: text("period_key").notNull(),
+    /** Signed: positive when more VAT is owed to HMRC, negative when HMRC owes the company. */
+    netErrorPence: integer("net_error_pence").notNull(),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    /** Set when HMRC accepts the return carrying it; until then it can be taken out again. */
+    filedAt: timestamp("filed_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("uniq_vat_return_corrections").on(t.companyId, t.environment, t.sourcePeriodKey, t.periodKey),
+    index("idx_vat_return_corrections_period").on(t.companyId, t.environment, t.periodKey),
+  ],
+);
+
+export type TaxSubmission = typeof taxSubmissions.$inferSelect;
+
 export type BillingAccess = (typeof billingAccessEnum.enumValues)[number];
 export type BillingInterval = (typeof billingIntervalEnum.enumValues)[number];
 export type CompanyBilling = typeof companyBilling.$inferSelect;
@@ -1881,9 +2663,12 @@ export type Notification = typeof notifications.$inferSelect;
 export type PushPlatform = (typeof pushPlatformEnum.enumValues)[number];
 
 export const schema = {
+  rateLimitBuckets,
+  hmrcConnections,
+  taxSubmissions,
+  hmrcOauthStates,
   users,
   companies,
-  companySettings,
   companyMemberships,
   releasedInboundAliases,
   clients,
@@ -1894,6 +2679,7 @@ export const schema = {
   expenseReceipts,
   reimbursements,
   reimbursementItems,
+  recordCounters,
   auditLog,
   bankAccounts,
   bankSpendingCategories,
@@ -1951,4 +2737,221 @@ export const weeklyCloses = pgTable(
     snapshot: jsonb("snapshot").notNull(),
   },
   (t) => [index("idx_weekly_closes_company").on(t.companyId, t.closedAt)],
+);
+
+export type DataOnboardingStatus = "active" | "paused" | "completed" | "dismissed";
+
+/** A step someone ticked off by hand, which beats what the data says. */
+export interface DataOnboardingOverride {
+  state: "done" | "skipped" | "not_applicable";
+  at: string;
+  byUserId: string | null;
+}
+
+/**
+ * The "Bring in your history" checklist for loading historical data, shared by
+ * everyone in the company. No row means it hasn't been started. Progress is
+ * worked out from the data each time; only manual choices are stored here.
+ */
+export const dataOnboarding = pgTable("data_onboarding", {
+  companyId: uuid("company_id")
+    .primaryKey()
+    .references(() => companies.id, { onDelete: "cascade" }),
+  status: text("status").$type<DataOnboardingStatus>().notNull().default("active"),
+  /** First day the company wants its records in Alfa to cover. */
+  recordsStartDate: date("records_start_date"),
+  /** Keyed by step id ({@link import("@/lib/data-onboarding/steps").StepId}). */
+  overrides: jsonb("overrides")
+    .$type<Record<string, DataOnboardingOverride>>()
+    .notNull()
+    .default(sql`'{}'::jsonb`),
+  /** The step someone last opened, so Continue goes back to it. */
+  lastStepId: text("last_step_id"),
+  startedAt: timestamp("started_at", { withTimezone: true }).defaultNow().notNull(),
+  pausedAt: timestamp("paused_at", { withTimezone: true }),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+/** The kinds of income source HMRC's business details API lists. */
+export const itsaBusinessTypeEnum = pgEnum("itsa_business_type", [
+  "self-employment",
+  "uk-property",
+  "foreign-property",
+  "property-unspecified",
+]);
+
+/**
+ * The income sources HMRC holds for a sole trader (roadmap item 19, PR 1), as
+ * its business details API last listed them. Each sync replaces the company's
+ * rows for the environment. One self-employment is the business these books
+ * are for: the only one, or the one the owner picked.
+ */
+export const itsaBusinesses = pgTable(
+  "itsa_businesses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    /** HMRC's id for the income source, such as "XAIS12345678910". */
+    businessId: text("business_id").notNull(),
+    typeOfBusiness: itsaBusinessTypeEnum("type_of_business").notNull(),
+    tradingName: text("trading_name"),
+    tradingType: text("trading_type"),
+    /** This self-employment is the business these books are for. */
+    linked: boolean("linked").notNull().default(false),
+    syncedAt: timestamp("synced_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    uniqueIndex("uniq_itsa_businesses_business").on(t.companyId, t.environment, t.businessId),
+    uniqueIndex("uniq_itsa_businesses_linked")
+      .on(t.companyId, t.environment)
+      .where(sql`${t.linked}`),
+  ],
+);
+
+/**
+ * Where a business has chosen to put one of its expense categories in a
+ * quarterly update (roadmap item 19, PR 2), in place of Alfa's default. A row
+ * also confirms a default that Alfa flags for checking.
+ */
+export const itsaCategoryMappings = pgTable(
+  "itsa_category_mappings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    /** The Alfa expense category, or "No category". */
+    category: text("category").notNull(),
+    /** One of HMRC_EXPENSE_LINES in src/lib/income-tax/categories.ts. */
+    line: text("line").notNull(),
+    /** The whole category is in the accounts but not claimed against tax. */
+    disallowable: boolean("disallowable").notNull().default(false),
+    updatedByUserId: uuid("updated_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("uniq_itsa_category_mappings_category").on(t.companyId, t.category)],
+);
+
+/**
+ * A tax calculation Alfa asked HMRC for (roadmap item 19, PR 4). HMRC works
+ * it out in the background, so it is pending until Alfa fetches the result,
+ * a few seconds later. The summary holds the figures Alfa shows, not HMRC's
+ * whole response.
+ */
+export const itsaCalculations = pgTable(
+  "itsa_calculations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    taxYear: text("tax_year").notNull(),
+    calculationId: text("calculation_id").notNull(),
+    /** "in-year", or "intent-to-finalise" before a final declaration. */
+    calculationType: text("calculation_type").notNull(),
+    triggeredAt: timestamp("triggered_at", { withTimezone: true }).notNull(),
+    triggeredByUserId: uuid("triggered_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    /** Null while HMRC is still working it out. */
+    retrievedAt: timestamp("retrieved_at", { withTimezone: true }),
+    summary: jsonb("summary").$type<Record<string, unknown>>(),
+  },
+  (t) => [
+    uniqueIndex("uniq_itsa_calculations_calculation").on(t.companyId, t.environment, t.calculationId),
+    index("idx_itsa_calculations_year").on(t.companyId, t.environment, t.taxYear, t.triggeredAt),
+  ],
+);
+
+/**
+ * The year-end adjustments and capital allowances for one tax year (roadmap
+ * item 19, PR 5), entered by hand and sent to HMRC as the annual submission.
+ * One row per company, environment and year; sending again replaces HMRC's
+ * copy. `nothingToAdd` records that the owner confirmed there are none.
+ */
+export const itsaAnnualSubmissions = pgTable(
+  "itsa_annual_submissions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    taxYear: text("tax_year").notNull(),
+    /** Pence by HMRC field name, e.g. { annualInvestmentAllowance: 120000 }. */
+    figures: jsonb("figures").$type<Record<string, number>>().notNull(),
+    nothingToAdd: boolean("nothing_to_add").notNull().default(false),
+    updatedByUserId: uuid("updated_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    /** When these figures were last accepted by HMRC; null until then, and again after a change. */
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    sentCorrelationId: text("sent_correlation_id"),
+    /**
+     * HMRC holds figures Alfa sent for this year. Stays true after a change or
+     * a "nothing to add" until HMRC's copy is replaced or cleared, so the
+     * final declaration can't go ahead on figures HMRC shouldn't have.
+     */
+    hmrcHasFigures: boolean("hmrc_has_figures").notNull().default(false),
+  },
+  (t) => [uniqueIndex("uniq_itsa_annual_submissions_year").on(t.companyId, t.environment, t.taxYear)],
+);
+
+/**
+ * A self-employment loss from an earlier year recorded with HMRC to carry
+ * forward (roadmap item 19, PR 5). HMRC gives each one an id.
+ */
+export const itsaLosses = pgTable(
+  "itsa_losses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    businessId: text("business_id").notNull(),
+    /** The tax year the loss is brought forward from, as HMRC names it. */
+    taxYearBroughtForwardFrom: text("tax_year_brought_forward_from").notNull(),
+    lossPence: integer("loss_pence").notNull(),
+    /** HMRC's id; null while the loss is claimed here but HMRC hasn't confirmed it. */
+    hmrcLossId: text("hmrc_loss_id"),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("uniq_itsa_losses_year").on(t.companyId, t.environment, t.businessId, t.taxYearBroughtForwardFrom),
+  ],
+);
+
+/** A quarterly update for one income source, or the year's final declaration. */
+export const itsaObligationKindEnum = pgEnum("itsa_obligation_kind", ["quarterly", "final_declaration"]);
+
+/**
+ * What HMRC expects from a sole trader for Income Tax (roadmap item 19, PR 1):
+ * quarterly updates for the linked self-employment, and final declarations,
+ * as HMRC's obligations API last reported them. HMRC gives these no id, so
+ * each sync replaces the company's rows for the environment.
+ */
+export const itsaObligations = pgTable(
+  "itsa_obligations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    environment: hmrcEnvironmentEnum("environment").notNull(),
+    kind: itsaObligationKindEnum("kind").notNull(),
+    /** The income source a quarterly update is for; null for a final declaration. */
+    businessId: text("business_id"),
+    periodStart: date("period_start", { mode: "string" }).notNull(),
+    periodEnd: date("period_end", { mode: "string" }).notNull(),
+    dueDate: date("due_date", { mode: "string" }).notNull(),
+    status: vatObligationStatusEnum("status").notNull(),
+    /** When HMRC received the update or declaration; null while open. */
+    receivedOn: date("received_on", { mode: "string" }),
+    syncedAt: timestamp("synced_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("idx_itsa_obligations_due").on(t.companyId, t.environment, t.dueDate)],
 );

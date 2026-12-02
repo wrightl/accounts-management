@@ -13,6 +13,7 @@ import { fetchExpenseExchangeRate } from "@/actions/expenses";
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
 }));
+vi.mock("@/actions/clients", () => ({ createClient: vi.fn() }));
 vi.mock("@/actions/expenses", () => ({
   createExpense: vi.fn(),
   updateExpense: vi.fn(),
@@ -56,7 +57,10 @@ function renderExpensePage(expense: Parameters<typeof ExpenseForm>[0]["expense"]
         initialPence={expense!.amountPence}
         initialOriginal={null}
       >
-        <ExpenseTitle fallback={expense!.description} />
+        {/* The page renders the title inside PageHeader's h1. */}
+        <h1>
+          <ExpenseTitle fallback={expense!.description} />
+        </h1>
         <ExpenseAmountCard />
         <ExpenseForm
           mode="edit"

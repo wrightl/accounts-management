@@ -27,7 +27,7 @@ export function PricingFaq({
     {
       id: "currency",
       q: "What currency do you support?",
-      a: "Your books are kept in pounds. Expenses paid in US dollars, euros and other major currencies are converted to sterling at the Bank of England rate for that day.",
+      a: "Your books are kept in pounds. You can send quotes and invoices in US dollars, euros and other major currencies, and expenses paid in them are converted to sterling at the Bank of England rate for that day.",
     },
     {
       id: "ai_bookkeeper",
@@ -38,6 +38,11 @@ export function PricingFaq({
       id: "per_seat",
       q: "Is pricing per seat?",
       a: "No. You pay per organisation. Essentials covers up to 5 users (founders plus accountant); Premium goes up to 15. Fair-use seats, not a seat tax.",
+    },
+    {
+      id: "invoice_templates",
+      q: "Can I change how my invoices look?",
+      a: "Yes. Every plan includes a library of five templates, and you choose one each for your invoices, quotes and credit notes. On Premium you can also design your own templates for all three: drag document details, text, pictures, icons and shapes onto the page and set your own colours. Documents you have already sent keep the look they were sent with.",
     },
     {
       id: "annual_discount",

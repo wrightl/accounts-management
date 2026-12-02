@@ -1,49 +1,75 @@
+import { Plus } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { guardTenantPage, hasPermission } from "@/lib/auth";
 import { can } from "@/lib/roles";
 import { QueryCell, QueryHeaderCell } from "@/components/queries/query-cells";
 import { recordQueriesFor } from "@/lib/queries/queries";
-import { listShareholders } from "@/lib/shareholders/queries";
+import { getShareRegisterSummary, listShareholderPage } from "@/lib/shareholders/queries";
+import { ListPagination } from "@/components/ui/list-pagination";
+import { listPageHref, parseListPaging } from "@/lib/list-paging";
 import { TotalSharesForm } from "@/components/shareholders/total-shares-form";
 import { buttonClasses } from "@/components/ui/button";
+import { SetupStepBanner } from "@/components/data-onboarding/setup-step-banner";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
+import { PageHeader } from "@/components/ui/page-header";
 
-export default async function ShareholdersPage() {
+export default async function ShareholdersPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>;
+}) {
   const { companyId, entityType, role } = await guardTenantPage("records:read");
+  const sp = await searchParams;
   const canRaiseQuery = can(role, "queries:raise");
   if (entityType !== "limited_company") {
     redirect("/dashboard");
   }
   const canWrite = await hasPermission("accounts:write");
 
-  const { shareholders, totalShares, activeShareSum, registerBalanced } =
-    await listShareholders(companyId, { includeArchived: true });
-  const active = shareholders.filter((s) => !s.archivedAt);
-  const archived = shareholders.filter((s) => s.archivedAt);
-  const queries = await recordQueriesFor(role, companyId, "shareholder", shareholders.map((s) => s.id));
+  const { totalShares, activeShareSum, registerBalanced } =
+    await getShareRegisterSummary(companyId);
+  const [{ rows: active, ...activePaging }, { rows: archived, ...archivedPaging }] =
+    await Promise.all([
+      listShareholderPage(companyId, { archived: false, totalShares, ...parseListPaging(sp) }),
+      listShareholderPage(companyId, {
+        archived: true,
+        totalShares,
+        ...parseListPaging(sp, "archived"),
+      }),
+    ]);
+  const queries = await recordQueriesFor(
+    role,
+    companyId,
+    "shareholder",
+    [...active, ...archived].map((s) => s.id),
+  );
   const showQueries = canRaiseQuery || queries.size > 0;
 
   return (
     <div>
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-semibold">Shareholders</h1>
-          <p className="mt-1 text-muted">
+      <SetupStepBanner stepId="shareholders" entityType={entityType} from={sp.from} />
+      <PageHeader
+        title="Shareholders"
+        description={
+          <>
             Company share register. Dividends split pro rata across active
             holders when the register is balanced.
-          </p>
-        </div>
-        {canWrite && (
-          <Link
-            href="/shareholders/new"
-            className={buttonClasses("primary")}
-          >
-            New shareholder
-          </Link>
-        )}
-      </div>
+          </>
+        }
+        actions={
+          canWrite ? (
+            <Link
+              href="/shareholders/new"
+              className={buttonClasses("primary")}
+            >
+              <Plus className="h-4 w-4" />
+              Create shareholder
+            </Link>
+          ) : null
+        }
+      />
 
       <div className="mt-6">
         <TotalSharesForm
@@ -64,7 +90,8 @@ export default async function ShareholdersPage() {
               title="No active shareholders yet"
               description="Add shareholders so dividend runs can split amounts by shareholding."
               actionHref={canWrite ? "/shareholders/new" : undefined}
-              actionLabel={canWrite ? "Add a shareholder" : undefined}
+              actionLabel={canWrite ? "Create shareholder" : undefined}
+              actionIcon={<Plus className="h-4 w-4" />}
             />
           ) : (
             <Table>
@@ -101,10 +128,14 @@ export default async function ShareholdersPage() {
               </TBody>
             </Table>
           )}
+          <ListPagination
+            {...activePaging}
+            href={(to) => listPageHref("/shareholders", sp, to)}
+          />
         </div>
       </section>
 
-      {archived.length > 0 && (
+      {archivedPaging.total > 0 && (
         <section className="mt-10">
           <h2 className="font-display text-lg font-semibold">Archived</h2>
           <div className="mt-4">
@@ -137,6 +168,10 @@ export default async function ShareholdersPage() {
                 ))}
               </TBody>
             </Table>
+            <ListPagination
+              {...archivedPaging}
+              href={(to) => listPageHref("/shareholders", sp, to, "archived")}
+            />
           </div>
         </section>
       )}

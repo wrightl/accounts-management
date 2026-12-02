@@ -1,10 +1,11 @@
 "use server";
 
+import { hasRealCompany } from "@/lib/demo/copy";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { getDb } from "@/db";
 import { companies } from "@/db/schema";
-import { requireUser } from "@/lib/auth";
+import { requireActionUser } from "@/lib/auth";
 import { writeAudit } from "@/lib/audit";
 import { storeCompanyLogo } from "@/lib/company-logo";
 import { uniquifyCompanySlug } from "@/lib/expenses/inbound-mailbox";
@@ -24,6 +25,8 @@ import {
   menuAnswersFromFormData,
 } from "@/lib/menu/features";
 import { setMenuFeatures } from "@/lib/menu/queries";
+import { todayIsoDate } from "@/lib/dates";
+import { lastFinishedTaxYear } from "@/lib/income-tax/mtd";
 import type { ActionResult } from "@/actions/result";
 
 async function readSignupPlanChoice(): Promise<SignupPlanChoice | null> {
@@ -39,7 +42,9 @@ async function readSignupPlanChoice(): Promise<SignupPlanChoice | null> {
 export async function completeOnboarding(
   formData: FormData,
 ): Promise<ActionResult> {
-  let session = await requireUser();
+  const authz = await requireActionUser();
+  if (!authz.ok) return authz;
+  let session = authz.user;
   const localUserId = await ensureLocalUser(session);
   const local = await findLocalUser(session.userId);
   if (local) {
@@ -57,7 +62,8 @@ export async function completeOnboarding(
       error: "Platform operators cannot join a company. Use the platform portal.",
     };
   }
-  if (session.companyId) {
+  // A demo copy doesn't count: its owner still sets up their own business.
+  if (session.companyId && (await hasRealCompany(localUserId))) {
     redirect("/dashboard");
   }
 
@@ -99,6 +105,14 @@ export async function completeOnboarding(
       companyNumber:
         data.entityType === "limited_company" ? data.companyNumber : null,
       utr: data.entityType === "sole_trader" ? data.utr : null,
+      // The Making Tax Digital check, against the last tax year to finish.
+      itsaQualifyingIncome:
+        data.entityType === "sole_trader" && data.mtdIncome !== null
+          ? { [lastFinishedTaxYear(todayIsoDate())]: data.mtdIncome }
+          : null,
+      // A sole trader who keeps the default March year end uses the tax year, 6 April to 5 April.
+      yearEndOnFifthApril:
+        data.entityType === "sole_trader" && data.financialYearEndMonth === 3,
       ...(data.entityType === "limited_company"
         ? {
             incorporatedOn: data.incorporatedOn,

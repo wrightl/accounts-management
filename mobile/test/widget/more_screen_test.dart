@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
-import 'package:ddapp_mobile/features/auth/auth_provider.dart';
-import 'package:ddapp_mobile/features/books/screens/more_screen.dart';
+import 'package:alfa/features/auth/auth_provider.dart';
+import 'package:alfa/features/books/screens/more_screen.dart';
 import '../support/signed_in.dart';
 
 Future<void> _pump(WidgetTester tester, AuthProvider auth) async {
@@ -48,5 +48,18 @@ void main() {
 
     expect(find.text('Deadlines'), findsNothing);
     expect(find.text('Notifications'), findsOneWidget);
+  });
+
+  testWidgets('shows Queries to people who can reply to the accountant', (tester) async {
+    await _pump(
+      tester,
+      await signedIn(permissions: ['accounts:read', 'accounts:write', 'queries:read']),
+    );
+    expect(find.text('Queries'), findsOneWidget);
+  });
+
+  testWidgets('hides Queries without queries:read', (tester) async {
+    await _pump(tester, await signedIn());
+    expect(find.text('Queries'), findsNothing);
   });
 }

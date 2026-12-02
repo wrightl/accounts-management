@@ -1,5 +1,7 @@
 "use client";
 
+import { IMPORT_SOURCE_LABELS, type ImportSource } from "@/lib/imports/sources";
+import { Upload } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import {
@@ -21,10 +23,18 @@ import {
   type ParsedClientImportRow,
 } from "@/lib/clients/import-csv";
 
-export function ClientImportButton({ canWrite }: { canWrite: boolean }) {
+export function ClientImportButton({
+  canWrite,
+  defaultOpen = false,
+}: {
+  canWrite: boolean;
+  /** Open the import on arrival (`?import=1`, from the history checklist). */
+  defaultOpen?: boolean;
+}) {
   const router = useRouter();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [rows, setRows] = useState<ParsedClientImportRow[] | null>(null);
+  const [source, setSource] = useState<ImportSource | null>(null);
   const {
     fieldErrors,
     error,
@@ -66,6 +76,7 @@ export function ClientImportButton({ canWrite }: { canWrite: boolean }) {
         return;
       }
       setRows(result.rows);
+      setSource(result.source);
     });
   }
 
@@ -99,6 +110,7 @@ export function ClientImportButton({ canWrite }: { canWrite: boolean }) {
   return (
     <>
       <Button type="button" variant="secondary" onClick={() => setOpen(true)}>
+        <Upload className="h-4 w-4" />
         Import CSV
       </Button>
 
@@ -110,8 +122,15 @@ export function ClientImportButton({ canWrite }: { canWrite: boolean }) {
       >
         <p className="text-sm text-muted">
           Columns: name (required), company_name, email, address_lines, notes.
-          Matching email updates an existing client.
+          Matching email updates an existing client. A contacts export from Xero or
+          QuickBooks works as it is.
         </p>
+        {source && rows ? (
+          <p className="mt-2 text-sm text-muted">
+            This looks like a {IMPORT_SOURCE_LABELS[source]} export, so its columns and addresses
+            are matched for you. Check the rows below.
+          </p>
+        ) : null}
         <p className="mt-2 text-sm">
           <a
             href={`data:text/csv;charset=utf-8,${encodeURIComponent(CLIENT_IMPORT_TEMPLATE_CSV)}`}

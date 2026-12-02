@@ -36,6 +36,7 @@ const MONTHS = [
 
 export function SettingsForm({
   settings,
+  members = [],
 }: {
   settings: {
     entityType: "limited_company" | "sole_trader";
@@ -45,9 +46,11 @@ export function SettingsForm({
     utr: string | null;
     vatRegistered: boolean;
     vatNumber: string | null;
+    vatAccountingScheme: "standard" | "cash" | "flat_rate";
     defaultVatRate: number;
     addressLines: string | null;
     email: string | null;
+    accountsEmail: string | null;
     bankProvider: string | null;
     bankName: string | null;
     bankAccountName: string | null;
@@ -62,8 +65,15 @@ export function SettingsForm({
     defaultMileageRatePence: number;
     openingCashPence: number | null;
     openingCashAsAt: string | null;
+    yearEndOnFifthApril: boolean;
+    accountingBasis: "cash" | "accruals" | null;
+    tradingStartedOn: string | null;
+    ownerUserId: string | null;
+    fixedAssetThresholdPence: number;
     logoUrl: string | null;
   };
+  /** People in the business, for choosing a sole trader's owner. */
+  members?: { id: string; name: string }[];
 }) {
   const router = useRouter();
   const {
@@ -134,7 +144,7 @@ export function SettingsForm({
         })}
         className="space-y-4"
       >
-        <h2 className="font-display text-lg font-semibold">
+        <h2 id="details" className="scroll-mt-8 font-display text-lg font-semibold">
           {settings.entityType === "sole_trader"
             ? "Business profile"
             : "Company profile"}
@@ -191,9 +201,14 @@ export function SettingsForm({
               {fieldErrors.companyNumber}
             </FieldError>
           </div>
-        ) : (
+        ) : null}
+        {(
           <div>
-            <Label htmlFor="utr">UTR (optional)</Label>
+            <Label htmlFor="utr">
+              {settings.entityType === "limited_company"
+                ? "Company UTR (optional)"
+                : "Self Assessment UTR (optional)"}
+            </Label>
             <Input
               id="utr"
               name="utr"
@@ -203,6 +218,9 @@ export function SettingsForm({
               aria-describedby={fieldErrors.utr ? "utr-error" : undefined}
               onChange={() => clearField("utr")}
             />
+            <p className="mt-1 text-xs text-muted">
+              The 10-digit Unique Taxpayer Reference from HMRC. Your accountant needs it at the year end.
+            </p>
             <FieldError id="utr-error">{fieldErrors.utr}</FieldError>
           </div>
         )}
@@ -232,15 +250,39 @@ export function SettingsForm({
             type="email"
             defaultValue={settings.email ?? ""}
             disabled={pending}
-            placeholder="accounts@example.com"
+            placeholder="hello@example.com"
             aria-invalid={Boolean(fieldErrors.email)}
             aria-describedby={fieldErrors.email ? "email-error" : undefined}
             onChange={() => clearField("email")}
           />
           <p className="mt-1 text-xs text-muted">
-            Shown on invoice and quote PDFs.
+            Your general contact address. Shown on invoices, quotes and credit
+            notes when no accounts email is set.
           </p>
           <FieldError id="email-error">{fieldErrors.email}</FieldError>
+        </div>
+        <div>
+          <Label htmlFor="accountsEmail">Accounts email (optional)</Label>
+          <Input
+            id="accountsEmail"
+            name="accountsEmail"
+            type="email"
+            defaultValue={settings.accountsEmail ?? ""}
+            disabled={pending}
+            placeholder="accounts@example.com"
+            aria-invalid={Boolean(fieldErrors.accountsEmail)}
+            aria-describedby={
+              fieldErrors.accountsEmail ? "accountsEmail-error" : undefined
+            }
+            onChange={() => clearField("accountsEmail")}
+          />
+          <p className="mt-1 text-xs text-muted">
+            Shown on invoices, quotes and credit notes, and used as the reply
+            address on emails to clients. Leave blank to use the company email.
+          </p>
+          <FieldError id="accountsEmail-error">
+            {fieldErrors.accountsEmail}
+          </FieldError>
         </div>
         <div>
           <Label htmlFor="financialYearStartMonth" required>
@@ -275,6 +317,108 @@ export function SettingsForm({
             {fieldErrors.financialYearStartMonth}
           </FieldError>
         </div>
+        <h2 id="year-end" className="scroll-mt-8 pt-4 font-display text-lg font-semibold">
+          Year end
+        </h2>
+        {settings.entityType === "sole_trader" ? (
+          <>
+            <div>
+              <Label htmlFor="yearEnd">Accounting year</Label>
+              <Select
+                id="yearEnd"
+                name="yearEnd"
+                defaultValue={settings.yearEndOnFifthApril ? "tax_year" : "month_end"}
+                disabled={pending}
+              >
+                <option value="tax_year">The tax year, 6 April to 5 April</option>
+                <option value="month_end">
+                  A year ending on the last day of {MONTHS[settings.financialYearEndMonth - 1]}
+                </option>
+              </Select>
+              <p className="mt-1 text-xs text-muted">
+                Most sole traders use the tax year. To use another year end, choose the second
+                option and set &quot;Financial year starts&quot; above.
+              </p>
+            </div>
+            <div>
+              <Label htmlFor="accountingBasis">Accounting basis</Label>
+              <Select
+                id="accountingBasis"
+                name="accountingBasis"
+                defaultValue={settings.accountingBasis ?? ""}
+                disabled={pending}
+              >
+                <option value="">Not chosen yet</option>
+                <option value="cash">Cash basis</option>
+                <option value="accruals">Traditional accruals</option>
+              </Select>
+              <p className="mt-1 text-xs text-muted">
+                Cash basis counts income when it is received and expenses when they are paid.
+                Traditional accruals counts them when they are invoiced or incurred. Needed before
+                the year-end pack can be downloaded.
+              </p>
+            </div>
+            <div>
+              <Label htmlFor="tradingStartedOn">Date trading started (optional)</Label>
+              <Input
+                id="tradingStartedOn"
+                name="tradingStartedOn"
+                type="date"
+                defaultValue={settings.tradingStartedOn ?? ""}
+                disabled={pending}
+                aria-invalid={Boolean(fieldErrors.tradingStartedOn)}
+                onChange={() => clearField("tradingStartedOn")}
+              />
+              <FieldError id="tradingStartedOn-error">{fieldErrors.tradingStartedOn}</FieldError>
+            </div>
+            {members.length > 1 ? (
+              <div>
+                <Label htmlFor="ownerUserId">Owner</Label>
+                <Select
+                  id="ownerUserId"
+                  name="ownerUserId"
+                  defaultValue={settings.ownerUserId ?? ""}
+                  disabled={pending}
+                  aria-invalid={Boolean(fieldErrors.ownerUserId)}
+                  onChange={() => clearField("ownerUserId")}
+                >
+                  <option value="">The first admin</option>
+                  {members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </Select>
+                <p className="mt-1 text-xs text-muted">
+                  Business costs the owner pays personally count as money they put in, not as
+                  money owed to them.
+                </p>
+                <FieldError id="ownerUserId-error">{fieldErrors.ownerUserId}</FieldError>
+              </div>
+            ) : (
+              <input type="hidden" name="ownerUserId" value={settings.ownerUserId ?? ""} />
+            )}
+          </>
+        ) : null}
+        <div>
+          <Label htmlFor="fixedAssetThresholdGbp">Possible fixed assets: equipment over (£)</Label>
+          <Input
+            id="fixedAssetThresholdGbp"
+            name="fixedAssetThresholdGbp"
+            inputMode="decimal"
+            defaultValue={(settings.fixedAssetThresholdPence / 100).toFixed(2)}
+            disabled={pending}
+            aria-invalid={Boolean(fieldErrors.fixedAssetThresholdGbp)}
+            onChange={() => clearField("fixedAssetThresholdGbp")}
+          />
+          <p className="mt-1 text-xs text-muted">
+            Equipment expenses above this amount are listed in the year-end pack for your
+            accountant to decide how to treat.
+          </p>
+          <FieldError id="fixedAssetThresholdGbp-error">
+            {fieldErrors.fixedAssetThresholdGbp}
+          </FieldError>
+        </div>
         <div className="space-y-3 rounded-xl border border-border bg-surface/50 p-4">
           <Label htmlFor="logo">Logo (optional)</Label>
           {settings.logoUrl ? (
@@ -282,7 +426,7 @@ export function SettingsForm({
             <img
               src={`/api/company/logo?v=${encodeURIComponent(settings.logoUrl)}`}
               alt="Company logo"
-              className="max-h-24 rounded-md border border-border bg-surface object-contain p-2"
+              className="max-h-24 rounded-xl border border-border bg-surface object-contain p-2"
             />
           ) : (
             <p className="text-sm text-muted">No logo uploaded yet.</p>
@@ -304,7 +448,7 @@ export function SettingsForm({
           <FieldError id="logo-error">{fieldErrors.logo}</FieldError>
         </div>
 
-        <h2 className="pt-4 font-display text-lg font-semibold">VAT</h2>
+        <h2 id="vat" className="scroll-mt-8 pt-4 font-display text-lg font-semibold">VAT</h2>
         <label className="flex items-start gap-3 text-sm">
           <input
             type="checkbox"
@@ -323,7 +467,7 @@ export function SettingsForm({
             <span className="font-medium text-foreground">VAT registered</span>
             <span className="mt-0.5 block text-xs text-muted">
               Enables VAT rates on quotes, invoices, orders, and expenses.
-              Export only — this app does not submit to HMRC.
+              Connect to HMRC in Settings to submit VAT returns from Alfa.
             </span>
           </span>
         </label>
@@ -407,15 +551,43 @@ export function SettingsForm({
                 {fieldErrors.defaultVatRate}
               </FieldError>
             </div>
+            <div>
+              <Label htmlFor="vatAccountingScheme">VAT accounting scheme</Label>
+              <Select
+                id="vatAccountingScheme"
+                name="vatAccountingScheme"
+                defaultValue={settings.vatAccountingScheme}
+                disabled={pending}
+                aria-invalid={Boolean(fieldErrors.vatAccountingScheme)}
+                aria-describedby={
+                  fieldErrors.vatAccountingScheme
+                    ? "vatAccountingScheme-error vatAccountingScheme-hint"
+                    : "vatAccountingScheme-hint"
+                }
+                onChange={() => clearField("vatAccountingScheme")}
+              >
+                <option value="standard">Standard accounting</option>
+                <option value="cash">Cash accounting</option>
+                <option value="flat_rate">Flat Rate Scheme</option>
+              </Select>
+              <p id="vatAccountingScheme-hint" className="mt-1 text-xs text-muted">
+                Alfa works out VAT returns for standard accounting only, by invoice and expense
+                date. On another scheme, file your returns elsewhere for now.
+              </p>
+              <FieldError id="vatAccountingScheme-error">
+                {fieldErrors.vatAccountingScheme}
+              </FieldError>
+            </div>
           </div>
         ) : (
           <>
             <input type="hidden" name="vatNumber" value="" />
             <input type="hidden" name="defaultVatRate" value="20" />
+            <input type="hidden" name="vatAccountingScheme" value={settings.vatAccountingScheme} />
           </>
         )}
 
-        <h2 className="pt-4 font-display text-lg font-semibold">Bank details</h2>
+        <h2 id="bank" className="scroll-mt-8 pt-4 font-display text-lg font-semibold">Bank details</h2>
         <BankFields
           bankProvider={settings.bankProvider}
           bankName={settings.bankName}
@@ -428,7 +600,7 @@ export function SettingsForm({
           onClearError={clearField}
         />
 
-        <h2 className="pt-4 font-display text-lg font-semibold">Invoicing</h2>
+        <h2 id="invoicing" className="scroll-mt-8 pt-4 font-display text-lg font-semibold">Invoicing</h2>
         <div>
           <Label htmlFor="invoiceNumberPrefix" required>
             Invoice number prefix
@@ -551,12 +723,12 @@ export function SettingsForm({
           </FieldError>
         </div>
 
-        <h2 className="pt-4 font-display text-lg font-semibold">
+        <h2 id="cutover" className="scroll-mt-8 pt-4 font-display text-lg font-semibold">
           Spreadsheet cutover
         </h2>
         <p className="text-sm text-muted">
           Optional cash at bank on the day you start using Alfa. Shown on
-          Transactions for context — not included in profit and loss. Clear both
+          Transactions for context, not included in profit and loss. Clear both
           fields to remove.
         </p>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -597,7 +769,7 @@ export function SettingsForm({
           </div>
         </div>
 
-        <h2 className="pt-4 font-display text-lg font-semibold">Expenses</h2>
+        <h2 id="expenses" className="scroll-mt-8 pt-4 font-display text-lg font-semibold">Expenses</h2>
         <div>
           <Label htmlFor="defaultMileageRatePence" required>
             Default mileage rate (pence per mile)

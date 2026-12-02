@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { lineTaxCodeSchema } from "@/lib/documents/schema";
 import { EXPENSE_CATEGORIES } from "@/lib/expenses/categories";
 import {
   DEFAULT_MILEAGE_RATE_PENCE,
@@ -11,6 +12,14 @@ import {
   type ParseFail,
   type ParseOk,
 } from "@/lib/validation/field-errors";
+
+/** A date field: undefined when the caller left it out, null when blank. */
+const optionalIsoDate = z
+  .string()
+  .trim()
+  .refine((v) => v === "" || /^\d{4}-\d{2}-\d{2}$/.test(v), { message: "Enter a valid date" })
+  .transform((v) => (v === "" ? null : v))
+  .optional();
 
 export const expenseFieldsSchema = z.object({
   description: z
@@ -83,13 +92,40 @@ export const expenseFieldsSchema = z.object({
     .optional()
     .or(z.literal(""))
     .transform((v) => (v === "" || !v ? null : Number(v))),
+  /** The period the cost pays for, when longer than the day it was spent. Left out by callers that don't set it. */
+  coversFrom: optionalIsoDate,
+  coversTo: optionalIsoDate,
+  taxCode: lineTaxCodeSchema("purchases"),
+  /** VAT in pounds when it was read from the receipt or typed; blank to work it out from the rate. */
+  vatPounds: z.string().trim().optional(),
+  /** Where vatPounds came from: "receipt" or "manual". Anything else works the VAT out. */
+  vatSource: z.enum(["derived", "receipt", "manual"]).optional().catch(undefined),
   vatRate: z.coerce
     .number({ error: "Enter a VAT rate between 0 and 100" })
     .int("Enter a whole-number VAT rate")
     .min(0, "VAT rate must be between 0 and 100")
     .max(100, "VAT rate must be between 0 and 100")
+    .refine((r) => r === 0 || r === 5 || r === 20, "Choose a tax code")
     .optional(),
 });
+
+/** The covered period on its own, for changing it without touching the rest of the expense. */
+export const expenseCoverDatesSchema = z.object({
+  coversFrom: optionalIsoDate,
+  coversTo: optionalIsoDate,
+});
+
+/** Field errors when a covered period has a start with no end, or ends before it starts. */
+export function coverDatesError(
+  coversFrom: string | null | undefined,
+  coversTo: string | null | undefined,
+): Record<string, string> | null {
+  if (coversFrom && !coversTo) return { coversTo: "Enter the date this cost covers to" };
+  if (coversFrom && coversTo && coversTo < coversFrom) {
+    return { coversTo: "Covers to must be on or after covers from" };
+  }
+  return null;
+}
 
 export type ExpenseFieldsParsed = z.infer<typeof expenseFieldsSchema>;
 
@@ -120,6 +156,11 @@ export function expenseRawFromFormData(formData: FormData): Record<string, unkno
     useMileage: formData.get("useMileage") ?? "",
     mileageMiles: formData.get("mileageMiles") ?? "",
     mileageRatePence: formData.get("mileageRatePence") ?? "",
+    coversFrom: formData.get("coversFrom") ?? undefined,
+    coversTo: formData.get("coversTo") ?? undefined,
+    taxCode: formData.get("taxCode") ?? "",
+    vatPounds: formData.get("vatPounds") ?? undefined,
+    vatSource: formData.get("vatSource") ?? undefined,
     vatRate: formData.get("vatRate") ?? "0",
   };
 }
@@ -254,6 +295,9 @@ export function parseExpenseInput(
 ): ParseOk<ExpenseParsed> | ParseFail {
   const parsed = parseWithFieldErrors(expenseFieldsSchema, raw);
   if (!parsed.ok) return parsed;
+
+  const covers = coverDatesError(parsed.data.coversFrom, parsed.data.coversTo);
+  if (covers) return { ok: false, fieldErrors: covers, error: FORM_FIELD_ERROR_SUMMARY };
 
   const amountResult = resolveExpenseAmount(parsed.data, {
     allowZero: opts.allowZeroAmount,

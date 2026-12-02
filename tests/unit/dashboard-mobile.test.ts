@@ -15,15 +15,7 @@ function overviewFixture(): DashboardOverviewData {
         value: "£400.00",
         valuePence: 40_000,
         href: "/invoices",
-        subtitle: "September 2026",
-        insight: "£1,000.00 invoiced",
-        delta: {
-          percent: 10,
-          label: "+10%",
-          direction: "up",
-          caption: "vs August 2026",
-        },
-        sparkline: [0, 10, 20],
+        line: { label: "Up 10% on August 2026", direction: "up" },
       },
     ],
     cashSeries: [
@@ -33,11 +25,13 @@ function overviewFixture(): DashboardOverviewData {
         invoicedPence: 100_000,
         collectedPence: 40_000,
         incomePence: 100_000,
+        otherIncomePence: 0,
         expensePence: 20_000,
         profitPence: 80_000,
         invoicedFormatted: "£1,000.00",
         collectedFormatted: "£400.00",
         incomeFormatted: "£1,000.00",
+        otherIncomeFormatted: "£0.00",
         expenseFormatted: "£200.00",
         profitFormatted: "£800.00",
       },
@@ -64,8 +58,8 @@ function overviewFixture(): DashboardOverviewData {
       {
         clientId: "c1",
         name: "Acme Ltd",
-        grossPence: 100_000,
-        grossFormatted: "£1,000.00",
+        totalPence: 100_000,
+        totalFormatted: "£1,000.00",
         percent: 100,
       },
     ],
@@ -101,6 +95,7 @@ function overviewFixture(): DashboardOverviewData {
           submitterLabel: "Lee",
         },
       ],
+      pendingExpensesCount: 1,
       inboundEmailIssues: [],
       reimbursableFormatted: "£0.00",
       owedToMeFormatted: "£0.00",
@@ -133,10 +128,15 @@ describe("toMobileDashboard", () => {
 
     expect(payload.role).toBe("admin");
     expect(payload.firstName).toBe("Lee");
+    // Released apps draw delta, subtitle, insight and sparkline; only the
+    // one line is filled so they show the same words as the web.
     expect(payload.heroes[0]).toMatchObject({
       key: "collected",
       value: "£400.00",
-      sparkline: [0, 10, 20],
+      subtitle: null,
+      insight: null,
+      delta: { percent: null, label: "Up 10% on August 2026", direction: "up", caption: "" },
+      sparkline: [],
     });
     expect(payload.heroes[0]).not.toHaveProperty("href");
     expect(payload.funnel[0]).not.toHaveProperty("href");

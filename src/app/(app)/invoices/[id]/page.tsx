@@ -1,6 +1,8 @@
 import Link from "next/link";
+import { describeDocumentRate, isForeignDocumentCurrency } from "@/lib/currency";
+import { rateOrFallback } from "@/lib/document-rate";
 import { notFound } from "next/navigation";
-import { Pencil } from "lucide-react";
+import { Download, FilePlus, Pencil } from "lucide-react";
 import { guardTenantPage, hasPermission } from "@/lib/auth";
 import { recordScopeFor } from "@/lib/accountant/record-scope";
 import { RecordQueries } from "@/components/queries/record-queries";
@@ -13,21 +15,26 @@ import {
 } from "@/lib/invoices/status";
 import { listBankSettlements } from "@/lib/bank/settlements";
 import { BankSettlements } from "@/components/bank/bank-settlements";
-import { Card, CardTitle, CardValue } from "@/components/ui/card";
+import { Card, CardTitle, CardValue, cardClasses } from "@/components/ui/card";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
 import { buttonClasses } from "@/components/ui/button";
+import { PageHeader } from "@/components/ui/page-header";
 import { InvoiceChaseToggle } from "@/components/invoices/imported-invoice-chase";
 import { InvoiceActions } from "@/components/invoices/invoice-actions";
+import { InvoiceWriteOffs } from "@/components/invoices/invoice-write-offs";
+import { listInvoiceWriteOffs } from "@/lib/invoices/write-offs";
+import { PaymentBankLink } from "@/components/invoices/payment-bank-link";
+import { linkedPaymentIds } from "@/lib/payments/link-bank";
 import { InvoiceOriginalDocument } from "@/components/invoices/invoice-original-document";
 import { InvoiceDueDate } from "@/components/invoices/invoice-due-date";
 import { InvoiceStatusSelect } from "@/components/invoices/invoice-status-select";
 import { CreditNoteStatusBadge } from "@/components/credit-notes/credit-note-status-badge";
 import { CopyButton } from "@/components/ui/copy-button";
-import { onlinePaymentsStatus, publicInvoiceUrl } from "@/lib/payments/online-status";
-import { getOrCreateCompanySettings } from "@/lib/settings/queries";
+import { publicInvoiceUrl } from "@/lib/payments/online-status";
 import {
   formatDiscountPercent,
-  formatGBP,
+  formatDocumentAmount,
+  formatMoney,
   formatQuantity,
   hasLineDiscount,
   lineNetPence,
@@ -38,6 +45,7 @@ import { getLatePaymentClaims } from "@/lib/invoices/late-payment-queries";
 import { latePaymentCharge } from "@/lib/late-payment";
 import { todayIsoDate } from "@/lib/dates";
 import { DisplayDate } from "@/components/date-format-provider";
+import { EmptyState } from "@/components/ui/empty-state";
 
 export default async function InvoiceDetailPage({
   params,
@@ -47,7 +55,6 @@ export default async function InvoiceDetailPage({
   const { companyId, role } = await guardTenantPage("records:read");
   const scope = recordScopeFor(role);
   const canWrite = await hasPermission("accounts:write");
-  const canManageSettings = await hasPermission("settings:manage");
   const { id } = await params;
 
   const detail = await getInvoiceDetail(companyId, id, scope);
@@ -61,64 +68,73 @@ export default async function InvoiceDetailPage({
     paidFormatted,
     balanceFormatted,
     creditNotes,
-    creditedPence,
+    creditedMinor,
     creditedFormatted,
-    creditablePence,
-    refundDuePence,
+    creditableMinor,
+    refundDueMinor,
     refundDueFormatted,
   } = detail;
 
   const status = invoice.status as InvoiceStatus;
   const stored = storedStatus(invoice.status);
   const canCredit =
-    canWrite && (stored === "sent" || stored === "paid") && creditablePence > 0;
-  const [recurring, settlements, company, latePayment] = await Promise.all([
+    canWrite && (stored === "sent" || stored === "paid") && creditableMinor > 0;
+  const [recurring, settlements, latePayment, writeOffs, linkedPayments] = await Promise.all([
     getRecurringTemplateForInvoice(companyId, invoice.recurringInvoiceId),
     listBankSettlements(companyId, { invoiceId: invoice.id }),
-    getOrCreateCompanySettings(companyId),
     getLatePaymentClaims(companyId, invoice.id, invoice.latePaymentForInvoiceId),
+    listInvoiceWriteOffs(companyId, invoice.id),
+    linkedPaymentIds(companyId, invoice.id),
   ]);
+  // In the invoice's currency; exchange differences are sterling-only and listed below.
+  const writtenOffMinor = writeOffs.reduce((acc, w) => acc + w.amountMinor, 0);
   const lateCharge =
-    scope === "all" && stored === "sent" && invoice.dueDate && !invoice.latePaymentForInvoiceId
+    scope === "all" &&
+    stored === "sent" &&
+    invoice.dueDate &&
+    !invoice.latePaymentForInvoiceId
       ? latePaymentCharge({
-          amountDuePence: detail.balancePence,
+          amountDue: detail.balanceMinor,
           dueDate: invoice.dueDate,
           asOf: todayIsoDate(),
+          fxRate: isForeignDocumentCurrency(invoice.currency)
+            ? await rateOrFallback(invoice.currency, todayIsoDate(), invoice.fxRate)
+            : 1,
         })
       : null;
   // The link carries the client's payment token, which the pack doesn't include.
   const clientLink =
     stored === "draft" || scope === "pack" ? null : publicInvoiceUrl(invoice.publicToken);
-  const takesCardPayments = onlinePaymentsStatus(company) === "enabled";
+
+  const isImported = canWrite && invoice.source === "import";
+  const copyLink = clientLink ? (
+    <CopyButton value={clientLink} label="Copy Client Link" className="text-sm" />
+  ) : null;
 
   return (
     <div>
-      <div className="mb-6">
-        <Link href="/invoices" className={buttonClasses("ghost")}>
-          ← Invoices
-        </Link>
-      </div>
-
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <h1 className="font-display text-2xl font-semibold">{invoice.number}</h1>
-            {canWrite && canEditInvoice(status) ? (
-              <Link
-                href={`/invoices/${invoice.id}/edit`}
-                className={buttonClasses("ghost", "size-9 shrink-0 px-0")}
-                aria-label="Edit invoice"
-              >
-                <Pencil className="h-4 w-4" />
-              </Link>
-            ) : null}
-          </div>
-          <p className="mt-1 text-muted">
+      <PageHeader
+        backHref="/invoices"
+        backLabel="Invoices"
+        actions={
+          <InvoiceStatusSelect invoiceId={invoice.id} status={status} canWrite={canWrite} />
+        }
+        title={invoice.number}
+        titleAddon={
+          canWrite && canEditInvoice(status) ? (
+            <Link
+              href={`/invoices/${invoice.id}/edit`}
+              className={buttonClasses("ghost", "size-9 shrink-0 px-0")}
+              aria-label="Edit invoice"
+            >
+              <Pencil className="h-4 w-4" />
+            </Link>
+          ) : null
+        }
+        description={
+          <>
             {scope === "all" ? (
-              <Link
-                href={`/clients/${client.id}`}
-                className="text-foreground hover:underline"
-              >
+              <Link href={`/clients/${client.id}`} className="text-foreground hover:underline">
                 {clientDisplayName(client)}
               </Link>
             ) : (
@@ -136,6 +152,13 @@ export default async function InvoiceDetailPage({
                 />
               </>
             ) : null}
+            {clientLink ? (
+              invoice.viewedAt ? (
+                <> · Viewed <DisplayDate value={invoice.viewedAt} /></>
+              ) : (
+                " · Not viewed yet"
+              )
+            ) : null}
             {recurring ? (
               <>
                 {" · From recurring: "}
@@ -147,79 +170,93 @@ export default async function InvoiceDetailPage({
                 </Link>
               </>
             ) : null}
-          </p>
-          {clientLink ? (
-            <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-              <span className="text-muted">
-                Client link{takesCardPayments ? " (view and pay)" : ""}:
-              </span>
-              <a
-                href={clientLink}
-                target="_blank"
-                rel="noreferrer"
-                className="min-w-0 max-w-xs truncate text-foreground hover:underline"
-              >
-                {clientLink}
-              </a>
-              <CopyButton value={clientLink} />
-              <span className="text-muted">
-                {invoice.viewedAt
-                  ? <>Viewed <DisplayDate value={invoice.viewedAt} /></>
-                  : "Not viewed yet"}
-              </span>
-              {canManageSettings && !takesCardPayments && stored === "sent" ? (
-                <Link href="/settings/payments" className="text-brand underline underline-offset-2">
-                  Take card payments
-                </Link>
-              ) : null}
-            </div>
-          ) : null}
-          {canWrite ? (
-            <div className="mt-3 flex flex-wrap items-start gap-2">
-              <InvoiceStatusSelect
-                invoiceId={invoice.id}
-                status={status}
-                canWrite={canWrite}
-              />
-              <InvoiceActions
-                invoiceId={invoice.id}
-                invoiceNumber={invoice.number}
-                status={invoice.status}
-                canWrite={canWrite}
-                balanceFormatted={balanceFormatted}
-                clientName={client.name}
-                companyName={client.companyName}
-                isImported={invoice.source === "import"}
-              />
-              {canCredit ? (
+            {latePayment.claimFor ? (
+              <>
+                {" · Late payment charges on "}
                 <Link
-                  href={`/invoices/${invoice.id}/credit-notes/new`}
-                  className={buttonClasses("secondary")}
+                  href={`/invoices/${latePayment.claimFor.id}`}
+                  className="text-foreground hover:underline"
                 >
-                  Raise credit note
+                  {latePayment.claimFor.number}
                 </Link>
-              ) : null}
-            </div>
-          ) : (
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <InvoiceStatusSelect
-                invoiceId={invoice.id}
-                status={status}
-                canWrite={false}
-              />
-              <a href={`/api/invoices/${invoice.id}/pdf`} className={buttonClasses("secondary")}>
-                Download PDF
-              </a>
-            </div>
-          )}
-        </div>
-        <Card className="min-w-[160px]">
+              </>
+            ) : null}
+          </>
+        }
+      />
+
+      <div className="mt-4 flex flex-wrap items-start gap-2">
+        {canWrite ? (
+          <InvoiceActions
+            invoiceId={invoice.id}
+            invoiceNumber={invoice.number}
+            status={invoice.status}
+            canWrite={canWrite}
+            balanceFormatted={balanceFormatted}
+            balancePence={detail.balanceMinor}
+            currency={invoice.currency}
+            clientName={client.name}
+            companyName={client.companyName}
+            isImported={invoice.source === "import"}
+            extraActions={
+              <>
+                {copyLink}
+                {canCredit ? (
+                  <Link
+                    href={`/invoices/${invoice.id}/credit-notes/new`}
+                    className={buttonClasses("ghost")}
+                  >
+                    <FilePlus className="h-4 w-4" />
+                    Raise credit note
+                  </Link>
+                ) : null}
+              </>
+            }
+          />
+        ) : (
+          <>
+            <a href={`/api/invoices/${invoice.id}/pdf`} className={buttonClasses("ghost")}>
+              <Download className="h-4 w-4" />
+              Download PDF
+            </a>
+            {copyLink}
+          </>
+        )}
+      </div>
+
+      <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Card>
           <CardTitle>Total</CardTitle>
           <CardValue>{invoice.grossFormatted}</CardValue>
         </Card>
+        <Card>
+          <CardTitle>Paid</CardTitle>
+          <CardValue>{paidFormatted}</CardValue>
+        </Card>
+        {creditedMinor > 0 ? (
+          <Card>
+            <CardTitle>Credited</CardTitle>
+            <CardValue>{creditedFormatted}</CardValue>
+          </Card>
+        ) : null}
+        {writtenOffMinor > 0 ? (
+          <Card>
+            <CardTitle>Written off</CardTitle>
+            <CardValue>{formatMoney(writtenOffMinor, invoice.currency)}</CardValue>
+          </Card>
+        ) : null}
+        <Card>
+          <CardTitle>{refundDueMinor > 0 ? "Refund due" : "Balance due"}</CardTitle>
+          <CardValue>{refundDueMinor > 0 ? refundDueFormatted : balanceFormatted}</CardValue>
+        </Card>
       </div>
+      {isForeignDocumentCurrency(invoice.currency) ? (
+        <p className="mt-2 text-sm text-muted">
+          {invoice.grossSterlingFormatted} in your books, at {describeDocumentRate(invoice)}.
+        </p>
+      ) : null}
 
-      <div className="mt-8">
+      <section className="mt-8">
         <h2 className="mb-3 font-display text-lg font-semibold">Line items</h2>
         <Table>
           <THead>
@@ -238,93 +275,97 @@ export default async function InvoiceDetailPage({
               <TR key={line.id}>
                 <TD>{line.description}</TD>
                 <TD className="text-right">{formatQuantity(line.quantity)}</TD>
-                <TD className="text-right">{formatGBP(line.unitPricePence)}</TD>
+                <TD className="text-right">{formatMoney(line.unitPricePence, invoice.currency)}</TD>
                 {hasLineDiscount(lines) ? (
                   <TD className="text-right">
                     {formatDiscountPercent(line.discountPercent)}
                   </TD>
                 ) : null}
-                <TD className="text-right">{formatGBP(lineNetPence(line))}</TD>
+                <TD className="text-right">{formatMoney(lineNetPence(line), invoice.currency)}</TD>
               </TR>
             ))}
           </TBody>
         </Table>
-      </div>
+        <dl className="ml-auto mt-3 grid max-w-xs grid-cols-[1fr_auto] gap-x-6 gap-y-1 text-sm">
+          {invoice.vatPence !== 0 ? (
+            <>
+              <dt className="text-muted">Net</dt>
+              <dd className="text-right tabular-nums">{invoice.netFormatted}</dd>
+              <dt className="text-muted">VAT</dt>
+              <dd className="text-right tabular-nums">{invoice.vatFormatted}</dd>
+            </>
+          ) : null}
+          <dt className="font-medium">Total</dt>
+          <dd className="text-right font-medium tabular-nums">{invoice.grossFormatted}</dd>
+        </dl>
+      </section>
 
-      {latePayment.claimFor ? (
-        <p className="mt-6 text-sm text-muted">
-          Claims late payment charges on{" "}
-          <Link href={`/invoices/${latePayment.claimFor.id}`} className="text-foreground underline">
-            {latePayment.claimFor.number}
-          </Link>
-          .
-        </p>
-      ) : null}
-
-      {canWrite && invoice.source === "import" ? (
-        <InvoiceOriginalDocument
-          invoiceId={invoice.id}
-          filename={invoice.originalDocumentFilename}
-        />
-      ) : null}
-
-      {canWrite && invoice.source === "import" && stored === "sent" ? (
-        <InvoiceChaseToggle
-          invoiceId={invoice.id}
-          enabled={invoice.chaseEnabled}
-          hasClientEmail={Boolean(client.email)}
-        />
-      ) : null}
-
-      {lateCharge ? (
-        <section className="mt-8 rounded-2xl border border-border bg-surface p-5">
-          <h2 className="font-display text-lg font-semibold">Late payment charges</h2>
-          <p className="mt-1 max-w-2xl text-sm text-muted">
-            If {clientDisplayName(client)} is a business, you can claim statutory interest and
-            fixed compensation under the Late Payment of Commercial Debts (Interest) Act 1998.
-          </p>
-          <dl className="mt-3 grid max-w-md grid-cols-[1fr_auto] gap-x-6 gap-y-1 text-sm">
-            <dt className="text-muted">
-              Interest at {lateCharge.ratePercent}% for {lateCharge.daysLate} days
-            </dt>
-            <dd className="text-right tabular-nums">{formatGBP(lateCharge.interestPence)}</dd>
-            <dt className="text-muted">Fixed compensation</dt>
-            <dd className="text-right tabular-nums">{formatGBP(lateCharge.compensationPence)}</dd>
-            <dt className="font-medium">Claimable today</dt>
-            <dd className="text-right font-medium tabular-nums">
-              {formatGBP(lateCharge.totalPence)}
-            </dd>
-          </dl>
-          <p className="mt-2 text-xs text-muted">
-            {lateCharge.ratePercent}% is the Bank of England base rate of {lateCharge.basePercent}%
-            {lateCharge.rateKnown ? "" : " (latest known)"} plus 8%. Interest adds{" "}
-            {formatGBP(lateCharge.dailyInterestPence)} a day from <DisplayDate value={invoice.dueDate} />.
-          </p>
-          <div className="mt-4">
-            {latePayment.claim ? (
-              <p className="text-sm">
-                Claimed on{" "}
-                <Link href={`/invoices/${latePayment.claim.id}`} className="underline">
-                  {latePayment.claim.number}
-                </Link>
-                .
-              </p>
-            ) : canWrite ? (
-              <RaiseLatePaymentButton invoiceId={invoice.id} />
-            ) : null}
-          </div>
+      {invoice.notes ? (
+        <section className="mt-8">
+          <h2 className="mb-3 font-display text-lg font-semibold">Notes</h2>
+          <p className="whitespace-pre-wrap text-sm text-muted">{invoice.notes}</p>
         </section>
       ) : null}
 
-      {invoice.notes && (
-        <div className="mt-6">
-          <h2 className="mb-2 font-display text-lg font-semibold">Notes</h2>
-          <p className="whitespace-pre-wrap text-sm text-muted">{invoice.notes}</p>
-        </div>
-      )}
+      <section className="mt-8">
+        <h2 className="mb-3 font-display text-lg font-semibold">Payments</h2>
+        {payments.length === 0 ? (
+          <EmptyState description="No payments recorded." />
+        ) : (
+          <>
+            <Table>
+              <THead>
+                <TR>
+                  <TH>Received</TH>
+                  <TH>Method</TH>
+                  <TH>Reference</TH>
+                  <TH className="text-right">Amount</TH>
+                  <TH>Bank</TH>
+                </TR>
+              </THead>
+              <TBody>
+                {payments.map((p) => (
+                  <TR key={p.id}>
+                    <TD><DisplayDate value={p.receivedAt} /></TD>
+                    <TD>{p.method ?? "—"}</TD>
+                    <TD className="text-muted">{p.reference ?? "—"}</TD>
+                    <TD className="text-right">{p.amountFormatted}</TD>
+                    <TD>
+                      {linkedPayments.has(p.id) ? (
+                        <span className="text-sm text-muted">Linked</span>
+                      ) : p.stripeCheckoutSessionId ? (
+                        <span className="text-sm text-muted">Card (Stripe)</span>
+                      ) : canWrite && stored !== "void" ? (
+                        <PaymentBankLink
+                          invoiceId={invoice.id}
+                          paymentId={p.id}
+                          paymentPence={p.amountPence}
+                        />
+                      ) : (
+                        <span className="text-sm text-muted">Not linked</span>
+                      )}
+                    </TD>
+                  </TR>
+                ))}
+              </TBody>
+            </Table>
+            <BankSettlements settlements={settlements} className="mt-4" />
+          </>
+        )}
+      </section>
+
+      <InvoiceWriteOffs
+        invoiceId={invoice.id}
+        writeOffs={writeOffs}
+        balancePence={detail.balanceMinor}
+        currency={invoice.currency}
+        canWriteOff={stored === "sent" && detail.balanceMinor > 0}
+        canWrite={canWrite}
+        today={todayIsoDate()}
+      />
 
       {creditNotes.length > 0 ? (
-        <div className="mt-8">
+        <section className="mt-8">
           <h2 className="mb-3 font-display text-lg font-semibold">Credit notes</h2>
           <Table>
             <THead>
@@ -354,52 +395,82 @@ export default async function InvoiceDetailPage({
               ))}
             </TBody>
           </Table>
-          <p className="mt-3 text-sm text-muted">
-            Credited {creditedFormatted}
-            {refundDuePence > 0
-              ? ` · Refund due to client ${refundDueFormatted}`
-              : ` · Balance ${balanceFormatted}`}
-          </p>
-        </div>
+        </section>
       ) : null}
 
-      <div className="mt-8">
-        <h2 className="mb-3 font-display text-lg font-semibold">Payments</h2>
-        {payments.length === 0 ? (
-          <p className="text-sm text-muted">No payments recorded.</p>
-        ) : (
-          <>
-            <Table>
-              <THead>
-                <TR>
-                  <TH>Received</TH>
-                  <TH>Method</TH>
-                  <TH>Reference</TH>
-                  <TH className="text-right">Amount</TH>
-                </TR>
-              </THead>
-              <TBody>
-                {payments.map((p) => (
-                  <TR key={p.id}>
-                    <TD><DisplayDate value={p.receivedAt} /></TD>
-                    <TD>{p.method ?? "—"}</TD>
-                    <TD className="text-muted">{p.reference ?? "—"}</TD>
-                    <TD className="text-right">{p.amountFormatted}</TD>
-                  </TR>
-                ))}
-              </TBody>
-            </Table>
-            <p className="mt-3 text-sm text-muted">
-              Paid {paidFormatted}
-              {creditedPence > 0 ? ` · Credited ${creditedFormatted}` : null}
-              {refundDuePence > 0
-                ? ` · Refund due to client ${refundDueFormatted}`
-                : ` · Balance ${balanceFormatted}`}
+      {lateCharge ? (
+        <section className={cardClasses("mt-8")}>
+          <h2 className="font-display text-lg font-semibold">Late payment charges</h2>
+          <p className="mt-1 max-w-2xl text-sm text-muted">
+            If {clientDisplayName(client)} is a business, you can claim statutory interest and
+            fixed compensation under the Late Payment of Commercial Debts (Interest) Act 1998.
+          </p>
+          <dl className="mt-3 grid max-w-md grid-cols-[1fr_auto] gap-x-6 gap-y-1 text-sm">
+            <dt className="text-muted">
+              Interest at {lateCharge.ratePercent}% for {lateCharge.daysLate} days
+            </dt>
+            <dd className="text-right tabular-nums">{formatMoney(lateCharge.interest, invoice.currency)}</dd>
+            <dt className="text-muted">Fixed compensation</dt>
+            <dd className="text-right tabular-nums">
+              {formatDocumentAmount(
+                lateCharge.compensation,
+                lateCharge.compensationPence,
+                invoice.currency,
+              )}
+            </dd>
+            <dt className="font-medium">Claimable today</dt>
+            <dd className="text-right font-medium tabular-nums">
+              {formatMoney(lateCharge.total, invoice.currency)}
+            </dd>
+          </dl>
+          <p className="mt-2 text-xs text-muted">
+            {lateCharge.ratePercent}% is the Bank of England base rate of {lateCharge.basePercent}%
+            {lateCharge.rateKnown ? "" : " (latest known)"} plus 8%. Interest adds{" "}
+            {formatMoney(lateCharge.dailyInterest, invoice.currency)} a day from <DisplayDate value={invoice.dueDate} />.
+          </p>
+          <div className="mt-4">
+            {latePayment.claim ? (
+              <p className="text-sm">
+                Claimed on{" "}
+                <Link href={`/invoices/${latePayment.claim.id}`} className="underline">
+                  {latePayment.claim.number}
+                </Link>
+                .
+              </p>
+            ) : canWrite ? (
+              <RaiseLatePaymentButton invoiceId={invoice.id} />
+            ) : null}
+          </div>
+        </section>
+      ) : null}
+
+      {isImported ? (
+        <section className="mt-8">
+          <h2 className="mb-3 font-display text-lg font-semibold">Imported invoice</h2>
+          {invoice.importBatchId ? (
+            <p className="text-sm text-muted">
+              Imported from {invoice.importFilename ?? "a PDF upload"} ·{" "}
+              <Link
+                href={`/invoices/import/${invoice.importBatchId}`}
+                className="text-foreground underline underline-offset-2"
+              >
+                View import
+              </Link>
             </p>
-            <BankSettlements settlements={settlements} className="mt-4" />
-          </>
-        )}
-      </div>
+          ) : null}
+          <InvoiceOriginalDocument
+            invoiceId={invoice.id}
+            filename={invoice.originalDocumentFilename}
+          />
+          {stored === "sent" ? (
+            <InvoiceChaseToggle
+              invoiceId={invoice.id}
+              enabled={invoice.chaseEnabled}
+              hasClientEmail={Boolean(client.email)}
+            />
+          ) : null}
+        </section>
+      ) : null}
 
       <RecordQueries companyId={companyId} role={role} kind="invoice" recordId={invoice.id} />
     </div>

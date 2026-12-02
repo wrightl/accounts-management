@@ -24,9 +24,11 @@ outside the repo; once done, add the listed secrets to the Cursor agent
    → `scripts/migrate-on-build.mjs` → Drizzle migrator over a direct `pg`
    connection when `DATABASE_URL` or `DATABASE_URL_UNPOOLED` is set). Prefer
    `DATABASE_URL_UNPOOLED` for migrations. CI builds without a database skip
-   migrate. Do **not** use `npm run db:push` against Neon — meta snapshots after
-   `0010` are incomplete, so push can invent wrong diffs. Always use
-   `db:generate` + `db:migrate` (or rely on migrate-on-build).
+   migrate. Do **not** use `npm run db:push` against Neon. Make schema changes
+   with `npm run db:generate`, which writes the SQL and a snapshot in
+   `drizzle/meta`; edit the generated SQL if you need to, but keep its
+   snapshot. A unit test fails when `schema.ts` and the newest snapshot
+   disagree, or when a migration has no snapshot.
 5. After schema migrate, the same install step runs **data migrations**
    (`src/db/data-migrations/`). The first one bootstraps the platform operator
    (`lee+admin@dotanddashconsulting.com` as `platform_admin`, no company) and
@@ -82,6 +84,21 @@ outside the repo; once done, add the listed secrets to the Cursor agent
 
 - `CRON_SECRET` — same value as Vercel Production
 - `APP_URL` — `https://alfa.dotanddashconsulting.com` (no trailing slash) Workflow: `.github/workflows/cron-inbound-email.yml`.
+
+## 4c. Client IP header (assistant rate limits)
+
+The AI assistant endpoint `/api/mcp` limits failed tokens per IP (see
+`src/lib/rate-limit.ts`). It takes the caller's IP from the first entry in
+`X-Forwarded-For`, then `X-Real-IP`. That's only safe when the host's proxy
+**overwrites** the header. If it adds to the end of what the client sent, a
+client can pick its own IP and get around the limit.
+
+- **Vercel:** overwrites `X-Forwarded-For`, so there's nothing to set.
+- **Any other host:** before going live, check what its proxy does.
+  - If it puts the client's IP in a header of its own, set `CLIENT_IP_HEADER`
+    to that header's name, for example `CF-Connecting-IP` on Cloudflare.
+  - If it only adds to `X-Forwarded-For`, make the outermost proxy overwrite
+    the header, or set `CLIENT_IP_HEADER` to a header the proxy sets itself.
 
 ## 5. Email — Resend **(you)**
 
@@ -152,6 +169,120 @@ invoices one-to-one.
 Legacy: `STRIPE_PRICE_ESSENTIALS_MONTHLY` / `_YEARLY` / `STRIPE_PRICE_PREMIUM_*` env vars only
 seed empty DB columns on first read after migration `0041_stripe_price_ids`. Prefer
 Platform Settings going forward; you can remove the env vars once the DB is seeded.
+
+## 5c. HMRC (Making Tax Digital) **(you)**
+
+Lets a company's admin connect Alfa to HMRC (Settings → HMRC). Hidden until every
+variable below is set.
+
+1. On the [HMRC Developer Hub](https://developer.service.hmrc.gov.uk), create an
+   application in the sandbox and subscribe it to the VAT (MTD) API.
+2. Add redirect URIs: `https://<your domain>/api/hmrc/callback` for each
+   environment that connects, e.g. the preview and production domains, and
+   `http://localhost:3001/api/hmrc/callback` for local development. They must
+   match `NEXT_PUBLIC_APP_URL` exactly.
+3. Set the variables:
+
+| Variable | Value |
+| --- | --- |
+| `HMRC_CLIENT_ID`, `HMRC_CLIENT_SECRET` | from the Developer Hub application |
+| `HMRC_ENV` | `sandbox` until HMRC approves production access, then `production` |
+| `SECRET_BOX_KEY` | `openssl rand -base64 32`; encrypts HMRC tokens in the database. Keep it safe: tokens sealed with a lost key can't be read, and companies must connect again |
+| `HMRC_CONNECT_ENABLED` | `true` to show Settings → HMRC |
+| `HMRC_ITSA_ENABLED` | `true` once the Developer Hub application is subscribed to the Business Details (MTD) 2.0 and Obligations (MTD) 3.0 APIs, so sole traders also ask for Income Tax access. Leave it unset in production until HMRC approves Alfa for Income Tax: asking for scopes the application isn't subscribed to stops every company connecting |
+
+To rotate `SECRET_BOX_KEY`, move the current value to `SECRET_BOX_KEY_PREVIOUS`
+and set a new `SECRET_BOX_KEY`. Tokens are re-sealed with the new key as they
+are next used, and sole traders' National Insurance numbers at their next
+Income Tax sync; remove the previous key once every connection has been used or
+reconnected. A number sealed with a key that is gone reads as not added, and
+the owner enters it again.
+
+In the sandbox, sign in on HMRC's site with a test user made with HMRC's Create
+Test User API, not a real Government Gateway account.
+
+For Income Tax (roadmap item 19), make an individual test user with
+`mtd-it` among its services, and enter its National Insurance number on the
+Income Tax page. In the sandbox the Business Details and Obligations APIs
+answer with HMRC's test data for any valid number; the `Gov-Test-Scenario`
+values they document (such as `OPEN` or `CUMULATIVE`) can be passed in tests.
+Companies that connected before `HMRC_ITSA_ENABLED` was set see a prompt to
+connect again, as their grant covers VAT only.
+
+**Fraud prevention headers.** Every call to HMRC carries the device and network
+details HMRC requires (`src/lib/hmrc/fraud-headers.ts`). The web app keeps them
+in two cookies set by a small script; the mobile app sends them in an
+`X-Alfa-Device` header. Optionally set `HMRC_VENDOR_PUBLIC_IP` to Alfa's public
+IP address for the `Gov-Vendor-Public-IP` and `Gov-Vendor-Forwarded` headers;
+they're left out without it.
+
+To check the headers with HMRC's Test Fraud Prevention Headers API in CI,
+subscribe the sandbox application to that API too and add its credentials as
+the GitHub Actions secrets `HMRC_SANDBOX_CLIENT_ID` and
+`HMRC_SANDBOX_CLIENT_SECRET`. The check is skipped when they're missing.
+
+**VAT periods.** Once a VAT registered company connects, Alfa fetches its VAT
+obligations from HMRC straight away, again every day in the daily cron, and
+when an admin clicks "Check with HMRC now" in Settings → HMRC. Deadlines then
+shows HMRC's periods and due dates in place of the calculated quarters, and a
+return HMRC has received shows as done. The company's VAT number in Settings
+must be set, as HMRC's API is keyed on it.
+
+**VAT returns.** The VAT returns page (Reporting) works out each period's nine
+boxes. Admins, co-founders and the accountant can mark a return as prepared,
+and only admins can submit it, after confirming HMRC's declaration. An accepted
+return stores HMRC's receipt, locks the books to the period end and emails the
+person who submitted it. In the sandbox, submit for the test organisation's
+open periods; HMRC's sandbox accepts any figures.
+
+**What's owed and paid.** Each check with HMRC also fetches the company's VAT
+liabilities and payments for the last year. The VAT returns page shows what is
+still to pay and each payment beside the bank row that paid it, and Safe to pay
+and the forecast use HMRC's amounts for any quarter HMRC has charged.
+
+**Filed returns and corrections.** Each check also reads back HMRC's copy of
+up to four filed returns Alfa hasn't read yet, once each. A filed period's page
+shows HMRC's figures beside what Alfa sent and what the books say now. When the
+books now give different VAT for a filed return, the next return to file shows
+the difference. If its net value is within HMRC's limit (£10,000, or 1% of that
+return's Box 6 up to £50,000), anyone who can prepare returns can carry it into
+that return, in Box 1 or Box 4; over the limit, Alfa points to form VAT652.
+HMRC has no copy of returns filed before Making Tax Digital, so those can't be
+checked.
+
+Alfa can't send `Gov-Client-Public-Port`, because Vercel doesn't pass on the
+port the client connected from. HMRC's validator reports it as missing, and the
+CI check allows that one error. Before going live, tell HMRC why it can't be
+sent, as their validator asks (a draft is in `docs/hmrc-public-port-email.md`).
+
+### Moving to HMRC production
+
+HMRC grants production credentials only after checking the software. In order:
+
+1. **Sandbox testing.** With the final code, in the sandbox: connect, check the
+   VAT periods, submit a return for an open period, see the receipt, and check
+   with HMRC again so the period shows as filed, its return is read back and
+   the liabilities and payments load. HMRC looks for these calls in the
+   sandbox logs of the application.
+2. **Fraud prevention headers.** The CI check against HMRC's Test Fraud
+   Prevention Headers API passes with only the `Gov-Client-Public-Port` error,
+   and HMRC has the explanation for it.
+3. **Application details on the Developer Hub.** Add the production redirect
+   URI, the privacy policy and terms of use URLs (`/privacy` and `/terms`), and
+   complete HMRC's checklist for the application, including how Alfa stores
+   tokens (sealed with `SECRET_BOX_KEY`) and who can submit (admins only, after
+   the declaration).
+4. **Ask for production credentials.** HMRC reviews the application and may
+   ask for a demonstration. Once approved, it issues production credentials,
+   which are separate from the sandbox ones.
+5. **Switch over.** On Vercel Production only, set `HMRC_CLIENT_ID` and
+   `HMRC_CLIENT_SECRET` to the production values and `HMRC_ENV=production`.
+   Keep Preview on the sandbox. Connections are per environment, so each
+   company connects again in production; sandbox connections, periods and
+   submissions stay in the database marked `sandbox` and aren't shown.
+6. **First live return.** Have a pilot company file one quarter, check the
+   receipt and that the next check with HMRC shows it filed with matching
+   figures, before inviting others.
 
 ## 6. Custom subdomain **(you)**
 
@@ -267,6 +398,10 @@ production's. That blocks Resend and Stripe webhooks and the cron call.
 | `CRON_SECRET` | new random value, not production's |
 | `BLOB_READ_WRITE_TOKEN` | token for a separate preview Blob store |
 | `PLATFORM_ADMIN_EMAILS` | optional break-glass list |
+| `HMRC_CLIENT_ID`, `HMRC_CLIENT_SECRET`, `HMRC_ENV=sandbox` | the sandbox Developer Hub application (§5c) |
+| `SECRET_BOX_KEY` | its own random value, not production's (§5c) |
+| `HMRC_CONNECT_ENABLED` | `true` to try connecting on preview |
+| `HMRC_ITSA_ENABLED` | `true` to try Income Tax on preview, once the sandbox application is subscribed to the Income Tax APIs |
 
 `AI_GATEWAY_API_KEY`, `COMPANIES_HOUSE_API_KEY` and the VAPID keys can be shared
 with production. Leave `FCM_*` unset unless you test mobile push.
@@ -294,7 +429,9 @@ hand or from a GitHub Actions `preview` environment.
 - [ ] `EMAIL_PROVIDER=resend` + verified domain + `RESEND_*` (`console` is rejected in production)
 - [ ] `CRON_SECRET` set; Vercel cron firing; GH secrets `CRON_SECRET` + `APP_URL`
 - [ ] Resend webhook → production `/api/webhooks/resend`
+- [ ] Off Vercel only: the proxy overwrites `X-Forwarded-For`, or `CLIENT_IP_HEADER` is set (section 4c)
 - [ ] First Production deploy applied data migration `0001_platform_admin` (Clerk invite received)
 - [ ] Remove unused `ALLOW_PROD_SEED` from Vercel if it was set for the old CLI seed
+- [ ] HMRC: production credentials issued and `HMRC_ENV=production` on Production only (section 5c, "Moving to HMRC production")
 - [ ] `/platform` health all green
 - [ ] Errors appear in `/platform` logs (`reportError` / `onRequestError`); add Sentry when you outgrow `platform_logs`

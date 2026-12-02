@@ -11,16 +11,24 @@ import {
   reconciliationMatches,
   users,
 } from "@/db/schema";
+import { rowOfCompany } from "@/lib/tenant-scope";
 import { clientDisplayNameSql } from "@/lib/clients/sql";
 import { formatExpenseAmount, formatGBP } from "@/lib/money";
 import type { ExpenseStatus } from "@/lib/expenses/categories";
 import type { ExpenseSortColumn } from "@/lib/expenses/list-sort";
 import type { TableSort } from "@/lib/table-sort";
+import { type ListPaging, type Paged, fetchPage } from "@/lib/list-paging";
 import { bankSearchPattern } from "@/lib/bank/list-params";
+import { parseRefSearch } from "@/lib/references";
 import { labelsForExpenses } from "@/lib/labels/queries";
+import {
+  matchDuplicates,
+  type DuplicateCandidate,
+  type PossibleDuplicate,
+} from "@/lib/expenses/duplicates";
 
 export interface ExpenseFilters {
-  /** Matches description or client name. */
+  /** Matches description, client name or the EXP reference ("EXP-0197" or "197"). */
   q?: string;
   from?: string;
   to?: string;
@@ -86,16 +94,18 @@ function expenseListOrderBy(
   }
 }
 
-export async function listExpenses(companyId: string, filters: ExpenseFilters = {}) {
-  const db = getDb();
-  const paidBy = alias(users, "paid_by");
-  const createdBy = alias(users, "created_by");
-  const submittedBy = alias(users, "submitted_by");
-  const conditions = [eq(expenses.companyId, companyId)];
+/** WHERE for the expenses list. Search needs the clients join from `expenseClientJoin`. */
+function expenseListConditions(companyId: string, filters: ExpenseFilters): SQL[] {
+  const conditions: SQL[] = [eq(expenses.companyId, companyId)];
   if (filters.scope === "pack") conditions.push(expenseInPack);
   const pattern = filters.q ? bankSearchPattern(filters.q) : null;
   if (pattern) {
-    const search = or(ilike(expenses.description, pattern), ilike(clientDisplayNameSql, pattern));
+    const refNumber = parseRefSearch(filters.q ?? "", "EXP");
+    const search = or(
+      ilike(expenses.description, pattern),
+      ilike(clientDisplayNameSql, pattern),
+      refNumber === null ? undefined : eq(expenses.refNumber, refNumber),
+    );
     if (search) conditions.push(search);
   }
   if (filters.from) conditions.push(gte(expenses.spentAt, filters.from));
@@ -116,21 +126,41 @@ export async function listExpenses(companyId: string, filters: ExpenseFilters = 
         and ${inArray(expenseLabels.labelId, filters.labels)}
     )`);
   }
+  return conditions;
+}
 
-  const rows = await db
+/** Pass `page` to fetch a window of rows without a total (the mobile app). */
+export async function listExpenses(
+  companyId: string,
+  filters: ExpenseFilters = {},
+  page?: { limit: number; offset: number },
+) {
+  const db = getDb();
+  const paidBy = alias(users, "paid_by");
+  const createdBy = alias(users, "created_by");
+  const submittedBy = alias(users, "submitted_by");
+  const conditions = expenseListConditions(companyId, filters);
+
+  const query = db
     .select({
       id: expenses.id,
+      refNumber: expenses.refNumber,
       description: expenses.description,
       category: expenses.category,
       spentAt: expenses.spentAt,
       amountPence: expenses.amountPence,
       detectedCurrency: expenses.detectedCurrency,
       originalAmountMinor: expenses.originalAmountMinor,
+      vatRate: expenses.vatRate,
+      taxCode: expenses.taxCode,
+      vatPence: expenses.vatPence,
+      vatPenceSource: expenses.vatPenceSource,
       status: expenses.status,
       billable: expenses.billable,
       source: expenses.source,
       externalSenderEmail: expenses.externalSenderEmail,
       notes: expenses.notes,
+      noteSharedWithAccountant: expenses.noteSharedWithAccountant,
       createdAt: expenses.createdAt,
       paidByName: paidBy.name,
       createdByName: createdBy.name,
@@ -148,7 +178,7 @@ export async function listExpenses(companyId: string, filters: ExpenseFilters = 
     .leftJoin(paidBy, eq(expenses.paidByUserId, paidBy.id))
     .leftJoin(createdBy, eq(expenses.createdByUserId, createdBy.id))
     .leftJoin(submittedBy, eq(expenses.submittedByUserId, submittedBy.id))
-    .leftJoin(clients, eq(expenses.clientId, clients.id))
+    .leftJoin(clients, and(eq(expenses.clientId, clients.id), eq(clients.companyId, companyId)))
     .where(and(...conditions))
     .orderBy(
       ...expenseListOrderBy(filters.sort, {
@@ -156,8 +186,9 @@ export async function listExpenses(companyId: string, filters: ExpenseFilters = 
         createdBy: sql`coalesce(${createdBy.name}, ${createdBy.email}, ${submittedBy.name}, ${submittedBy.email})`,
       }),
     );
+  const rows = page ? await query.limit(page.limit).offset(page.offset) : await query;
 
-  const labelsByExpense = await labelsForExpenses(rows.map((r) => r.id));
+  const labelsByExpense = await labelsForExpenses(companyId, rows.map((r) => r.id));
 
   return rows.map((r) => {
     const createdByDisplay =
@@ -168,17 +199,23 @@ export async function listExpenses(companyId: string, filters: ExpenseFilters = 
       null;
     return {
       id: r.id,
+      refNumber: r.refNumber,
       description: r.description,
       category: r.category,
       spentAt: r.spentAt,
       amountPence: r.amountPence,
       detectedCurrency: r.detectedCurrency,
       originalAmountMinor: r.originalAmountMinor,
+      vatRate: r.vatRate,
+      taxCode: r.taxCode,
+      vatPence: r.vatPence,
+      vatPenceSource: r.vatPenceSource,
       status: r.status,
       billable: r.billable,
       source: r.source,
       externalSenderEmail: r.externalSenderEmail,
       notes: r.notes,
+      noteSharedWithAccountant: r.noteSharedWithAccountant,
       labels: labelsByExpense.get(r.id) ?? [],
       createdAt: r.createdAt,
       paidByName: r.paidByName,
@@ -189,6 +226,26 @@ export async function listExpenses(companyId: string, filters: ExpenseFilters = 
       amountFormatted: formatExpenseAmount(r),
     };
   });
+}
+
+/** One page of the expenses list for the web, with the total across pages. */
+export async function listExpensePage(
+  companyId: string,
+  filters: ExpenseFilters & ListPaging,
+): Promise<Paged<Awaited<ReturnType<typeof listExpenses>>[number]>> {
+  const db = getDb();
+  return fetchPage(
+    filters,
+    async () =>
+      (
+        await db
+          .select({ n: count() })
+          .from(expenses)
+          .leftJoin(clients, and(eq(expenses.clientId, clients.id), eq(clients.companyId, companyId)))
+          .where(and(...expenseListConditions(companyId, filters)))
+      )[0]?.n ?? 0,
+    (window) => listExpenses(companyId, filters, window),
+  );
 }
 
 export async function getExpenseDetail(
@@ -207,7 +264,7 @@ export async function getExpenseDetail(
     })
     .from(expenses)
     .leftJoin(users, eq(expenses.paidByUserId, users.id))
-    .leftJoin(clients, eq(expenses.clientId, clients.id))
+    .leftJoin(clients, and(eq(expenses.clientId, clients.id), eq(clients.companyId, expenses.companyId)))
     .leftJoin(submitter, eq(expenses.submittedByUserId, submitter.id))
     .where(
       and(
@@ -223,7 +280,12 @@ export async function getExpenseDetail(
   const receipts = await db
     .select()
     .from(expenseReceipts)
-    .where(eq(expenseReceipts.expenseId, id))
+    .where(
+      and(
+        eq(expenseReceipts.expenseId, id),
+        rowOfCompany(expenseReceipts.expenseId, expenses, companyId),
+      ),
+    )
     .orderBy(desc(expenseReceipts.uploadedAt));
 
   const e = rows[0].expense;
@@ -300,4 +362,79 @@ export async function getEmailExpensesFingerprint(companyId: string): Promise<st
     .from(expenses)
     .where(and(eq(expenses.companyId, companyId), eq(expenses.source, "email")));
   return `${row?.total ?? 0}:${row?.latest ?? ""}`;
+}
+
+/** An expense with its receipt fingerprints, one row per receipt grouped back up. */
+function groupReceiptRows(
+  rows: (Omit<DuplicateCandidate, "receiptHashes"> & { receiptHash: string | null })[],
+): DuplicateCandidate[] {
+  const byId = new Map<string, DuplicateCandidate>();
+  for (const { receiptHash, ...row } of rows) {
+    const entry = byId.get(row.id) ?? { ...row, receiptHashes: [] };
+    if (receiptHash) entry.receiptHashes.push(receiptHash);
+    byId.set(row.id, entry);
+  }
+  return [...byId.values()];
+}
+
+/**
+ * Emailed expenses still pending review, among `expenseIds`, that look like
+ * another expense in the company: the same receipt file, or the same amount
+ * on the same day. Worked out on read, so it follows edits and deletes.
+ */
+export async function findPossibleDuplicates(
+  companyId: string,
+  expenseIds: string[],
+): Promise<Map<string, PossibleDuplicate[]>> {
+  if (!expenseIds.length) return new Map();
+  const db = getDb();
+  const columns = {
+    id: expenses.id,
+    description: expenses.description,
+    spentAt: expenses.spentAt,
+    amountPence: expenses.amountPence,
+    detectedCurrency: expenses.detectedCurrency,
+    originalAmountMinor: expenses.originalAmountMinor,
+    createdAt: expenses.createdAt,
+    receiptHash: expenseReceipts.contentSha256,
+  };
+
+  const targets = groupReceiptRows(
+    await db
+      .select(columns)
+      .from(expenses)
+      .leftJoin(expenseReceipts, eq(expenseReceipts.expenseId, expenses.id))
+      .where(
+        and(
+          eq(expenses.companyId, companyId),
+          inArray(expenses.id, expenseIds),
+          eq(expenses.source, "email"),
+          eq(expenses.status, "pending"),
+        ),
+      ),
+  );
+  const dates = [...new Set(targets.flatMap((t) => (t.spentAt ? [t.spentAt] : [])))];
+  const hashes = [...new Set(targets.flatMap((t) => t.receiptHashes))];
+  if (!dates.length && !hashes.length) return new Map();
+
+  // Any expense on the same day, or holding the same receipt; matched exactly below.
+  const sameDayOrReceipt = or(
+    dates.length ? inArray(expenses.spentAt, dates) : undefined,
+    hashes.length
+      ? sql`exists (
+          select 1 from ${expenseReceipts}
+          where ${expenseReceipts.expenseId} = ${expenses.id}
+            and ${inArray(expenseReceipts.contentSha256, hashes)}
+        )`
+      : undefined,
+  );
+  const candidates = groupReceiptRows(
+    await db
+      .select(columns)
+      .from(expenses)
+      .leftJoin(expenseReceipts, eq(expenseReceipts.expenseId, expenses.id))
+      .where(and(eq(expenses.companyId, companyId), sameDayOrReceipt)),
+  );
+
+  return matchDuplicates(targets, candidates);
 }

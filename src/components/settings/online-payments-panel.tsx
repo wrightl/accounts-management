@@ -1,5 +1,6 @@
 "use client";
 
+import { CreditCard, ExternalLink } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import {
@@ -10,6 +11,8 @@ import { Button, buttonClasses } from "@/components/ui/button";
 import { useAlert } from "@/components/ui/alert-dialog";
 import { FieldError } from "@/components/ui/form";
 import type { OnlinePaymentsStatus } from "@/lib/payments/online-status";
+import { Callout } from "@/components/ui/callout";
+import { Card } from "@/components/ui/card";
 
 const STATUS_COPY: Record<OnlinePaymentsStatus, { title: string; body: string }> = {
   not_connected: {
@@ -77,14 +80,14 @@ export function OnlinePaymentsPanel({
 
   if (!configured) {
     return (
-      <p className="rounded-xl bg-wash px-4 py-3 text-sm text-muted">
+      <Callout>
         Online payments aren&apos;t available on this installation yet.
-      </p>
+      </Callout>
     );
   }
 
   return (
-    <div className="max-w-2xl space-y-4 rounded-2xl border border-border bg-surface p-6">
+    <Card className="max-w-2xl space-y-4">
       <div>
         <h2 className="font-display text-lg font-semibold">{copy.title}</h2>
         <p className="mt-1 text-sm text-muted">{copy.body}</p>
@@ -97,11 +100,13 @@ export function OnlinePaymentsPanel({
       <div className="flex flex-wrap gap-2">
         {status === "not_connected" ? (
           <Button type="button" disabled={pending} onClick={connect}>
+            <CreditCard className="h-4 w-4" />
             {pending ? "Opening Stripe…" : "Connect Stripe"}
           </Button>
         ) : null}
         {status === "pending" ? (
           <Button type="button" disabled={pending} onClick={connect}>
+            <CreditCard className="h-4 w-4" />
             {pending ? "Opening Stripe…" : "Continue setup"}
           </Button>
         ) : null}
@@ -113,6 +118,7 @@ export function OnlinePaymentsPanel({
             className={buttonClasses("secondary")}
           >
             Open Stripe dashboard
+            <ExternalLink className="h-4 w-4" />
           </a>
         ) : null}
         {status !== "not_connected" ? (
@@ -122,6 +128,6 @@ export function OnlinePaymentsPanel({
         ) : null}
       </div>
       <FieldError>{error}</FieldError>
-    </div>
+    </Card>
   );
 }

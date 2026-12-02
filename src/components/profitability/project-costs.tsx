@@ -1,3 +1,4 @@
+import { Plus } from "lucide-react";
 import Link from "next/link";
 import { buttonClasses } from "@/components/ui/button";
 import { Card, CardTitle, CardValue } from "@/components/ui/card";
@@ -33,7 +34,7 @@ export function MarginCards({
       </Card>
       <Card>
         <CardTitle>Margin</CardTitle>
-        <CardValue className={margin.marginPence < 0 ? "text-red-700 dark:text-red-400" : undefined}>
+        <CardValue className={margin.marginPence < 0 ? "text-destructive" : undefined}>
           {formatGBP(margin.marginPence)}
         </CardValue>
         <p className="mt-2 text-xs text-muted">{marginLabel(margin)} of revenue</p>
@@ -67,6 +68,7 @@ export function ProjectExpenses({
         <h2 className="font-display text-lg font-semibold">Costs</h2>
         {canWrite ? (
           <Link href={addHref} className={buttonClasses("secondary")}>
+            <Plus className="h-4 w-4" />
             Add a cost
           </Link>
         ) : null}

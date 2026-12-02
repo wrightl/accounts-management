@@ -1,4 +1,6 @@
 import "server-only";
+import { expenseTax } from "@/lib/expenses/tax";
+import { ExpenseVatError, resolveExpenseVat } from "@/lib/expenses/vat-amount";
 import { getDb } from "@/db";
 import { expenses } from "@/db/schema";
 import { refreshExpenseBankSuggestion } from "@/lib/bank/expense-match";
@@ -18,7 +20,6 @@ import {
 import { periodLockError } from "@/lib/period-lock";
 import { checkPayerInCompany } from "@/lib/expenses/payer";
 import { getOrCreateCompanySettings } from "@/lib/settings/queries";
-import { parseVatRate, resolveLineVatRate, vatFromInclusiveGross } from "@/lib/vat";
 import type { ActionResult } from "@/actions/result";
 
 /**
@@ -32,7 +33,7 @@ import type { ActionResult } from "@/actions/result";
 export async function createExpenseRecord(
   ctx: ReviewContext,
   input: ExpenseParsed,
-  opts: { pending?: boolean } = {},
+  opts: { pending?: boolean; clientRequestId?: string | null } = {},
 ): Promise<ActionResult> {
   const { companyId, localUserId } = ctx;
   if (input.foreignCurrency && !isAllowedExpenseCurrency(input.foreignCurrency)) {
@@ -83,11 +84,20 @@ export async function createExpenseRecord(
   const project = await resolveExpenseProject(companyId, data);
   if (!project.ok) return project;
 
-  // Mileage is always 0% VAT; otherwise use posted rate when registered.
-  const vatRate = data.useMileage
-    ? 0
-    : resolveLineVatRate(company, parseVatRate(data.vatRate));
-  const vatPence = vatFromInclusiveGross(amountPence, vatRate);
+  // Mileage is outside the scope of VAT; otherwise use the posted code or rate when registered.
+  const tax = expenseTax(company, data);
+  let vat;
+  try {
+    vat = resolveExpenseVat({
+      amountPence,
+      vatRate: tax.vatRate,
+      currency: data.foreignCurrency,
+      posted: data,
+    });
+  } catch (e) {
+    if (e instanceof ExpenseVatError) return { ok: false, error: e.message, fieldErrors: { vatPounds: e.message } };
+    throw e;
+  }
 
   const [row] = await getDb()
     .insert(expenses)
@@ -97,8 +107,9 @@ export async function createExpenseRecord(
       category: data.category || null,
       spentAt: data.spentAt || null,
       amountPence,
-      vatRate,
-      vatPence,
+      ...tax,
+      ...vat,
+      ...(vat.vatPenceSource === "receipt" ? { receiptVatPence: vat.vatPence } : {}),
       status: normalized.status,
       billable: data.billable,
       clientId: project.clientId,
@@ -106,10 +117,13 @@ export async function createExpenseRecord(
       paidByUserId: normalized.paidByUserId,
       mileageMiles,
       mileageRatePence,
+      coversFrom: data.coversFrom ?? null,
+      coversTo: data.coversTo ?? null,
       detectedCurrency: data.foreignCurrency,
       originalAmountMinor: data.originalAmountMinor,
       createdByUserId: localUserId,
       submittedByUserId: opts.pending ? localUserId : null,
+      clientRequestId: opts.clientRequestId ?? null,
     })
     .returning({ id: expenses.id });
 

@@ -1,30 +1,47 @@
-import Link from "next/link";
 import { InvoiceImportStart } from "@/components/invoices/invoice-import-start";
+import { InvoiceImportList } from "@/components/invoices/invoice-import-list";
 import { InvoicePdfImport } from "@/components/invoices/invoice-pdf-import";
-import { buttonClasses } from "@/components/ui/button";
-import { aiGatewayConfigured } from "@/lib/ai/models";
 import { guardTenantPage } from "@/lib/auth";
+import { SetupStepBanner } from "@/components/data-onboarding/setup-step-banner";
+import { listImportBatchPage } from "@/lib/invoices/import/queries";
+import { ListPagination } from "@/components/ui/list-pagination";
+import { listPageHref, parseListPaging } from "@/lib/list-paging";
+import { PageHeader } from "@/components/ui/page-header";
 
 // Server Actions on this page stage and commit large files.
 export const maxDuration = 60;
 
-export default async function InvoiceImportPage() {
-  await guardTenantPage("accounts:write");
+export default async function InvoiceImportPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>;
+}) {
+  const { companyId, entityType } = await guardTenantPage("accounts:write");
+  const sp = await searchParams;
+  const { rows: batches, ...paging } = await listImportBatchPage(companyId, parseListPaging(sp));
   return (
-    <div className="max-w-3xl">
-      <div className="mb-6">
-        <Link href="/invoices" className={buttonClasses("ghost")}>
-          Back to invoices
-        </Link>
-      </div>
-      <h1 className="font-display text-2xl font-semibold">Import invoices</h1>
-      <p className="mt-1 text-muted">
-        Bring in invoices you issued before using Alfa, from a CSV exported by your old system or
-        spreadsheet. You&apos;ll review everything before it&apos;s saved, and clients aren&apos;t
-        contacted.
-      </p>
+    <div>
+      <SetupStepBanner stepId="invoices" entityType={entityType} from={sp.from} />
+      <PageHeader
+        backHref="/invoices"
+        backLabel="Invoices"
+        title="Import invoices"
+        description={
+          <>
+            Bring in invoices you issued before using Alfa, from a CSV exported by your old system or
+            spreadsheet, or from the invoice PDFs themselves. You&apos;ll review everything before
+            it&apos;s saved, and clients aren&apos;t contacted.
+          </>
+        }
+      />
+      {batches.length > 0 ? (
+        <>
+          <InvoiceImportList batches={batches} />
+          <ListPagination {...paging} href={(to) => listPageHref("/invoices/import", sp, to)} />
+        </>
+      ) : null}
       <InvoiceImportStart />
-      {aiGatewayConfigured() ? <InvoicePdfImport /> : null}
+      <InvoicePdfImport />
     </div>
   );
 }

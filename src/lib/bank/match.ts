@@ -34,6 +34,11 @@ export interface InvoiceMatchTarget extends ClientNameFields {
   issueDate?: string | null;
   /** An open imported invoice, which can be paid long after its due date. */
   oldDebt?: boolean;
+  /**
+   * Foreign-currency invoices: the sterling a receipt can be, ±10% around the
+   * balance at the day's rate. `balancePence` is then that expected sterling.
+   */
+  fxBand?: { minGbpPence: number; maxGbpPence: number };
 }
 
 export type MatchScoreBreakdown = {
@@ -156,13 +161,35 @@ export function pickBestMatch<T extends MatchCandidate>(
   return { candidate: best, breakdown: bestBreakdown };
 }
 
+/**
+ * How much more than the balance a bank receipt can be and still be linked to
+ * the invoice: 5% of the balance or £10, whichever is more. The extra is then
+ * owed back to the client as a refund due.
+ */
+export function overpaymentAllowancePence(balancePence: number): number {
+  return Math.max(1000, Math.round(balancePence * 0.05));
+}
+
+/** Whether a receipt of this size can be linked to an invoice with this balance. */
+export function canSettleInvoiceBalance(amountPence: number, balancePence: number): boolean {
+  return amountPence > 0 && amountPence <= balancePence + overpaymentAllowancePence(balancePence);
+}
+
+/** Whether a bank receipt could pay this invoice: see canSettleInvoiceBalance and `fxBand`. */
+export function receiptFitsInvoice(amountPence: number, invoice: InvoiceMatchTarget): boolean {
+  if (invoice.fxBand) {
+    return amountPence >= invoice.fxBand.minGbpPence && amountPence <= invoice.fxBand.maxGbpPence;
+  }
+  return canSettleInvoiceBalance(amountPence, invoice.balancePence);
+}
+
 /** Score a bank transaction against an unpaid invoice (invoice page lookup). */
 export function scoreBankTxForInvoice(
   tx: BankTxLike,
   invoice: InvoiceMatchTarget,
   referenceDate: string,
 ): MatchScoreBreakdown {
-  if (tx.amountPence <= 0 || tx.amountPence > invoice.balancePence) {
+  if (!receiptFitsInvoice(tx.amountPence, invoice)) {
     return {
       dateScore: 0,
       invoiceRefScore: 0,
@@ -196,8 +223,8 @@ export function scoreBankTxForInvoice(
     Math.round((invoiceRefScore / 100) * 50) +
     Math.round((cpScore / 100) * 40);
 
-  // Prefer exact balance match
-  if (tx.amountPence === invoice.balancePence) {
+  // Prefer exact balance match (a foreign invoice's sterling is never exact)
+  if (!invoice.fxBand && tx.amountPence === invoice.balancePence) {
     total += 15;
   }
 

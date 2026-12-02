@@ -1,5 +1,7 @@
 import "server-only";
-import { and, count, desc, eq, ne, sum } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, ne, or, sql, sum, type SQL } from "drizzle-orm";
+import { bankSearchPattern } from "@/lib/bank/list-params";
+import { parseRefSearch } from "@/lib/references";
 import { getDb } from "@/db";
 import { reimbursementInPack, type RecordScope } from "@/lib/accountant/record-scope";
 import {
@@ -8,7 +10,11 @@ import {
   reimbursements,
   users,
 } from "@/db/schema";
+import { rowOfCompany } from "@/lib/tenant-scope";
+import { type ListPaging, fetchPage } from "@/lib/list-paging";
 import { formatExpenseAmount, formatGBP } from "@/lib/money";
+import { sortExpr, sortRank, sortText } from "@/lib/sql-paging";
+import type { TableSort } from "@/lib/table-sort";
 import { findLocalUserId } from "@/lib/users";
 import type { SessionUser } from "@/lib/auth";
 
@@ -39,6 +45,7 @@ export async function listReimbursements(companyId: string, scope: RecordScope =
   const rows = await db
     .select({
       id: reimbursements.id,
+      refNumber: reimbursements.refNumber,
       status: reimbursements.status,
       totalPence: reimbursements.totalPence,
       reference: reimbursements.reference,
@@ -63,6 +70,97 @@ export async function listReimbursements(companyId: string, scope: RecordScope =
     ...r,
     totalFormatted: formatGBP(r.totalPence),
   }));
+}
+
+export type ReimbursementSortColumn =
+  | "payee"
+  | "status"
+  | "reference"
+  | "date"
+  | "created"
+  | "total";
+
+function reimbursementListOrderBy({ sort, dir }: TableSort<ReimbursementSortColumn>): SQL[] {
+  const by = sortExpr(dir);
+  const tiebreak = [desc(reimbursements.createdAt), desc(reimbursements.id)];
+  switch (sort) {
+    case "payee":
+      return [by(sortText(sql`coalesce(nullif(${users.name}, ''), ${users.email})`)), ...tiebreak];
+    case "status":
+      return [by(sortRank(reimbursements.status, ["pending", "paid"])), ...tiebreak];
+    case "reference":
+      return [by(sortText(reimbursements.reference)), ...tiebreak];
+    case "date":
+      return [by(reimbursements.reimbursementDate), ...tiebreak];
+    case "total":
+      return [by(reimbursements.totalPence), ...tiebreak];
+    case "created":
+      return dir === "asc"
+        ? [asc(reimbursements.createdAt), asc(reimbursements.id)]
+        : tiebreak;
+  }
+}
+
+/** One page of reimbursement runs, filtered by status and sorted in the database. */
+export async function listReimbursementPage(
+  companyId: string,
+  options: {
+    scope?: RecordScope;
+    status?: "pending" | "paid";
+    /** Matches the REIMB reference ("REIMB-0012" or "12"), the typed reference or the payee. */
+    q?: string;
+  } & TableSort<ReimbursementSortColumn> &
+    ListPaging,
+) {
+  const db = getDb();
+  const pattern = options.q ? bankSearchPattern(options.q) : null;
+  const refNumber = parseRefSearch(options.q ?? "", "REIMB");
+  const where = and(
+    eq(reimbursements.companyId, companyId),
+    options.scope === "pack" ? reimbursementInPack : undefined,
+    options.status ? eq(reimbursements.status, options.status) : undefined,
+    pattern
+      ? or(
+          ilike(reimbursements.reference, pattern),
+          ilike(users.name, pattern),
+          ilike(users.email, pattern),
+          refNumber === null ? undefined : eq(reimbursements.refNumber, refNumber),
+        )
+      : undefined,
+  );
+  // Users aren't tenant rows: someone can belong to several companies.
+  const payeeJoin = eq(reimbursements.payeeUserId, users.id);
+  const page = await fetchPage(
+    options,
+    async () =>
+      (
+        await db
+          .select({ n: count() })
+          .from(reimbursements)
+          .innerJoin(users, payeeJoin)
+          .where(where)
+      )[0]?.n ?? 0,
+    ({ limit, offset }) =>
+      db
+        .select({
+          id: reimbursements.id,
+          refNumber: reimbursements.refNumber,
+          status: reimbursements.status,
+          totalPence: reimbursements.totalPence,
+          reference: reimbursements.reference,
+          reimbursementDate: reimbursements.reimbursementDate,
+          createdAt: reimbursements.createdAt,
+          payeeName: users.name,
+          payeeEmail: users.email,
+        })
+        .from(reimbursements)
+        .innerJoin(users, payeeJoin)
+        .where(where)
+        .orderBy(...reimbursementListOrderBy(options))
+        .limit(limit)
+        .offset(offset),
+  );
+  return { ...page, rows: page.rows.map((r) => ({ ...r, totalFormatted: formatGBP(r.totalPence) })) };
 }
 
 export async function getReimbursementDetail(
@@ -95,8 +193,13 @@ export async function getReimbursementDetail(
       expense: expenses,
     })
     .from(reimbursementItems)
-    .innerJoin(expenses, eq(reimbursementItems.expenseId, expenses.id))
-    .where(eq(reimbursementItems.reimbursementId, id));
+    .innerJoin(expenses, and(eq(reimbursementItems.expenseId, expenses.id), eq(expenses.companyId, companyId)))
+    .where(
+      and(
+        eq(reimbursementItems.reimbursementId, id),
+        rowOfCompany(reimbursementItems.reimbursementId, reimbursements, companyId),
+      ),
+    );
 
   return {
     ...run,

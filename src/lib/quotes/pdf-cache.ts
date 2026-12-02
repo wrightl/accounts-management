@@ -6,7 +6,7 @@ import {
   getQuoteDetail,
   getQuoteVersionSnapshot,
 } from "@/lib/quotes/queries";
-import { renderQuotePdf } from "@/lib/quotes/pdf";
+import { renderCompanyQuotePdf } from "@/lib/pdf/templates/company-render";
 import { quotePdfFilename } from "@/lib/quotes/status";
 import { getCompanySettings } from "@/lib/settings/queries";
 import { getStorage } from "@/lib/storage";
@@ -17,7 +17,7 @@ async function renderFromSnapshot(
   number: string,
   version: number,
 ) {
-  const snapshot = await getQuoteVersionSnapshot(quoteId, version);
+  const snapshot = await getQuoteVersionSnapshot(companyId, quoteId, version);
   if (!snapshot) throw new Error("Quote version not found");
 
   const db = getDb();
@@ -39,16 +39,17 @@ async function renderFromSnapshot(
     // Fall through to render.
   }
 
-  const bytes = await renderQuotePdf({
+  const bytes = await renderCompanyQuotePdf(company, {
     quote: {
       number,
       version,
       issueDate: snapshot.issueDate,
       validUntil: snapshot.validUntil,
       notes: snapshot.notes,
-      netPence: snapshot.netPence,
-      vatPence: snapshot.vatPence,
-      grossPence: snapshot.grossPence,
+      currency: snapshot.currency,
+      netMinor: snapshot.netMinor,
+      vatMinor: snapshot.vatMinor,
+      grossMinor: snapshot.grossMinor,
     },
     client: {
       name: client.name,
@@ -62,7 +63,6 @@ async function renderFromSnapshot(
       unitPricePence: l.unitPricePence,
       discountPercent: l.discountPercent ?? 0,
     })),
-    company,
   });
 
   try {
@@ -106,16 +106,17 @@ export async function loadOrRenderQuotePdf(
   }
 
   const company = await getCompanySettings(companyId);
-  const bytes = await renderQuotePdf({
+  const bytes = await renderCompanyQuotePdf(company, {
     quote: {
       number: detail.quote.number,
       version: detail.quote.version,
       issueDate: detail.quote.issueDate,
       validUntil: detail.quote.validUntil,
       notes: detail.quote.notes,
-      netPence: detail.quote.netPence,
-      vatPence: detail.quote.vatPence,
-      grossPence: detail.quote.grossPence,
+      currency: detail.quote.currency,
+      netMinor: detail.quote.netMinor,
+      vatMinor: detail.quote.vatMinor,
+      grossMinor: detail.quote.grossMinor,
     },
     client: {
       name: detail.client.name,
@@ -129,7 +130,6 @@ export async function loadOrRenderQuotePdf(
       unitPricePence: l.unitPricePence,
       discountPercent: l.discountPercent ?? 0,
     })),
-    company,
   });
 
   try {

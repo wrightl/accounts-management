@@ -1,12 +1,18 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../../core/constants/app_constants.dart';
+import 'hmrc_device_details.dart';
 
 class ApiClient {
   static Future<String?> Function()? sessionTokenProvider;
 
+  /// Answers every request without a network, for the store screenshots
+  /// (`integration_test/store_screenshots_test.dart`). Null in the app.
+  static HttpClientAdapter? adapterOverride;
+
   late final Dio _dio;
   final FlutterSecureStorage _storage;
+  late final HmrcDeviceDetails _deviceDetails = HmrcDeviceDetails(_storage);
   
   ApiClient({FlutterSecureStorage? storage}) 
       : _storage = storage ?? const FlutterSecureStorage() {
@@ -21,7 +27,8 @@ class ApiClient {
         },
       ),
     );
-    
+    if (adapterOverride != null) _dio.httpClientAdapter = adapterOverride!;
+
     _dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
@@ -31,6 +38,14 @@ class ApiClient {
               : await _storage.read(key: AppConstants.keyAuthToken);
           if (token != null && token.isNotEmpty) {
             options.headers['Authorization'] = 'Bearer $token';
+          }
+          // Device details for HMRC's fraud prevention headers, used only
+          // when the request ends in a call to HMRC.
+          try {
+            final device = await _deviceDetails.headerValue();
+            if (device != null) options.headers[HmrcDeviceDetails.headerName] = device;
+          } catch (_) {
+            // Never block a request on these details.
           }
           return handler.next(options);
         },
@@ -56,6 +71,14 @@ class ApiClient {
     );
   }
   
+  /// A file the server streams back, e.g. a receipt, as raw bytes.
+  Future<Response<List<int>>> getBytes(String path) {
+    return _dio.get<List<int>>(
+      path,
+      options: Options(responseType: ResponseType.bytes),
+    );
+  }
+
   Future<Response> post(
     String path, {
     dynamic data,

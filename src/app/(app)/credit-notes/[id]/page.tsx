@@ -11,16 +11,17 @@ import { CreditNoteActions } from "@/components/credit-notes/credit-note-actions
 import { CreditNoteStatusBadge } from "@/components/credit-notes/credit-note-status-badge";
 import { Card, CardTitle, CardValue } from "@/components/ui/card";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
-import { buttonClasses } from "@/components/ui/button";
 import {
   formatDiscountPercent,
-  formatGBP,
+  formatMoney,
   formatQuantity,
   hasLineDiscount,
   lineNetPence,
 } from "@/lib/money";
 import { clientDisplayName } from "@/lib/clients/display";
+import { describeDocumentRate, isForeignDocumentCurrency } from "@/lib/currency";
 import { DisplayDate } from "@/components/date-format-provider";
+import { PageHeader } from "@/components/ui/page-header";
 
 export default async function CreditNoteDetailPage({
   params,
@@ -37,26 +38,21 @@ export default async function CreditNoteDetailPage({
   const { creditNote, invoice, client, lines } = detail;
 
   const invoiceDetail = await getInvoiceDetail(companyId, invoice.id);
-  const refundablePence =
-    creditNote.status === "issued" && creditNote.refundedPence === 0
-      ? Math.min(invoiceDetail?.refundDuePence ?? 0, creditNote.grossPence)
+  // In the invoice's currency.
+  const refundableMinor =
+    creditNote.status === "issued" && creditNote.refundedMinor === 0
+      ? Math.min(invoiceDetail?.refundDueMinor ?? 0, creditNote.grossMinor)
       : 0;
 
   return (
     <div>
-      <div className="mb-6">
-        <Link href="/credit-notes" className={buttonClasses("ghost")}>
-          ← Credit notes
-        </Link>
-      </div>
-
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="font-display text-2xl font-semibold">{creditNote.number}</h1>
-            <CreditNoteStatusBadge status={creditNote.status} />
-          </div>
-          <p className="mt-1 text-muted">
+      <PageHeader
+        backHref="/credit-notes"
+        backLabel="Credit notes"
+        title={creditNote.number}
+        titleAddon={<CreditNoteStatusBadge status={creditNote.status} />}
+        description={
+          <>
             {scope === "all" ? (
               <Link href={`/clients/${client.id}`} className="text-foreground hover:underline">
                 {clientDisplayName(client)}
@@ -71,24 +67,35 @@ export default async function CreditNoteDetailPage({
             {creditNote.sentAt
               ? <> · Sent <DisplayDate value={creditNote.sentAt} /></>
               : null}
-          </p>
-          <div className="mt-3">
-            <CreditNoteActions
-              creditNoteId={creditNote.id}
-              canWrite={canWrite}
-              canSend={creditNote.status === "issued"}
-              sent={creditNote.sentAt != null}
-              canVoid={canVoidCreditNote(creditNote)}
-              refundablePence={refundablePence}
-              today={todayIsoDate()}
-            />
-          </div>
-        </div>
-        <Card className="min-w-[160px]">
+          </>
+        }
+      />
+
+      <div className="mt-4 flex flex-wrap items-start gap-2">
+        <CreditNoteActions
+          creditNoteId={creditNote.id}
+          canWrite={canWrite}
+          canSend={creditNote.status === "issued"}
+          sent={creditNote.sentAt != null}
+          canVoid={canVoidCreditNote(creditNote)}
+          refundableMinor={refundableMinor}
+          currency={creditNote.currency}
+          today={todayIsoDate()}
+        />
+      </div>
+
+      <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Card>
           <CardTitle>Total credited</CardTitle>
           <CardValue>{creditNote.grossFormatted}</CardValue>
         </Card>
       </div>
+      {isForeignDocumentCurrency(creditNote.currency) ? (
+        <p className="mt-2 text-sm text-muted">
+          {creditNote.grossSterlingFormatted} in your books, at the invoice&apos;s rate of{" "}
+          {describeDocumentRate(creditNote)}.
+        </p>
+      ) : null}
 
       <div className="mt-6">
         <h2 className="mb-2 font-display text-lg font-semibold">Reason</h2>
@@ -114,19 +121,19 @@ export default async function CreditNoteDetailPage({
               <TR key={line.id}>
                 <TD>{line.description}</TD>
                 <TD className="text-right">{formatQuantity(line.quantity)}</TD>
-                <TD className="text-right">{formatGBP(line.unitPricePence)}</TD>
+                <TD className="text-right">{formatMoney(line.unitPricePence, creditNote.currency)}</TD>
                 {hasLineDiscount(lines) ? (
                   <TD className="text-right">
                     {formatDiscountPercent(line.discountPercent)}
                   </TD>
                 ) : null}
-                <TD className="text-right">{formatGBP(lineNetPence(line))}</TD>
+                <TD className="text-right">{formatMoney(lineNetPence(line), creditNote.currency)}</TD>
               </TR>
             ))}
           </TBody>
         </Table>
         <div className="mt-3 space-y-1 text-right text-sm text-muted">
-          {creditNote.vatPence > 0 ? (
+          {creditNote.vatMinor > 0 ? (
             <>
               <p>Net {creditNote.netFormatted}</p>
               <p>VAT {creditNote.vatFormatted}</p>
@@ -135,7 +142,7 @@ export default async function CreditNoteDetailPage({
         </div>
       </div>
 
-      {creditNote.refundedPence > 0 ? (
+      {creditNote.refundedMinor > 0 ? (
         <div className="mt-8">
           <h2 className="mb-2 font-display text-lg font-semibold">Refund</h2>
           <p className="text-sm text-muted">
@@ -143,9 +150,9 @@ export default async function CreditNoteDetailPage({
             {creditNote.refundReference ? ` · Ref ${creditNote.refundReference}` : null}
           </p>
         </div>
-      ) : refundablePence > 0 ? (
+      ) : refundableMinor > 0 ? (
         <p className="mt-8 text-sm text-muted">
-          {formatGBP(refundablePence)} is owed back to the client because{" "}
+          {formatMoney(refundableMinor, creditNote.currency)} is owed back to the client because{" "}
           {invoice.number} had already been paid. Record the refund once you&apos;ve
           paid it.
         </p>

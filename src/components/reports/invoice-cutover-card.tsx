@@ -14,6 +14,7 @@ import { FieldError, Input, Label } from "@/components/ui/form";
 import { preventResetSubmit } from "@/components/ui/prevent-reset-submit";
 import { useFieldErrors } from "@/components/ui/use-field-errors";
 import { formatGBP } from "@/lib/money";
+import { cardClasses } from "@/components/ui/card";
 
 type Preview = Extract<InvoiceCutoverPreview, { ok: true }> & { cutover: string };
 
@@ -25,11 +26,14 @@ export function InvoiceCutoverCard({
   cutover,
   maxDate,
   canEdit,
+  vatRegistered,
 }: {
   cutover: string | null;
   /** Latest date allowed (today). */
   maxDate: string;
   canEdit: boolean;
+  /** Without registration there's no VAT to move. */
+  vatRegistered: boolean;
 }) {
   const router = useRouter();
   const { fieldErrors, error, clearAll, clearField, applyActionResult } = useFieldErrors();
@@ -62,7 +66,7 @@ export function InvoiceCutoverCard({
   }
 
   return (
-    <section className="mt-6 rounded-2xl border border-border bg-surface p-5">
+    <section className={cardClasses("mt-6")}>
       <div className="flex items-start gap-3">
         <History className="mt-0.5 h-5 w-5 shrink-0 text-muted" aria-hidden />
         <div className="min-w-0 flex-1">
@@ -75,8 +79,8 @@ export function InvoiceCutoverCard({
           </h2>
           <p className="mt-1 text-sm text-muted">
             Imported invoices dated before this date are kept for reference and
-            stay in what clients owe you, but are left out of P&amp;L, VAT and
-            reserves. Invoices created in Alfa always count.
+            stay in what clients owe you, but are left out of P&amp;L,{" "}
+            {vatRegistered ? "VAT and " : ""}reserves. Invoices created in Alfa always count.
           </p>
 
           {canEdit ? (
@@ -115,7 +119,9 @@ export function InvoiceCutoverCard({
                 <li>{preview.impact.invoicesBroughtForward} invoices leave the accounts</li>
                 <li>{preview.impact.invoicesCounted} invoices join the accounts</li>
                 <li>Income changes by {signedGBP(preview.impact.incomeChangePence)}</li>
-                <li>VAT changes by {signedGBP(preview.impact.vatChangePence)}</li>
+                {vatRegistered ? (
+                  <li>VAT changes by {signedGBP(preview.impact.vatChangePence)}</li>
+                ) : null}
                 <li>{preview.impact.activityChanged} payments, credit notes and refunds change</li>
               </ul>
               {preview.warnings.length > 0 ? (

@@ -1,5 +1,6 @@
 "use client";
 
+import { Plus } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -33,13 +34,14 @@ export function CreateReimbursementButton({
   return (
     <>
       <Button type="button" onClick={() => setOpen(true)}>
-        New reimbursement run
+        <Plus className="h-4 w-4" />
+        Create reimbursement run
       </Button>
 
       <Dialog
         open={open}
         onClose={() => setOpen(false)}
-        title="New reimbursement run"
+        title="Create reimbursement run"
         className="max-w-xl"
       >
         <CreateReimbursementForm

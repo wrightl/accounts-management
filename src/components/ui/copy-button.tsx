@@ -1,10 +1,20 @@
 "use client";
 
 import { useState } from "react";
+import { Check, Copy } from "lucide-react";
 import { buttonClasses } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 /** Copies `value` to the clipboard and briefly confirms. */
-export function CopyButton({ value }: { value: string }) {
+export function CopyButton({
+  value,
+  label = "Copy",
+  className,
+}: {
+  value: string;
+  label?: string;
+  className?: string;
+}) {
   const [copied, setCopied] = useState(false);
 
   async function onCopy() {
@@ -21,9 +31,11 @@ export function CopyButton({ value }: { value: string }) {
     <button
       type="button"
       onClick={onCopy}
-      className={buttonClasses("secondary", "text-xs shrink-0")}
+      aria-label={label}
+      className={cn(buttonClasses("ghost", "text-xs shrink-0"), className)}
     >
-      {copied ? "Copied" : "Copy"}
+      {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+      {copied ? "Copied" : label}
     </button>
   );
 }

@@ -4,7 +4,10 @@ import type {
   ImportDateFormat,
   ImportField,
 } from "@/lib/invoices/import/fields";
+import { isDocumentCurrency, STERLING } from "@/lib/currency";
 import { invoiceTotals, lineNetPence, poundsToPence } from "@/lib/money";
+import { sourceTaxCode } from "@/lib/imports/sources";
+import type { TaxCode } from "@/lib/tax-codes";
 
 export const MAX_IMPORT_ROWS = 20_000;
 export const MAX_IMPORT_INVOICES = 5_000;
@@ -15,6 +18,8 @@ export interface ParsedLine {
   unitPricePence: number;
   vatRate: number;
   discountPercent: number;
+  /** From the source's VAT code column, when it names one Alfa knows. */
+  taxCode?: TaxCode;
 }
 
 export interface ParsedClient {
@@ -25,9 +30,17 @@ export interface ParsedClient {
   address: string | null;
 }
 
+/**
+ * An invoice read from a file. Its amounts (the `*Pence` fields, kept under
+ * those names for drafts already saved) are minor units of `currency`; the
+ * sterling book values are worked out when it's saved, at the Bank of England
+ * rate on its issue date.
+ */
 export interface ParsedInvoice {
   /** As written in the source, trimmed. Null when the source had none. */
   number: string | null;
+  /** ISO 4217 code. Missing on drafts saved before imports took other currencies: GBP. */
+  currency?: string;
   client: ParsedClient;
   issueDate: string;
   dueDate: string | null;
@@ -174,8 +187,14 @@ type Row = {
   get: (field: ImportField) => string;
 };
 
+/** The currency an invoice is in: GBP unless the source names another. */
+export function parsedCurrency(invoice: Pick<ParsedInvoice, "currency">): string {
+  return invoice.currency?.trim().toUpperCase() || STERLING;
+}
+
 function buildDraft(
   rows: Row[],
+  currency: string,
   options: { dateFormat: ImportDateFormat; paymentTermsDays: number },
 ): ParsedDraft {
   const errors: string[] = [];
@@ -219,6 +238,7 @@ function buildDraft(
       ["clientName", "client"],
       ["clientEmail", "client email"],
       ["status", "status"],
+      ["currency", "currency"],
     ] as const) {
       if (row.get(field).trim() !== get(field).trim()) {
         errors.push(`Rows for this invoice disagree on ${label} (row ${row.number})`);
@@ -263,7 +283,9 @@ function buildDraft(
     const discount = num("discount", "Discount") ?? 0;
     const explicitNet = amount("lineNet", "Line net");
     const explicitVat = amount("lineVat", "Line VAT");
-    const explicitRate = num("vatRate", "VAT rate");
+    const sourceCode = sourceTaxCode(row.get("taxCode"));
+    // A VAT code such as "20% (VAT on Income)" gives the rate when no column does.
+    const explicitRate = num("vatRate", "VAT rate") ?? (explicitVat == null ? (sourceCode?.rate ?? null) : null);
 
     const shaped = { quantity, unitPricePence: unitPrice ?? 0, discountPercent: discount };
     let net =
@@ -300,6 +322,7 @@ function buildDraft(
       unitPricePence: keepShape ? (unitPrice as number) : net,
       vatRate: rate,
       discountPercent: keepShape ? discount : 0,
+      ...(sourceCode ? { taxCode: sourceCode.code } : {}),
     });
     lineNets.push(net);
     lineVats.push(vat);
@@ -367,6 +390,7 @@ function buildDraft(
   return {
     invoice: {
       number,
+      currency,
       client,
       issueDate: issueDate ?? "",
       dueDate,
@@ -388,6 +412,9 @@ function buildDraft(
 /** Checks for an invoice that was read from a PDF or edited by hand. */
 export function validateParsedInvoice(invoice: ParsedInvoice): string[] {
   const errors: string[] = [];
+  if (!isDocumentCurrency(parsedCurrency(invoice))) {
+    errors.push(`In ${parsedCurrency(invoice)}: Alfa can't hold invoices in ${parsedCurrency(invoice)}`);
+  }
   const amounts = [invoice.netPence, invoice.vatPence, invoice.grossPence, invoice.amountPaidPence];
   if (amounts.some((a) => !Number.isFinite(a))) errors.push("An amount isn't a number");
   if (!invoice.client.name && !invoice.client.companyName && !invoice.client.email) {
@@ -426,6 +453,28 @@ export function validateParsedInvoice(invoice: ParsedInvoice): string[] {
     errors.push("The lines don't add up to the invoice's net total");
   }
   return errors;
+}
+
+export const UNREGISTERED_VAT_LINE = "VAT shown on the original invoice (not VAT registered)";
+
+/**
+ * An invoice as a company that isn't VAT registered records it: no VAT, so the whole
+ * total is income. Any VAT the source showed becomes its own line, keeping the lines
+ * adding up to the net total and leaving the change visible.
+ */
+export function withoutVat(invoice: ParsedInvoice): ParsedInvoice {
+  if (invoice.vatPence === 0 && invoice.lines.every((l) => l.vatRate === 0)) return invoice;
+  const lines = invoice.lines.map(({ taxCode: _code, ...l }) => ({ ...l, vatRate: 0 }));
+  if (invoice.vatPence !== 0) {
+    lines.push({
+      description: UNREGISTERED_VAT_LINE,
+      quantity: 1,
+      unitPricePence: invoice.vatPence,
+      vatRate: 0,
+      discountPercent: 0,
+    });
+  }
+  return { ...invoice, netPence: invoice.grossPence, vatPence: 0, lines };
 }
 
 /** Pure parse, grouping and per-invoice validation. Rows with the same number form one invoice. */
@@ -469,16 +518,16 @@ export function parseInvoiceImport(
       skipped.push({ rows: sourceRows, number, reason: skipReason });
       continue;
     }
-    const currency = first.get("currency").trim().toUpperCase();
-    if (currency && currency !== "GBP") {
+    const currency = first.get("currency").trim().toUpperCase() || STERLING;
+    if (!isDocumentCurrency(currency)) {
       skipped.push({
         rows: sourceRows,
         number,
-        reason: `In ${currency}: Alfa only holds invoices in GBP`,
+        reason: `In ${currency}: Alfa can't hold invoices in ${currency}`,
       });
       continue;
     }
-    drafts.push(buildDraft(rows, options));
+    drafts.push(buildDraft(rows, currency, options));
   }
 
   return { headers, rowCount: table.length - 1, drafts, skipped };

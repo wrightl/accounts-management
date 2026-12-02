@@ -20,6 +20,8 @@ import {
 } from "./nav-mobile-drawer";
 import { NavUserProfile } from "./nav-user-profile";
 import { NavNotificationsBell } from "@/components/notifications/nav-notifications-bell";
+import { calloutTones } from "@/components/ui/callout";
+import { DemoBanner } from "@/components/dashboard/demo-banner";
 
 function persistNavCollapsed(collapsed: boolean) {
   document.cookie = `${NAV_COLLAPSED_COOKIE}=${collapsed ? "1" : "0"}; Path=/; Max-Age=31536000; SameSite=Lax`;
@@ -43,6 +45,7 @@ export function DashboardShell({
   maintenanceBanner = null,
   suspendedReason = null,
   billingBanner = null,
+  demoBanner = null,
   children,
 }: {
   groups: NavGroup[];
@@ -63,6 +66,8 @@ export function DashboardShell({
   showPlatformLink?: boolean;
   maintenanceBanner?: string | null;
   suspendedReason?: string | null;
+  /** Set in a demo company; `canReset` shows the reset button to admins. */
+  demoBanner?: { canReset: boolean; expiresAt?: string | null; ownCompany?: boolean } | null;
   billingBanner?: {
     tone: "info" | "warn" | "danger";
     message: string;
@@ -85,7 +90,8 @@ export function DashboardShell({
   }
 
   return (
-    <div className="flex h-dvh overflow-hidden">
+    <div className="flex h-dvh overflow-clip">
+      {/* clip, not hidden: a hidden box can still be scrolled by anchor jumps, which shifts the whole shell. */}
       <a href="#main-content" className="skip-link">
         Skip to main content
       </a>
@@ -188,15 +194,16 @@ export function DashboardShell({
           onClick={() => setMobileOpen(true)}
           className="absolute left-4 top-4 z-10 bg-navy text-white shadow-sm hover:bg-navy/90"
         />
-        {(maintenanceBanner || suspendedReason || billingBanner) && (
+        {(maintenanceBanner || suspendedReason || billingBanner || demoBanner) && (
           <div className="shrink-0 space-y-0 border-b border-border">
+            {demoBanner ? <DemoBanner {...demoBanner} /> : null}
             {maintenanceBanner ? (
-              <div className="bg-amber-50 px-6 py-2 text-sm text-amber-950">
+              <div className={cn("px-6 py-2 text-sm text-foreground", calloutTones.warning)}>
                 {maintenanceBanner}
               </div>
             ) : null}
             {suspendedReason ? (
-              <div className="bg-red-50 px-6 py-2 text-sm text-red-900">
+              <div className={cn("px-6 py-2 text-sm text-foreground", calloutTones.danger)}>
                 {suspendedReason}
               </div>
             ) : null}
@@ -204,10 +211,8 @@ export function DashboardShell({
               <div
                 data-billing-banner
                 className={cn(
-                  "flex flex-wrap items-center justify-between gap-2 px-6 py-2 text-sm",
-                  billingBanner.tone === "danger" && "bg-red-50 text-red-900",
-                  billingBanner.tone === "warn" && "bg-amber-50 text-amber-950",
-                  billingBanner.tone === "info" && "bg-sky-50 text-sky-950",
+                  "flex flex-wrap items-center justify-between gap-2 px-6 py-2 text-sm text-foreground",
+                  calloutTones[billingBanner.tone === "warn" ? "warning" : billingBanner.tone],
                 )}
               >
                 <span>{billingBanner.message}</span>

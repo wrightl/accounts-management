@@ -1,3 +1,5 @@
+import type { Metadata } from "next";
+import { Download } from "lucide-react";
 import { notFound } from "next/navigation";
 import { markPublicQuoteViewed } from "@/actions/public-quotes";
 import { PublicQuoteActions } from "@/components/quotes/public-quote-actions";
@@ -7,7 +9,7 @@ import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { clientDisplayName } from "@/lib/clients/display";
 import {
   formatDiscountPercent,
-  formatGBP,
+  formatMoney,
   formatQuantity,
   hasLineDiscount,
   lineNetPence,
@@ -17,6 +19,11 @@ import { quoteStatusLabel, type QuoteStatus } from "@/lib/quotes/status";
 import { todayIsoDate } from "@/lib/invoices/status";
 import { canTransitionQuote } from "@/lib/quotes/transitions";
 import { resolveMilestoneAmountPence } from "@/lib/orders/invoice-from-order";
+
+export const metadata: Metadata = {
+  title: "Quote",
+  robots: { index: false, follow: false },
+};
 
 export default async function PublicQuotePage({
   params,
@@ -50,8 +57,9 @@ export default async function PublicQuotePage({
     detail.quote.depositOnAccept && firstMilestone
       ? {
           label: firstMilestone.label,
-          amountFormatted: formatGBP(
-            resolveMilestoneAmountPence(firstMilestone, detail.quote.grossPence),
+          amountFormatted: formatMoney(
+            resolveMilestoneAmountPence(firstMilestone, detail.quote.grossMinor),
+            detail.quote.currency,
           ),
           byCard: company.onlinePayments === "enabled",
         }
@@ -102,7 +110,7 @@ export default async function PublicQuotePage({
             <TR key={l.id}>
               <TD>{l.description}</TD>
               <TD className="text-right">{formatQuantity(l.quantity)}</TD>
-              <TD className="text-right">{formatGBP(l.unitPricePence)}</TD>
+              <TD className="text-right">{formatMoney(l.unitPricePence, detail.quote.currency)}</TD>
               {hasLineDiscount(detail.lines) ? (
                 <TD className="text-right">
                   {formatDiscountPercent(l.discountPercent)}
@@ -112,7 +120,7 @@ export default async function PublicQuotePage({
                 <TD className="text-right">{l.vatRate}%</TD>
               ) : null}
               <TD className="text-right">
-                {formatGBP(lineNetPence(l))}
+                {formatMoney(lineNetPence(l), detail.quote.currency)}
               </TD>
             </TR>
           ))}
@@ -120,9 +128,9 @@ export default async function PublicQuotePage({
       </Table>
 
       <div className="mt-4 space-y-1 text-right text-sm">
-        <p className="text-muted">Net {formatGBP(detail.quote.netPence)}</p>
-        {detail.quote.vatPence > 0 ? (
-          <p className="text-muted">VAT {formatGBP(detail.quote.vatPence)}</p>
+        <p className="text-muted">Net {formatMoney(detail.quote.netMinor, detail.quote.currency)}</p>
+        {detail.quote.vatMinor > 0 ? (
+          <p className="text-muted">VAT {formatMoney(detail.quote.vatMinor, detail.quote.currency)}</p>
         ) : null}
         <p className="font-display text-lg font-semibold">
           Total {detail.quote.grossFormatted}
@@ -141,8 +149,9 @@ export default async function PublicQuotePage({
       <div className="mt-8 flex flex-wrap items-center gap-3">
         <a
           href={`/q/${encodeURIComponent(token)}/pdf`}
-          className={buttonClasses("secondary")}
+          className={buttonClasses("ghost")}
         >
+          <Download className="h-4 w-4" />
           Download PDF
         </a>
       </div>

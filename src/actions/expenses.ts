@@ -1,9 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { capturedExpenseTax, expenseTax } from "@/lib/expenses/tax";
+import { ExpenseVatError, resolveExpenseVat } from "@/lib/expenses/vat-amount";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { expenseReceipts, expenses, reimbursementItems } from "@/db/schema";
+import { expenseReceipts, expenses, reimbursementItems, reimbursements } from "@/db/schema";
+import { rowOfCompany } from "@/lib/tenant-scope";
 import { writeAudit } from "@/lib/audit";
 import { mutate, mutateWide } from "@/lib/mutate";
 import { getStorage } from "@/lib/storage";
@@ -26,16 +29,14 @@ import { FORM_FIELD_ERROR_SUMMARY } from "@/lib/validation/field-errors";
 import { getEmailExpensesFingerprint, listFounders } from "@/lib/expenses/queries";
 import { requireActionPermission } from "@/lib/auth";
 import {
+  coverDatesError,
+  expenseCoverDatesSchema,
   expenseRawFromFormData,
   normalizeExpensePaymentFields,
   parseExpenseImportCsvFile,
   parseExpenseInput,
 } from "@/lib/expenses/schema";
-import {
-  parseVatRate,
-  resolveLineVatRate,
-  vatFromInclusiveGross,
-} from "@/lib/vat";
+import { parseVatRate } from "@/lib/vat";
 import type { ActionResult } from "@/actions/result";
 import { periodLockError } from "@/lib/period-lock";
 import { checkPeriodOpen, getBooksLockedThrough } from "@/lib/period-lock-queries";
@@ -216,7 +217,7 @@ export async function updateExpense(
         (existing.amountPence !== amountPence ||
           existing.spentAt !== (parsed.data.spentAt || null) ||
           existing.status !== status) &&
-        (await isExpenseLinkedToBank(id))
+        (await isExpenseLinkedToBank(companyId, id))
       ) {
         return { ok: false, error: LINKED_EXPENSE_EDIT_ERROR };
       }
@@ -243,10 +244,24 @@ export async function updateExpense(
         );
         if (locked) return { ok: false, error: locked };
       }
-      const vatRate = parsed.data.useMileage
-        ? 0
-        : resolveLineVatRate(company, parseVatRate(parsed.data.vatRate));
-      const vatPence = vatFromInclusiveGross(amountPence, vatRate);
+      const tax = expenseTax(company, parsed.data);
+      let vat;
+      try {
+        vat = resolveExpenseVat({
+          amountPence,
+          vatRate: tax.vatRate,
+          currency: parsed.data.foreignCurrency,
+          posted: parsed.data,
+          receiptVatPence: existing.receiptVatPence,
+          existing,
+        });
+      } catch (e) {
+        if (e instanceof ExpenseVatError) {
+          return { ok: false, error: e.message, fieldErrors: { vatPounds: e.message } };
+        }
+        throw e;
+      }
+      const vatPence = vat.vatPence;
 
       const project = await resolveExpenseProject(companyId, parsed.data);
       if (!project.ok) return project;
@@ -271,8 +286,9 @@ export async function updateExpense(
           category: parsed.data.category || null,
           spentAt: parsed.data.spentAt || null,
           amountPence,
-          vatRate,
-          vatPence,
+          ...tax,
+          ...vat,
+          ...(vat.vatPenceSource === "receipt" ? { receiptVatPence: vat.vatPence } : {}),
           status,
           billable: parsed.data.billable,
           clientId: project.clientId,
@@ -285,6 +301,9 @@ export async function updateExpense(
                 : existing.paidByUserId,
           mileageMiles,
           mileageRatePence,
+          // Left as they are when the caller didn't send them.
+          ...(parsed.data.coversFrom !== undefined ? { coversFrom: parsed.data.coversFrom } : {}),
+          ...(parsed.data.coversTo !== undefined ? { coversTo: parsed.data.coversTo } : {}),
           detectedCurrency: parsed.data.foreignCurrency,
           originalAmountMinor: parsed.data.originalAmountMinor,
         })
@@ -307,6 +326,56 @@ export async function updateExpense(
     {
       audit: { action: "expense.update", entityType: "expense", entityId: id },
       paths: ["/expenses", `/expenses/${id}`, "/reimbursements", "/dashboard", "/transactions"],
+    },
+  );
+}
+
+/**
+ * Change only the period an expense covers. Unlike a full edit this is allowed
+ * on a locked period and on a reimbursed expense: the dates move no money and
+ * change no figure already reported, they only tell the accountant which
+ * periods the cost belongs to. The audit entry records the dates before and after.
+ */
+export async function updateExpenseCoverDates(
+  id: string,
+  input: { coversFrom: string; coversTo: string },
+): Promise<ActionResult> {
+  const parsed = expenseCoverDatesSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: FORM_FIELD_ERROR_SUMMARY,
+      fieldErrors: { coversTo: "Enter a valid date" },
+    };
+  }
+  const coversFrom = parsed.data.coversFrom ?? null;
+  const coversTo = parsed.data.coversTo ?? null;
+  const invalid = coverDatesError(coversFrom, coversTo);
+  if (invalid) return { ok: false, error: FORM_FIELD_ERROR_SUMMARY, fieldErrors: invalid };
+
+  // Filled in once the expense is read; the audit entry is written after the change.
+  const meta: Record<string, unknown> = { coversFrom, coversTo };
+  return mutate(
+    "accounts:write",
+    async ({ companyId }) => {
+      const db = getDb();
+      const [existing] = await db
+        .select({ coversFrom: expenses.coversFrom, coversTo: expenses.coversTo })
+        .from(expenses)
+        .where(and(eq(expenses.id, id), eq(expenses.companyId, companyId)))
+        .limit(1);
+      if (!existing) return { ok: false, error: "Expense not found" };
+      meta.previousCoversFrom = existing.coversFrom;
+      meta.previousCoversTo = existing.coversTo;
+      await db
+        .update(expenses)
+        .set({ coversFrom, coversTo })
+        .where(and(eq(expenses.id, id), eq(expenses.companyId, companyId)));
+      return { ok: true, id };
+    },
+    {
+      audit: { action: "expense.cover_dates", entityType: "expense", entityId: id, meta },
+      paths: ["/expenses", `/expenses/${id}`],
     },
   );
 }
@@ -359,7 +428,10 @@ export async function approveExpense(
           amountPence: parsed.data.amountPence,
           foreignCurrency: parsed.data.foreignCurrency,
           originalAmountMinor: parsed.data.originalAmountMinor,
+          taxCode: parsed.data.taxCode,
           vatRate: parseVatRate(parsed.data.vatRate),
+          vatPounds: parsed.data.vatPounds,
+          vatSource: parsed.data.vatSource,
           billable: parsed.data.billable,
           clientId: project.clientId,
           orderId: project.orderId,
@@ -397,7 +469,7 @@ export async function deleteExpense(id: string): Promise<ActionResult> {
           error: `This expense is recharged on invoice ${rebill.number}. Remove it from that invoice first.`,
         };
       }
-      if (await isExpenseLinkedToBank(id)) {
+      if (await isExpenseLinkedToBank(companyId, id)) {
         return { ok: false, error: LINKED_EXPENSE_DELETE_ERROR };
       }
       if (existing.status !== "pending") {
@@ -408,7 +480,12 @@ export async function deleteExpense(id: string): Promise<ActionResult> {
       const linked = await db
         .select({ id: reimbursementItems.id })
         .from(reimbursementItems)
-        .where(eq(reimbursementItems.expenseId, id))
+        .where(
+          and(
+            eq(reimbursementItems.expenseId, id),
+            rowOfCompany(reimbursementItems.reimbursementId, reimbursements, companyId),
+          ),
+        )
         .limit(1);
       if (linked[0]) {
         return { ok: false, error: "Expense is part of a reimbursement run" };
@@ -417,7 +494,12 @@ export async function deleteExpense(id: string): Promise<ActionResult> {
       const receipts = await db
         .select()
         .from(expenseReceipts)
-        .where(eq(expenseReceipts.expenseId, id));
+        .where(
+          and(
+            eq(expenseReceipts.expenseId, id),
+            rowOfCompany(expenseReceipts.expenseId, expenses, companyId),
+          ),
+        );
       const storage = getStorage();
       for (const r of receipts) {
         try {
@@ -451,7 +533,7 @@ export async function uploadReceipt(
 export async function extractReceiptFields(
   formData: FormData,
 ): Promise<ReceiptExtractionResult> {
-  return mutateWide("accounts:write", () => readReceiptFields(formData));
+  return mutateWide("accounts:write", ({ companyId }) => readReceiptFields(formData, companyId));
 }
 
 export async function deleteReceipt(receiptId: string): Promise<ActionResult> {
@@ -473,7 +555,12 @@ export async function deleteReceipt(receiptId: string): Promise<ActionResult> {
       } catch {
         /* ignore */
       }
-      await db.delete(expenseReceipts).where(eq(expenseReceipts.id, receipt.id));
+      await db.delete(expenseReceipts).where(
+        and(
+          eq(expenseReceipts.id, receipt.id),
+          rowOfCompany(expenseReceipts.expenseId, expenses, companyId),
+        ),
+      );
 
       revalidatePath(`/expenses/${receipt.expenseId}`);
       return { ok: true };
@@ -563,6 +650,7 @@ export async function commitExpenseImport(
       }
       const db = getDb();
       const insertedIds: string[] = [];
+      const company = await getOrCreateCompanySettings(companyId);
       await db.transaction(async (tx) => {
         for (const row of rows) {
           const [created] = await tx
@@ -573,6 +661,7 @@ export async function commitExpenseImport(
               category: row.category,
               spentAt: row.spentAt,
               amountPence: row.amountPence,
+              ...capturedExpenseTax(company),
               vatPence: 0,
               status: row.status,
               billable: false,

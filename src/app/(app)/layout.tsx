@@ -1,4 +1,6 @@
 import { cookies } from "next/headers";
+import { DEMO_BLOCKED_PERMISSIONS } from "@/lib/demo/guard";
+import { hmrcConnectEnabled } from "@/lib/hmrc/config";
 import { redirect } from "next/navigation";
 import { hasDatabaseClient } from "@/db";
 import { requireUser, safeCurrentUser } from "@/lib/auth";
@@ -17,9 +19,11 @@ import {
   type NavFilter,
 } from "@/components/dashboard/nav";
 import { getMenuFeatures } from "@/lib/menu/queries";
+import { aiGatewayConfigured } from "@/lib/ai/models";
 import { DashboardShell } from "@/components/dashboard/shell";
 import { DateFormatProvider } from "@/components/date-format-provider";
 import { SyncUiPrefsCookie } from "@/components/users/sync-ui-prefs-cookie";
+import { HmrcClientDetailsCookie } from "@/components/hmrc/client-details-cookie";
 import { parseUiPrefs } from "@/lib/ui-prefs";
 
 export default async function AppLayout({
@@ -85,13 +89,17 @@ export default async function AppLayout({
       ? await getMenuFeatures(localUserId, user.companyId)
       : null;
   const navFilter: NavFilter = {
-    permissionCheck: (permission) => can(user.role, permission),
+    // A demo company hides what it refuses (see DEMO_BLOCKED_PERMISSIONS).
+    permissionCheck: (permission) =>
+      can(user.role, permission) && !(company.isDemo && DEMO_BLOCKED_PERMISSIONS.has(permission)),
     entityType: user.entityType ?? company.entityType,
+    aiAvailable: aiGatewayConfigured(),
     enabledFeatures,
+    vatRegistered: company.vatRegistered,
   };
   const groups = filterNavGroups(NAV_GROUPS, navFilter);
   const hiddenGroups = hiddenNavGroups(NAV_GROUPS, navFilter);
-  const settingsPages = visibleSettingsPages(navFilter.permissionCheck);
+  const settingsPages = visibleSettingsPages(navFilter.permissionCheck, { hmrc: hmrcConnectEnabled() });
   const navCollapsed =
     (await cookies()).get(NAV_COLLAPSED_COOKIE)?.value === "1";
 
@@ -138,6 +146,7 @@ export default async function AppLayout({
   return (
     <>
       <SyncUiPrefsCookie prefs={uiPrefs} />
+      {hmrcConnectEnabled() ? <HmrcClientDetailsCookie /> : null}
       <DateFormatProvider format={uiPrefs.dateFormat}>
         <DashboardShell
           groups={groups}
@@ -154,12 +163,22 @@ export default async function AppLayout({
             companyId: m.companyId,
             companyName: m.companyName,
             logoUrl: m.logoUrl,
+            isDemo: m.isDemo,
           }))}
           navCollapsed={navCollapsed}
           overdueInvoiceCount={overdueInvoiceCount}
           showPlatformLink={showPlatformLink}
           maintenanceBanner={maintenanceBanner}
           billingBanner={billingBanner}
+          demoBanner={
+            company.isDemo
+              ? {
+                  canReset: can(user.role, "settings:manage"),
+                  expiresAt: company.demoExpiresAt ? company.demoExpiresAt.toISOString() : null,
+                  ownCompany: memberships.some((m) => !m.isDemo),
+                }
+              : null
+          }
           suspendedReason={
             company.suspendedAt
               ? company.suspendedReason ??

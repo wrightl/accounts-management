@@ -1,5 +1,7 @@
 "use client";
 
+import { Check, Trash2, X } from "lucide-react";
+import { ClientSelect } from "@/components/clients/client-select";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
@@ -16,6 +18,7 @@ import { mileageAmountPence } from "@/lib/expenses/mileage";
 import {
   createExpense,
   updateExpense,
+  updateExpenseCoverDates,
   deleteExpense,
   uploadReceipt,
   approveExpense,
@@ -25,7 +28,6 @@ import {
 } from "@/actions/expenses";
 import { expenseCurrencySymbol, formatGBP, penceToPounds, poundsToPence } from "@/lib/money";
 import { useReportExpenseSummary } from "@/components/expenses/expense-summary";
-import { clientDisplayName } from "@/lib/clients/display";
 import { ReceiptUploadField } from "@/components/expenses/receipt-upload-field";
 import { RECEIPT_UPLOAD_FAILED_MESSAGE } from "@/lib/expenses/receipt-file";
 import { isForeignCurrency, type ReceiptExtraction } from "@/lib/expenses/receipt-parse";
@@ -36,18 +38,31 @@ import {
   needsAmountCheck,
 } from "@/lib/expenses/currency";
 import {
-  VatRateField,
-  choiceFromVatRate,
-  vatRateFromChoice,
-} from "@/components/documents/vat-rate-field";
+  TaxCodeField,
+  choiceFromLineTax,
+  lineTaxFromChoice,
+} from "@/components/documents/tax-code-field";
+import type { TaxCode } from "@/lib/tax-codes";
 import { vatFromInclusiveGross } from "@/lib/vat";
+import { vatDiffersFromDerived } from "@/lib/expenses/vat-amount";
 import {
   expenseRawFromFormData,
   normalizeExpensePaymentFields,
+  coverDatesError,
   parseExpenseInput,
 } from "@/lib/expenses/schema";
 import { useDateFormat } from "@/components/date-format-provider";
 import { formatIsoDate } from "@/lib/dates";
+import { PAGE_WIDTH } from "@/components/ui/page-width";
+
+/** The last day of the 12 months starting on `iso`: 2026-03-10 gives 2027-03-09. */
+function dayBeforeNextYear(iso: string): string {
+  const date = new Date(`${iso}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return "";
+  date.setUTCFullYear(date.getUTCFullYear() + 1);
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
+}
 
 type ExpenseStatusOption = "" | "recorded" | "reimbursable" | "company_paid";
 
@@ -84,7 +99,12 @@ export function ExpenseForm({
     detectedCurrency?: string | null;
     originalAmountMinor?: number | null;
     vatRate?: number;
+    taxCode?: string | null;
     vatPence?: number;
+    /** Where vatPence came from: worked out, read from the receipt, or typed. */
+    vatPenceSource?: string;
+    /** The VAT a receipt showed, in pence, when one was read. */
+    receiptVatPence?: number | null;
     status: string;
     source?: string;
     billable: boolean;
@@ -94,6 +114,8 @@ export function ExpenseForm({
     submittedByUserId?: string | null;
     mileageMiles?: number | null;
     mileageRatePence?: number | null;
+    coversFrom?: string | null;
+    coversTo?: string | null;
   };
   founders: { id: string; name: string | null; email: string }[];
   clients: { id: string; name: string; companyName?: string | null }[];
@@ -152,6 +174,8 @@ export function ExpenseForm({
   );
   const [pendingReceipt, setPendingReceipt] = useState<File | null>(null);
   const [billable, setBillable] = useState(expense?.billable ?? false);
+  const [coversFrom, setCoversFrom] = useState(expense?.coversFrom ?? "");
+  const [coversTo, setCoversTo] = useState(expense?.coversTo ?? "");
   const [projectClientId, setProjectClientId] = useState(
     expense?.clientId ?? defaultClientId ?? "",
   );
@@ -174,9 +198,28 @@ export function ExpenseForm({
     if (fromBankTransaction) return String(penceToPounds(fromBankTransaction.amountPence));
     return "";
   });
-  const [vatRate, setVatRate] = useState(
-    expense?.vatRate ?? (vatRegistered ? defaultVatRate : 0),
+  // The rate always follows the code, so an expense saved at a rate that
+  // isn't a UK rate shows (and saves) the code its rate implies.
+  const initialTax = lineTaxFromChoice(
+    choiceFromLineTax({
+      vatRate: expense?.vatRate ?? (vatRegistered ? defaultVatRate : 0),
+      taxCode: expense?.taxCode,
+    }),
   );
+  const [vatRate, setVatRate] = useState(vatRegistered ? initialTax.vatRate : 0);
+  const [taxCode, setTaxCode] = useState<TaxCode>(initialTax.taxCode);
+  // A VAT figure read from the receipt or typed; null works it out from the rate.
+  const [vatEntry, setVatEntry] = useState<{ source: "receipt" | "manual"; pounds: string } | null>(() => {
+    if ((expense?.vatPenceSource === "receipt" || expense?.vatPenceSource === "manual") && expense.vatPence != null) {
+      return { source: expense.vatPenceSource, pounds: penceToPounds(expense.vatPence).toFixed(2) };
+    }
+    // An emailed expense awaiting review starts on its receipt's figure, as nobody has chosen yet.
+    if (expense?.status === "pending" && expense.receiptVatPence != null) {
+      return { source: "receipt", pounds: penceToPounds(expense.receiptVatPence).toFixed(2) };
+    }
+    return null;
+  });
+  const [receiptVatPence, setReceiptVatPence] = useState<number | null>(expense?.receiptVatPence ?? null);
   // Only guess who paid when there's a single founder to choose from;
   // otherwise the reviewer must pick, so a wrong payee isn't reimbursed.
   const defaultPayee = founders.length === 1 ? founders[0].id : "";
@@ -275,6 +318,13 @@ export function ExpenseForm({
         : ""
       : amountPounds;
 
+  // A VAT figure can be read or typed for sterling expenses with a rated code.
+  const vatAmountApplies = vatRegistered && !useMileage && !foreign && vatRate > 0;
+  const derivedVatPence = vatFromInclusiveGross(parsePence(sterlingPounds) ?? 0, vatRate);
+  const shownVatPence = vatEntry ? parsePence(vatEntry.pounds) : derivedVatPence;
+  const receiptDiffers =
+    receiptVatPence != null && vatDiffersFromDerived(receiptVatPence, derivedVatPence);
+
   useReportExpenseSummary(
     description,
     useMileage ? computedMileagePence : parsePence(sterlingPounds),
@@ -285,7 +335,7 @@ export function ExpenseForm({
   // Everything a save sends, so the form can tell when it differs from what
   // was loaded (or last saved). The approve-as choice is excluded: it only
   // applies on Approve, which is always available.
-  const snapshot = JSON.stringify([
+  const coreSnapshot = JSON.stringify([
     description,
     spentAt,
     category,
@@ -299,12 +349,18 @@ export function ExpenseForm({
     mileageRatePence,
     sterlingPounds,
     vatRate,
+    taxCode,
+    vatEntry,
     currency,
     originalAmount,
     pendingReceipt !== null,
   ]);
+  // The covered period is kept apart: it alone can be saved on a locked expense.
+  const snapshot = JSON.stringify([coreSnapshot, coversFrom, coversTo]);
   const [savedSnapshot, setSavedSnapshot] = useState(snapshot);
   const dirty = canWrite && snapshot !== savedSnapshot;
+  const onlyCoverDatesChanged =
+    mode === "edit" && dirty && (JSON.parse(savedSnapshot) as [string])[0] === coreSnapshot;
   useUnsavedChangesGuard(dirty);
 
   if (!canWrite && mode === "create") {
@@ -335,12 +391,19 @@ export function ExpenseForm({
     if (extraction.category && !category) {
       setCategory(extraction.category);
     }
+    // VAT in another currency isn't converted yet, so only a sterling receipt's VAT is used.
+    if (extraction.vatPounds && !isForeignCurrency(extraction.currency)) {
+      setReceiptVatPence(parsePence(extraction.vatPounds));
+      if (vatEntry?.source !== "manual") setVatEntry({ source: "receipt", pounds: extraction.vatPounds });
+    }
   }
 
   function buildFormData(targetStatus: ExpenseStatusOption): FormData {
     const formData = new FormData();
     formData.set("description", description);
     formData.set("spentAt", spentAt);
+    formData.set("coversFrom", coversFrom);
+    formData.set("coversTo", coversTo);
     formData.set("category", category);
     formData.set("status", targetStatus);
     formData.set(
@@ -366,6 +429,15 @@ export function ExpenseForm({
       "vatRate",
       String(useMileage || !vatRegistered ? 0 : vatRate),
     );
+    if (useMileage || !vatRegistered) formData.delete("taxCode");
+    else formData.set("taxCode", taxCode);
+    if (vatEntry && vatAmountApplies) {
+      formData.set("vatPounds", vatEntry.pounds);
+      formData.set("vatSource", vatEntry.source);
+    } else {
+      formData.delete("vatPounds");
+      formData.set("vatSource", "derived");
+    }
     return formData;
   }
 
@@ -418,10 +490,36 @@ export function ExpenseForm({
   function onSubmit(formData: FormData) {
     // Enter in a field submits even while the save button is disabled.
     if (mode === "edit" && !dirty) return;
+    // The covered period alone saves through its own action, which a locked
+    // period or a reimbursed expense does not block.
+    if (onlyCoverDatesChanged && !isPending) {
+      clearAll();
+      const invalid = coverDatesError(coversFrom, coversTo);
+      if (invalid) {
+        applyFail({ error: "Fix the highlighted fields", fieldErrors: invalid });
+        scheduleFocusFirstFieldError(formRef.current, invalid);
+        return;
+      }
+      startTransition(async () => {
+        const result = await updateExpenseCoverDates(expense!.id, { coversFrom, coversTo });
+        if (!result.ok) {
+          applyFail(result);
+          scheduleFocusFirstFieldError(formRef.current, result.fieldErrors);
+          return;
+        }
+        clearAll();
+        setSavedSnapshot(snapshot);
+        router.push(`/expenses/${expense!.id}`);
+        router.refresh();
+      });
+      return;
+    }
     // The receipt is uploaded on its own once the expense exists.
     formData.delete("receipt");
     formData.set("description", description);
     formData.set("spentAt", spentAt);
+    formData.set("coversFrom", coversFrom);
+    formData.set("coversTo", coversTo);
     formData.set("status", status);
     formData.set("paidByUserId", status === "company_paid" ? "" : paidByUserId);
     setCurrencyFields(formData);
@@ -441,6 +539,15 @@ export function ExpenseForm({
       "vatRate",
       String(useMileage || !vatRegistered ? 0 : vatRate),
     );
+    if (useMileage || !vatRegistered) formData.delete("taxCode");
+    else formData.set("taxCode", taxCode);
+    if (vatEntry && vatAmountApplies) {
+      formData.set("vatPounds", vatEntry.pounds);
+      formData.set("vatSource", vatEntry.source);
+    } else {
+      formData.delete("vatPounds");
+      formData.set("vatSource", "derived");
+    }
     if (mode === "create" && fromBankTransaction) {
       formData.set("bankTransactionId", fromBankTransaction.id);
     }
@@ -593,9 +700,9 @@ export function ExpenseForm({
   }
 
   return (
-    <form ref={formRef} noValidate onSubmit={preventResetSubmit(onSubmit)} className="mx-auto max-w-xl space-y-4">
+    <form ref={formRef} noValidate onSubmit={preventResetSubmit(onSubmit)} className={`${PAGE_WIDTH.reading} space-y-4`}>
       {mode === "create" && fromBankTransaction && (
-        <div className="rounded-lg border border-border bg-wash/50 px-4 py-3 text-sm">
+        <div className="rounded-xl border border-border bg-wash/50 px-4 py-3 text-sm">
           <p className="font-medium">From bank transaction</p>
           <p className="mt-0.5 text-muted">
             {fromBankTransaction.summary}. Saving links the expense to this payment.
@@ -677,7 +784,7 @@ export function ExpenseForm({
       </div>
 
       {category === "Travel" && !isEmailSubmission && !fromBankTransaction && !linkedToBank && (
-        <div className="space-y-3 rounded-lg border border-border p-4">
+        <div className="space-y-3 rounded-xl border border-border p-4">
           <div className="flex items-center gap-2">
             <input
               id="useMileage"
@@ -849,7 +956,7 @@ export function ExpenseForm({
                 </p>
               ) : null}
               {checkAmounts ? (
-                <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                <p className="mt-1 text-xs text-warning">
                   This expense was saved with one amount for both. Check the receipt
                   amount and the GBP amount before approving.
                 </p>
@@ -862,27 +969,83 @@ export function ExpenseForm({
         )}
         {vatRegistered && !useMileage ? (
           <div>
-            <VatRateField
+            <TaxCodeField
               id="expense-vat"
-              label="VAT rate"
+              label="VAT"
+              use="purchases"
               required
-              value={choiceFromVatRate(vatRate)}
+              value={{ taxCode }}
               onChange={(v) => {
-                setVatRate(vatRateFromChoice(v));
+                const next = lineTaxFromChoice(v);
+                setTaxCode(next.taxCode);
+                setVatRate(next.vatRate);
                 clearField("vatRate");
+                clearField("taxCode");
               }}
               disabled={!canWrite || pending}
               invalid={Boolean(fieldErrors.vatRate)}
               describedBy={fieldErrors.vatRate ? "vatRate-error" : undefined}
             />
             <input type="hidden" name="vatRate" value={vatRate} />
+            <input type="hidden" name="taxCode" value={taxCode} />
             <FieldError id="vatRate-error">{fieldErrors.vatRate}</FieldError>
           </div>
         ) : null}
-        {vatRegistered && !useMileage && sterlingPounds.trim() ? (
+        {vatAmountApplies && sterlingPounds.trim() ? (
+          <div>
+            <Label htmlFor="expense-vat-amount">VAT amount (£)</Label>
+            <Input
+              id="expense-vat-amount"
+              inputMode="decimal"
+              value={vatEntry ? vatEntry.pounds : penceToPounds(derivedVatPence).toFixed(2)}
+              onChange={(e) => {
+                setVatEntry({ source: "manual", pounds: e.target.value });
+                clearField("vatPounds");
+              }}
+              disabled={!canWrite || pending}
+              aria-invalid={Boolean(fieldErrors.vatPounds) || undefined}
+              aria-describedby="expense-vat-amount-hint vatPounds-error"
+            />
+            <p id="expense-vat-amount-hint" className="mt-1 text-sm text-muted">
+              {vatEntry?.source === "receipt"
+                ? "From the receipt."
+                : vatEntry?.source === "manual"
+                  ? "Entered by hand."
+                  : "Worked out from the rate."}
+              {receiptDiffers ? (
+                <>
+                  {" "}
+                  The receipt shows {formatGBP(receiptVatPence!)}; worked out from the rate it&apos;s{" "}
+                  {formatGBP(derivedVatPence)}.
+                </>
+              ) : null}{" "}
+              {vatEntry ? (
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => setVatEntry(null)}
+                  disabled={!canWrite || pending}
+                >
+                  Work it out from the rate
+                </button>
+              ) : receiptVatPence != null ? (
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() =>
+                    setVatEntry({ source: "receipt", pounds: penceToPounds(receiptVatPence).toFixed(2) })
+                  }
+                  disabled={!canWrite || pending}
+                >
+                  Use the receipt&apos;s figure
+                </button>
+              ) : null}
+            </p>
+            <FieldError id="vatPounds-error">{fieldErrors.vatPounds}</FieldError>
+          </div>
+        ) : vatRegistered && !useMileage && sterlingPounds.trim() ? (
           <p className="text-sm text-muted sm:col-span-2">
-            Of which VAT:{" "}
-            {formatGBP(vatFromInclusiveGross(parsePence(sterlingPounds) ?? 0, vatRate))}
+            Of which VAT: {formatGBP(shownVatPence ?? derivedVatPence)}
           </p>
         ) : null}
         <div className={useMileage ? "sm:col-span-2" : ""}>
@@ -913,7 +1076,7 @@ export function ExpenseForm({
                 <option value="company_paid">Company paid</option>
               </Select>
               <p className="mt-1 text-xs text-muted">
-                Current status: Pending review — choose the final status when approving.
+                Pending review. Choose the final status when you approve it.
               </p>
               <FieldError id="status-error">{fieldErrors.status}</FieldError>
             </>
@@ -996,27 +1159,23 @@ export function ExpenseForm({
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <Label htmlFor="clientId">Client</Label>
-          <Select
+          <ClientSelect
             id="clientId"
             name="clientId"
+            clients={clients}
             value={projectClientId}
+            leadingOptions={[{ value: "", label: "No client" }]}
+            canCreate={canWrite}
             disabled={!canWrite || pending}
             aria-invalid={Boolean(fieldErrors.clientId)}
             aria-describedby={fieldErrors.clientId ? "clientId-error" : undefined}
-            onChange={(e) => {
+            onChange={(id) => {
               clearField("clientId");
-              setProjectClientId(e.target.value);
+              setProjectClientId(id);
               const order = orders.find((o) => o.id === projectOrderId);
-              if (order && order.clientId !== e.target.value) setProjectOrderId("");
+              if (order && order.clientId !== id) setProjectOrderId("");
             }}
-          >
-            <option value="">No client</option>
-            {clients.map((c) => (
-              <option key={c.id} value={c.id}>
-                {clientDisplayName(c)}
-              </option>
-            ))}
-          </Select>
+          />
           <FieldError id="clientId-error">{fieldErrors.clientId}</FieldError>
         </div>
         <div>
@@ -1063,6 +1222,64 @@ export function ExpenseForm({
           Rebillable: recharge this to the client on their next invoice
         </Label>
       </div>
+      <details open={Boolean(coversFrom || coversTo)}>
+        <summary className="cursor-pointer text-sm text-muted">
+          Pays for a later date or period (optional)
+        </summary>
+        <p className="mt-2 text-xs text-muted">
+          For a cost that pays for something after the day it was spent: a period, such as
+          an annual subscription or insurance, or a single later date, such as an event (put
+          the event date in both boxes). Your accountant uses this at the year end to count
+          the cost in the right year. You can change these dates even after the books are locked.
+        </p>
+        {canWrite && spentAt ? (
+          <Button
+            type="button"
+            variant="ghost"
+            className="mt-1"
+            disabled={pending}
+            onClick={() => {
+              setCoversFrom(spentAt);
+              setCoversTo(dayBeforeNextYear(spentAt));
+              clearField("coversFrom");
+              clearField("coversTo");
+            }}
+          >
+            12 months from the date spent
+          </Button>
+        ) : null}
+        <div className="mt-2 flex flex-wrap gap-3">
+          <div>
+            <Label htmlFor="coversFrom">Covers from</Label>
+            <Input
+              id="coversFrom"
+              type="date"
+              value={coversFrom}
+              disabled={!canWrite || pending}
+              aria-invalid={Boolean(fieldErrors.coversFrom)}
+              onChange={(e) => {
+                setCoversFrom(e.target.value);
+                clearField("coversFrom");
+              }}
+            />
+          </div>
+          <div>
+            <Label htmlFor="coversTo">Covers to</Label>
+            <Input
+              id="coversTo"
+              type="date"
+              value={coversTo}
+              disabled={!canWrite || pending}
+              aria-invalid={Boolean(fieldErrors.coversTo)}
+              onChange={(e) => {
+                setCoversTo(e.target.value);
+                clearField("coversTo");
+              }}
+            />
+          </div>
+        </div>
+        <FieldError id="coversTo-error">{fieldErrors.coversFrom ?? fieldErrors.coversTo}</FieldError>
+      </details>
       {rebilledOn ? (
         <p className="text-sm text-muted">
           Recharged on{" "}
@@ -1086,6 +1303,7 @@ export function ExpenseForm({
           {isPending ? (
             <>
               <Button type="button" disabled={pending} onClick={onApprove}>
+                <Check className="h-4 w-4" />
                 {pending ? "Approving…" : "Approve"}
               </Button>
               <Button
@@ -1097,6 +1315,7 @@ export function ExpenseForm({
                 {pending ? "Saving…" : "Save draft"}
               </Button>
               <Button type="button" variant="ghost" disabled={pending} onClick={onReject}>
+                <X className="h-4 w-4" />
                 Reject
               </Button>
             </>
@@ -1134,6 +1353,7 @@ export function ExpenseForm({
                 });
               }}
             >
+              <Trash2 className="h-4 w-4" />
               Delete
             </Button>
           )}

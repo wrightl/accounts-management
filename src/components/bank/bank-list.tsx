@@ -2,9 +2,8 @@ import Link from 'next/link';
 import { RecordQueryIcon } from '@/components/queries/record-query-icon';
 import { CategoryCell, ReconciliationCell } from '@/components/bank/bank-ui';
 import { SortableTH } from '@/components/ui/sortable-th';
-import { BankPageSizeSelect } from '@/components/bank/bank-page-size-select';
+import { ListPagination } from '@/components/ui/list-pagination';
 import { Card } from '@/components/ui/card';
-import { buttonClasses } from '@/components/ui/button';
 import { Table, THead, TBody, TR, TH, TD } from '@/components/ui/table';
 import { formatBankCategory } from '@/lib/bank/categories';
 import {
@@ -17,6 +16,10 @@ import {
 import { nextTableSort } from '@/lib/table-sort';
 import type { BankTransactionListItem } from '@/lib/bank/queries';
 import { RowLabels } from '@/components/labels/row-labels';
+import {
+    RowSelectCheckbox,
+    SelectAllCheckbox,
+} from '@/components/bank/bank-selection';
 import { RowNote } from '@/components/labels/row-note';
 import type { RowLabel } from '@/lib/labels/queries';
 import { cn } from '@/lib/utils';
@@ -98,68 +101,14 @@ export function BankPagination({
     pageSize: number;
     pageCount: number;
 }) {
-    if (total === 0) return null;
-    const from = (page - 1) * pageSize + 1;
-    const to = Math.min(page * pageSize, total);
-    const hasPrev = page > 1;
-    const hasNext = page < pageCount;
-
     return (
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-muted">
-            <div className="flex flex-wrap items-center gap-4">
-                <p>
-                    Showing {from}–{to} of {total}
-                </p>
-                <BankPageSizeSelect params={params} />
-            </div>
-            <div className="flex items-center gap-2">
-                <PageLink href={hasPrev ? bankListHref(params, { page: 1 }) : null}>
-                    First
-                </PageLink>
-                <PageLink
-                    href={hasPrev ? bankListHref(params, { page: page - 1 }) : null}
-                >
-                    Previous
-                </PageLink>
-                <span>
-                    Page {page} of {pageCount}
-                </span>
-                <PageLink
-                    href={hasNext ? bankListHref(params, { page: page + 1 }) : null}
-                >
-                    Next
-                </PageLink>
-                <PageLink
-                    href={hasNext ? bankListHref(params, { page: pageCount }) : null}
-                >
-                    Last
-                </PageLink>
-            </div>
-        </div>
-    );
-}
-
-/** A pager button, shown dimmed when there's no page to go to. */
-function PageLink({
-    href,
-    children,
-}: {
-    href: string | null;
-    children: React.ReactNode;
-}) {
-    if (href) {
-        return (
-            <Link href={href} className={buttonClasses('ghost')}>
-                {children}
-            </Link>
-        );
-    }
-    return (
-        <span
-            className={cn(buttonClasses('ghost'), 'pointer-events-none opacity-40')}
-        >
-            {children}
-        </span>
+        <ListPagination
+            total={total}
+            page={page}
+            pageSize={pageSize}
+            pageCount={pageCount}
+            href={(to) => bankListHref(params, to as Partial<BankListParams>)}
+        />
     );
 }
 
@@ -179,6 +128,7 @@ export function BankTransactionTable({
     canWrite,
     canRaiseQuery = false,
     showAccount = false,
+    selectable = false,
 }: {
     params: BankListParams;
     rows: BankTransactionListItem[];
@@ -188,6 +138,8 @@ export function BankTransactionTable({
     canWrite: boolean;
     canRaiseQuery?: boolean;
     showAccount?: boolean;
+    /** Inside a BankSelectionProvider: show a checkbox on each row. */
+    selectable?: boolean;
 }) {
     const sortHeader = (
         label: string,
@@ -209,6 +161,11 @@ export function BankTransactionTable({
         <Table>
             <THead>
                 <TR>
+                    {selectable ? (
+                        <TH className="w-8 pr-0">
+                            <SelectAllCheckbox />
+                        </TH>
+                    ) : null}
                     <TH className="w-8 pr-0">
                         <span className="sr-only">Notes and queries</span>
                     </TH>
@@ -224,11 +181,20 @@ export function BankTransactionTable({
             <TBody>
                 {rows.map((r) => (
                     <TR key={r.id}>
+                        {selectable ? (
+                            <TD className="w-8 pr-0">
+                                <RowSelectCheckbox
+                                    id={r.id}
+                                    label={`${r.counterparty ?? r.description ?? 'transaction'} ${r.amountFormatted}`}
+                                />
+                            </TD>
+                        ) : null}
                         <TD className="w-8 pr-0">
                             <RowNote
                                 kind="bank"
                                 rowId={r.id}
                                 note={r.notes}
+                                shared={r.noteSharedWithAccountant}
                                 canWrite={canWrite}
                             />
                             <RecordQueryIcon
@@ -296,7 +262,7 @@ function BankTransactionCard({
     showAccount?: boolean;
 }) {
     return (
-        <Card className="p-4">
+        <Card>
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -304,6 +270,7 @@ function BankTransactionCard({
                             kind="bank"
                             rowId={row.id}
                             note={row.notes}
+                            shared={row.noteSharedWithAccountant}
                             canWrite={canWrite}
                         />
                         <RecordQueryIcon

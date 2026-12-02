@@ -2,6 +2,7 @@
  * Idempotent fictional demo dataset for the promo video.
  * All entities use fixed document numbers (900x suffix) and fictional UK clients.
  */
+import { sterlingTotals } from "@/lib/currency";
 import { and, asc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { Database } from "@/db";
 import {
@@ -24,6 +25,7 @@ import {
   users,
 } from "@/db/schema";
 import { PLATFORM_ADMIN_ROLE } from "@/lib/roles";
+import { inferStoredTaxCode } from "@/lib/tax-codes";
 
 /** Fixed promo document numbers — safe to upsert by. */
 export const PROMO_NUMBERS = {
@@ -262,6 +264,15 @@ export async function seedPromoDemo(
     );
   }
 
+  // Lines and expenses get the tax code their rate implies for this company.
+  const [promoCompany] = await db
+    .select({ vatRegistered: companies.vatRegistered })
+    .from(companies)
+    .where(eq(companies.id, companyId));
+  const promoTax = (rate: number) => ({
+    taxCode: inferStoredTaxCode(rate, promoCompany ?? { vatRegistered: false }).code,
+  });
+
   // Deadlines need an incorporation date for the confirmation statement.
   await db
     .update(companies)
@@ -304,6 +315,7 @@ export async function seedPromoDemo(
       quantity: 2,
       unitPricePence: 75_000,
       vatRate: 0,
+    ...promoTax(0),
       position: 0,
     },
     {
@@ -311,6 +323,7 @@ export async function seedPromoDemo(
       quantity: 1,
       unitPricePence: 120_000,
       vatRate: 0,
+    ...promoTax(0),
       position: 1,
     },
   ];
@@ -326,9 +339,7 @@ export async function seedPromoDemo(
       status: "active",
       issueDate: day(-13),
       notes: `Order from accepted quote ${PROMO_NUMBERS.quote}.`,
-      netPence: quoteNet,
-      vatPence: 0,
-      grossPence: quoteGross,
+      ...sterlingTotals({ netPence: quoteNet, vatPence: 0, grossPence: quoteGross }),
       createdByUserId: admin.id,
     })
     .returning();
@@ -340,6 +351,7 @@ export async function seedPromoDemo(
       quantity: l.quantity,
       unitPricePence: l.unitPricePence,
       vatRate: l.vatRate,
+      ...promoTax(l.vatRate),
       position: l.position,
     })),
   );
@@ -355,9 +367,7 @@ export async function seedPromoDemo(
       issueDate: day(-29),
       validUntil: day(1),
       notes: "Payment: 40% on acceptance, 60% on delivery.",
-      netPence: quoteNet,
-      vatPence: 0,
-      grossPence: quoteGross,
+      ...sterlingTotals({ netPence: quoteNet, vatPence: 0, grossPence: quoteGross }),
       orderId: order.id,
       acceptedAt: at(-24, 10),
       createdByUserId: admin.id,
@@ -371,6 +381,7 @@ export async function seedPromoDemo(
       quantity: l.quantity,
       unitPricePence: l.unitPricePence,
       vatRate: l.vatRate,
+      ...promoTax(l.vatRate),
       position: l.position,
     })),
   );
@@ -382,14 +393,13 @@ export async function seedPromoDemo(
     issueDate: day(-29),
     validUntil: day(1),
     notes: "Payment: 40% on acceptance, 60% on delivery.",
-    netPence: quoteNet,
-    vatPence: 0,
-    grossPence: quoteGross,
+    ...sterlingTotals({ netPence: quoteNet, vatPence: 0, grossPence: quoteGross }),
     lines: quoteLines.map((l) => ({
       description: l.description,
       quantity: l.quantity,
       unitPricePence: l.unitPricePence,
       vatRate: l.vatRate,
+      ...promoTax(l.vatRate),
       position: l.position,
     })),
     source: "create",
@@ -407,9 +417,7 @@ export async function seedPromoDemo(
       issueDate: day(-9),
       dueDate: day(5),
       notes: "Deposit of 40% on acceptance, as agreed in the quote.",
-      netPence: 108_000,
-      vatPence: 0,
-      grossPence: 108_000,
+      ...sterlingTotals({ netPence: 108_000, vatPence: 0, grossPence: 108_000 }),
       sentAt: at(-9),
       createdByUserId: admin.id,
     })
@@ -421,6 +429,7 @@ export async function seedPromoDemo(
     quantity: 1,
     unitPricePence: 108_000,
     vatRate: 0,
+    ...promoTax(0),
     position: 0,
   });
 
@@ -433,9 +442,7 @@ export async function seedPromoDemo(
       status: "paid",
       issueDate: day(-30),
       dueDate: day(-16),
-      netPence: 45_000,
-      vatPence: 0,
-      grossPence: 45_000,
+      ...sterlingTotals({ netPence: 45_000, vatPence: 0, grossPence: 45_000 }),
       sentAt: at(-30),
       paidAt: at(-4, 14),
       createdByUserId: admin.id,
@@ -448,12 +455,14 @@ export async function seedPromoDemo(
     quantity: 1,
     unitPricePence: 45_000,
     vatRate: 0,
+    ...promoTax(0),
     position: 0,
   });
 
   await db.insert(payments).values({
     invoiceId: invoicePaid.id,
     amountPence: 45_000,
+    amountMinor: 45_000,
     method: "Bank transfer",
     reference: `NB-${monthRef(-4)}`,
     receivedAt: at(-4, 14),
@@ -468,9 +477,7 @@ export async function seedPromoDemo(
       status: "sent",
       issueDate: day(-43),
       dueDate: day(-29),
-      netPence: 32_000,
-      vatPence: 0,
-      grossPence: 32_000,
+      ...sterlingTotals({ netPence: 32_000, vatPence: 0, grossPence: 32_000 }),
       sentAt: at(-43),
       createdByUserId: admin.id,
     })
@@ -482,6 +489,7 @@ export async function seedPromoDemo(
     quantity: 1,
     unitPricePence: 32_000,
     vatRate: 0,
+    ...promoTax(0),
     position: 0,
   });
 
@@ -493,6 +501,7 @@ export async function seedPromoDemo(
       category: "Meals",
       spentAt: day(-11),
       amountPence: 4_850,
+      ...promoTax(0),
       vatPence: 0,
       status: "pending",
       source: "email",
@@ -522,6 +531,7 @@ export async function seedPromoDemo(
       category: "Travel",
       spentAt: day(-6),
       amountPence: 8_420,
+      ...promoTax(0),
       vatPence: 0,
       status: "reimbursable",
       source: "manual",

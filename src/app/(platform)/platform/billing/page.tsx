@@ -2,16 +2,25 @@ import Link from "next/link";
 import { requirePlatformAdmin } from "@/lib/platform";
 import { hasDatabaseClient } from "@/db";
 import {
+  countPlatformBillingCompanies,
   getPlatformBillingStats,
   listPlatformBillingCompanies,
 } from "@/lib/platform/billing-queries";
+import { ListPagination } from "@/components/ui/list-pagination";
+import { listPageHref, parseListPaging, fetchPage } from "@/lib/list-paging";
 import { formatGBP } from "@/lib/money";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
 import { StatusPill } from "@/components/platform/status-pill";
 import { DisplayDate } from "@/components/date-format-provider";
+import { Card } from "@/components/ui/card";
 
-export default async function PlatformBillingPage() {
+export default async function PlatformBillingPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>;
+}) {
   await requirePlatformAdmin();
+  const sp = await searchParams;
 
   if (!hasDatabaseClient()) {
     return (
@@ -22,9 +31,9 @@ export default async function PlatformBillingPage() {
     );
   }
 
-  const [stats, companies] = await Promise.all([
+  const [stats, { rows: companies, ...paging }] = await Promise.all([
     getPlatformBillingStats(),
-    listPlatformBillingCompanies(),
+    fetchPage(parseListPaging(sp), countPlatformBillingCompanies, listPlatformBillingCompanies),
   ]);
 
   const cards = [
@@ -58,15 +67,14 @@ export default async function PlatformBillingPage() {
 
       <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {cards.map((card) => (
-          <div
+          <Card
             key={card.label}
-            className="rounded-2xl border border-border bg-white p-5 shadow-sm"
           >
             <p className="text-sm text-muted">{card.label}</p>
             <p className="mt-2 font-display text-3xl font-semibold">
               {card.value}
             </p>
-          </div>
+          </Card>
         ))}
       </div>
 
@@ -94,7 +102,7 @@ export default async function PlatformBillingPage() {
                     <TD>
                       <Link
                         href={`/platform/companies/${c.companyId}`}
-                        className="text-brand underline-offset-2 hover:underline"
+                        className="text-foreground underline underline-offset-2"
                       >
                         {c.companyName}
                       </Link>
@@ -128,6 +136,7 @@ export default async function PlatformBillingPage() {
               )}
             </TBody>
           </Table>
+          <ListPagination {...paging} href={(to) => listPageHref("/platform/billing", sp, to)} />
         </div>
       </section>
     </div>

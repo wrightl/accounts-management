@@ -3,7 +3,9 @@ import { and, eq, inArray } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb } from "@/db";
 import { clients, expenseReceipts, expenses, users } from "@/db/schema";
+import { rowOfCompany } from "@/lib/tenant-scope";
 import { clientDisplayName } from "@/lib/clients/display";
+import { labelsForExpenses } from "@/lib/labels/queries";
 import { toMobileExpense } from "@/lib/mobile/expense-payload";
 import { getPaymentSourceSuggestions } from "@/lib/expenses/payment-source-queries";
 import type { PaymentSourceSuggestion } from "@/lib/expenses/payment-source";
@@ -12,6 +14,7 @@ type ReceiptRow = typeof expenseReceipts.$inferSelect;
 
 /** Receipts for several expenses, grouped by expense id, in one query. */
 export async function receiptsByExpense(
+  companyId: string,
   expenseIds: string[],
 ): Promise<Map<string, ReceiptRow[]>> {
   const grouped = new Map<string, ReceiptRow[]>();
@@ -19,7 +22,12 @@ export async function receiptsByExpense(
   const rows = await getDb()
     .select()
     .from(expenseReceipts)
-    .where(inArray(expenseReceipts.expenseId, expenseIds));
+    .where(
+      and(
+        inArray(expenseReceipts.expenseId, expenseIds),
+        rowOfCompany(expenseReceipts.expenseId, expenses, companyId),
+      ),
+    );
   for (const row of rows) {
     const list = grouped.get(row.expenseId) ?? [];
     list.push(row);
@@ -53,19 +61,23 @@ export async function loadMobileExpense(companyId: string, id: string) {
     .from(expenses)
     .leftJoin(paidBy, eq(expenses.paidByUserId, paidBy.id))
     .leftJoin(createdBy, eq(expenses.createdByUserId, createdBy.id))
-    .leftJoin(clients, eq(expenses.clientId, clients.id))
+    .leftJoin(clients, and(eq(expenses.clientId, clients.id), eq(clients.companyId, expenses.companyId)))
     .where(and(eq(expenses.id, id), eq(expenses.companyId, companyId)))
     .limit(1);
   if (!row) return null;
 
-  const receipts = (await receiptsByExpense([id])).get(id) ?? [];
-  const paymentSources = await pendingPaymentSources(companyId, [row.expense]);
+  const [receipts, paymentSources, labels] = await Promise.all([
+    receiptsByExpense(companyId, [id]).then((byId) => byId.get(id) ?? []),
+    pendingPaymentSources(companyId, [row.expense]),
+    labelsForExpenses(companyId, [id]).then((byId) => byId.get(id) ?? []),
+  ]);
   return toMobileExpense({
     paymentSource: paymentSources.get(id) ?? null,
     ...row.expense,
     paidByName: row.paidByName || row.paidByEmail,
     createdByName: row.createdByName || row.createdByEmail,
     clientName: row.client ? clientDisplayName(row.client) : null,
+    labels,
     receipts: receipts.map((r) => ({
       id: r.id,
       filename: r.filename,

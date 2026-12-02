@@ -1,6 +1,7 @@
 import "server-only";
+import { hasVatOnDocuments, profitAndLossBasisNote } from "@/lib/reports/vat-display";
 import { invoiceCountsInAccounts } from "@/lib/invoices/accounts-scope";
-import { and, desc, eq, gte, inArray, lte, ne, sql, sum } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, lte, ne, sql, sum } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   bankAccounts,
@@ -12,9 +13,12 @@ import {
   invoices,
   payments,
   reconciliationMatches,
+  invoiceWriteOffs,
 } from "@/db/schema";
+import { rowOfCompany } from "@/lib/tenant-scope";
 import { clientDisplayNameSql } from "@/lib/clients/sql";
 import { defaultReportPeriod as fyDefaultReportPeriod } from "@/lib/dates";
+import { type ListPaging, fetchPage } from "@/lib/list-paging";
 import { formatGBP } from "@/lib/money";
 import { creditAdjustmentsByInvoice } from "@/lib/credit-notes/adjustments";
 import {
@@ -22,7 +26,7 @@ import {
   subtractByMonth,
   sumCreditNotesInPeriod,
 } from "@/lib/credit-notes/period";
-import { invoiceAmountDuePence } from "@/lib/invoices/balance";
+import { invoiceAmountDue, settlementPence } from "@/lib/invoices/balance";
 import { todayIsoDate } from "@/lib/invoices/status";
 import { getCompanySettings } from "@/lib/settings/queries";
 
@@ -95,26 +99,51 @@ export async function getProfitAndLoss(
       ),
     );
 
+  const [writeOffTotal] = await db
+    .select({
+      total: sql<number>`coalesce(sum(${invoiceWriteOffs.amountPence}) filter (where ${invoiceWriteOffs.kind} <> 'fx_difference'), 0)`.mapWith(
+        Number,
+      ),
+      // Signed: positive is an exchange loss, negative a gain.
+      fx: sql<number>`coalesce(sum(${invoiceWriteOffs.amountPence}) filter (where ${invoiceWriteOffs.kind} = 'fx_difference'), 0)`.mapWith(
+        Number,
+      ),
+    })
+    .from(invoiceWriteOffs)
+    .where(
+      and(
+        eq(invoiceWriteOffs.companyId, companyId),
+        gte(invoiceWriteOffs.writtenOffOn, from),
+        lte(invoiceWriteOffs.writtenOffOn, to),
+      ),
+    );
+
   const credits = await sumCreditNotesInPeriod(companyId, from, to);
   const creditNotePence = credits.netPence;
   const incomePence = (income?.total ?? 0) - creditNotePence;
   const otherIncomePence = await sumOtherIncomePence(companyId, from, to);
-  const expensePence = expenseTotal?.total ?? 0;
+  const writeOffPence = writeOffTotal?.total ?? 0;
+  const fxDifferencePence = writeOffTotal?.fx ?? 0;
+  const expensePence = (expenseTotal?.total ?? 0) + writeOffPence + fxDifferencePence;
   const profitPence = incomePence + otherIncomePence - expensePence;
   return {
     incomePence,
     creditNotePence,
     otherIncomePence,
     expensePence,
+    writeOffPence,
+    /** Realised exchange differences: positive is a loss, negative a gain. */
+    fxDifferencePence,
     profitPence,
     incomeFormatted: formatGBP(incomePence),
     creditNoteFormatted: formatGBP(creditNotePence),
     otherIncomeFormatted: formatGBP(otherIncomePence),
     expenseFormatted: formatGBP(expensePence),
+    writeOffFormatted: formatGBP(writeOffPence),
+    fxDifferenceFormatted: formatGBP(Math.abs(fxDifferencePence)),
     profitFormatted: formatGBP(profitPence),
     basis: "accrual" as const,
-    basisNote:
-      "Accrual basis: invoiced income is net (ex-VAT) by issue date, less credit notes by their issue date. Other income is cash on the bank date (no VAT). Expenses are net of VAT by spend date. See VAT summary for output/input VAT.",
+    basisNote: profitAndLossBasisNote(true),
   };
 }
 
@@ -232,7 +261,7 @@ export async function getAgedReceivables(companyId: string) {
       clientName: clientDisplayNameSql.as("client_name"),
     })
     .from(invoices)
-    .innerJoin(clients, eq(invoices.clientId, clients.id))
+    .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
     .where(
       and(
         eq(invoices.companyId, companyId),
@@ -253,9 +282,12 @@ export async function getAgedReceivables(companyId: string) {
       })
       .from(payments)
       .where(
-        inArray(
-          payments.invoiceId,
-          rows.map((r) => r.id),
+        and(
+          inArray(
+            payments.invoiceId,
+            rows.map((r) => r.id),
+          ),
+          rowOfCompany(payments.invoiceId, invoices, companyId),
         ),
       )
       .groupBy(payments.invoiceId);
@@ -265,15 +297,11 @@ export async function getAgedReceivables(companyId: string) {
   }
 
   const credits = await creditAdjustmentsByInvoice(
-    db,
+    db, companyId,
     rows.map((r) => r.id),
   );
   for (const inv of rows) {
-    const balance = invoiceAmountDuePence({
-      grossPence: inv.grossPence,
-      paidPence: paidMap.get(inv.id) ?? 0,
-      ...credits.get(inv.id),
-    });
+    const balance = invoiceAmountDue(settlementPence(inv, paidMap.get(inv.id) ?? 0, credits.get(inv.id)));
     if (balance === 0) continue;
     const due = inv.dueDate ?? today;
     const days = Math.max(
@@ -437,9 +465,15 @@ export async function getVatSummary(
   const vatOnPurchasesPence = purchases?.total ?? 0;
   const netVatPence = vatOnSalesPence - vatOnPurchasesPence;
 
+  const onDocuments = hasVatOnDocuments({
+    salesVatPence: sales?.total ?? 0,
+    creditNoteVatPence,
+    purchaseVatPence: vatOnPurchasesPence,
+  });
+
   const note = company.vatRegistered
-    ? "Export for your accountant — this app does not submit to HMRC."
-    : "Company is not marked VAT registered in Settings. Figures reflect any VAT stored on documents.";
+    ? "Export for your accountant, or check and submit the return on the VAT returns page."
+    : "Company is not marked VAT registered in Settings, but documents in this period still record VAT. Figures reflect that VAT.";
 
   return {
     vatOnSalesPence,
@@ -451,6 +485,7 @@ export async function getVatSummary(
     vatOnPurchasesFormatted: formatGBP(vatOnPurchasesPence),
     netVatFormatted: formatGBP(netVatPence),
     vatRegistered: company.vatRegistered,
+    hasVatOnDocuments: onDocuments,
     vatNumber: company.vatNumber,
     note,
     from,
@@ -458,35 +493,35 @@ export async function getVatSummary(
   };
 }
 
-export async function listDividendDeclarations(
+function dividendPeriodWhere(companyId: string, options?: { from?: string; to?: string }) {
+  return and(
+    eq(dividendDeclarations.companyId, companyId),
+    options?.from ? gte(dividendDeclarations.declaredAt, options.from) : undefined,
+    options?.to ? lte(dividendDeclarations.declaredAt, options.to) : undefined,
+  );
+}
+
+/** Attach each declaration's payouts, by shareholder name. */
+async function withPayouts<T extends { id: string; totalPence: number }>(
   companyId: string,
-  options?: {
-    from?: string;
-    to?: string;
-  },
+  declarations: T[],
 ) {
-  const db = getDb();
-  const conditions = [eq(dividendDeclarations.companyId, companyId)];
-  if (options?.from) {
-    conditions.push(gte(dividendDeclarations.declaredAt, options.from));
-  }
-  if (options?.to) {
-    conditions.push(lte(dividendDeclarations.declaredAt, options.to));
-  }
-
-  const declarations = await db
-    .select()
-    .from(dividendDeclarations)
-    .where(and(...conditions))
-    .orderBy(desc(dividendDeclarations.declaredAt));
-
   if (declarations.length === 0) return [];
-
-  const ids = declarations.map((d) => d.id);
-  const payouts = await db
-    .select()
+  // Payouts get their company from the declaration.
+  const payouts = await getDb()
+    .select({ payout: dividendPayouts })
     .from(dividendPayouts)
-    .where(inArray(dividendPayouts.declarationId, ids));
+    .innerJoin(dividendDeclarations, eq(dividendPayouts.declarationId, dividendDeclarations.id))
+    .where(
+      and(
+        eq(dividendDeclarations.companyId, companyId),
+        inArray(
+          dividendPayouts.declarationId,
+          declarations.map((d) => d.id),
+        ),
+      ),
+    )
+    .then((rows) => rows.map((r) => r.payout));
 
   const byDecl = new Map<string, typeof payouts>();
   for (const p of payouts) {
@@ -508,6 +543,54 @@ export async function listDividendDeclarations(
       })),
     };
   });
+}
+
+export async function listDividendDeclarations(
+  companyId: string,
+  options?: {
+    from?: string;
+    to?: string;
+  },
+) {
+  const declarations = await getDb()
+    .select()
+    .from(dividendDeclarations)
+    .where(dividendPeriodWhere(companyId, options))
+    .orderBy(desc(dividendDeclarations.declaredAt), desc(dividendDeclarations.id));
+  return withPayouts(companyId, declarations);
+}
+
+/**
+ * One page of dividend declarations in a period, newest first, with the
+ * period's total across every page.
+ */
+export async function listDividendDeclarationPage(
+  companyId: string,
+  options: { from?: string; to?: string } & ListPaging,
+) {
+  const db = getDb();
+  const where = dividendPeriodWhere(companyId, options);
+  let periodTotalPence = 0;
+  const page = await fetchPage(
+    options,
+    async () => {
+      const [row] = await db
+        .select({ n: count(), total: sum(dividendDeclarations.totalPence).mapWith(Number) })
+        .from(dividendDeclarations)
+        .where(where);
+      periodTotalPence = row?.total ?? 0;
+      return row?.n ?? 0;
+    },
+    ({ limit, offset }) =>
+      db
+        .select()
+        .from(dividendDeclarations)
+        .where(where)
+        .orderBy(desc(dividendDeclarations.declaredAt), desc(dividendDeclarations.id))
+        .limit(limit)
+        .offset(offset),
+  );
+  return { ...page, rows: await withPayouts(companyId, page.rows), periodTotalPence };
 }
 
 /** @deprecated Prefer listDividendDeclarations — flat payout list for pack-style exports. */

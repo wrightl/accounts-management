@@ -13,13 +13,15 @@ import { StatusBadge } from '@/components/ui/badge';
 import { clientDisplayName } from '@/lib/clients/display';
 import {
     formatDiscountPercent,
-    formatGBP,
+    formatMoney,
     formatQuantity,
     hasLineDiscount,
     lineNetPence,
 } from '@/lib/money';
 import type { InvoiceStatus } from '@/lib/invoices/status';
 import { DisplayDate } from "@/components/date-format-provider";
+import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState } from "@/components/ui/empty-state";
 
 export default async function RecurringInvoiceDetailPage({
     params,
@@ -44,70 +46,64 @@ export default async function RecurringInvoiceDetailPage({
 
     return (
         <div>
-            <div className="mb-6">
-                <Link
-                    href="/recurring-invoices"
-                    className={buttonClasses('ghost')}
-                >
-                    ← Recurring
-                </Link>
+            <PageHeader
+                backHref="/recurring-invoices"
+                backLabel="Recurring"
+                title={template.name}
+                titleAddon={
+                    canWrite ? (
+                        <Link
+                            href={`/recurring-invoices/${template.id}/edit`}
+                            className={buttonClasses('ghost', 'size-9 shrink-0 px-0')}
+                            aria-label="Edit schedule"
+                        >
+                            <Pencil className="h-4 w-4" />
+                        </Link>
+                    ) : null
+                }
+                description={
+                    <>
+                        <p>
+                            {inPack ? (
+                                <span className="text-foreground">
+                                    {clientDisplayName(client)}
+                                </span>
+                            ) : (
+                                <Link
+                                    href={`/clients/${client.id}`}
+                                    className="text-foreground hover:underline"
+                                >
+                                    {clientDisplayName(client)}
+                                </Link>
+                            )}
+                            {' · '}
+                            Day {template.dayOfMonth} each month
+                            {' · '}
+                            {template.enabled ? 'Active' : 'Paused'}
+                            {' · '}
+                            On generate: {template.onGenerate}
+                        </p>
+                        <p className="mt-1 text-sm">
+                            Next run: <DisplayDate value={template.nextRunOn} />
+                            {template.endsOn ? <> · Ends <DisplayDate value={template.endsOn} /></> : ''}
+                            {template.maxOccurrences != null
+                                ? ` · ${template.occurrenceCount}/${template.maxOccurrences} invoices`
+                                : ` · ${template.occurrenceCount} generated`}
+                        </p>
+                    </>
+                }
+            />
+
+            <div className="mt-4 flex flex-wrap items-start gap-2">
+                <RecurringInvoiceActions
+                    id={template.id}
+                    enabled={template.enabled}
+                    canWrite={canWrite}
+                />
             </div>
 
-            <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                        <h1 className="font-display text-2xl font-semibold">
-                            {template.name}
-                        </h1>
-                        {canWrite ? (
-                            <Link
-                                href={`/recurring-invoices/${template.id}/edit`}
-                                className={buttonClasses(
-                                    'ghost',
-                                    'size-9 shrink-0 px-0',
-                                )}
-                                aria-label="Edit schedule"
-                            >
-                                <Pencil className="h-4 w-4" />
-                            </Link>
-                        ) : null}
-                    </div>
-                    <p className="mt-1 text-muted">
-                        {inPack ? (
-                            <span className="text-foreground">
-                                {clientDisplayName(client)}
-                            </span>
-                        ) : (
-                            <Link
-                                href={`/clients/${client.id}`}
-                                className="text-foreground hover:underline"
-                            >
-                                {clientDisplayName(client)}
-                            </Link>
-                        )}
-                        {' · '}
-                        Day {template.dayOfMonth} each month
-                        {' · '}
-                        {template.enabled ? 'Active' : 'Paused'}
-                        {' · '}
-                        On generate: {template.onGenerate}
-                    </p>
-                    <p className="mt-1 text-sm text-muted">
-                        Next run: <DisplayDate value={template.nextRunOn} />
-                        {template.endsOn ? <> · Ends <DisplayDate value={template.endsOn} /></> : ''}
-                        {template.maxOccurrences != null
-                            ? ` · ${template.occurrenceCount}/${template.maxOccurrences} invoices`
-                            : ` · ${template.occurrenceCount} generated`}
-                    </p>
-                    <div className="mt-3">
-                        <RecurringInvoiceActions
-                            id={template.id}
-                            enabled={template.enabled}
-                            canWrite={canWrite}
-                        />
-                    </div>
-                </div>
-                <Card className="min-w-[160px]">
+            <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <Card>
                     <CardTitle>Amount</CardTitle>
                     <CardValue>{template.grossFormatted}</CardValue>
                 </Card>
@@ -137,7 +133,7 @@ export default async function RecurringInvoiceDetailPage({
                                     {formatQuantity(line.quantity)}
                                 </TD>
                                 <TD className="text-right">
-                                    {formatGBP(line.unitPricePence)}
+                                    {formatMoney(line.unitPricePence, template.currency)}
                                 </TD>
                                 {hasLineDiscount(template.lineTemplate) ? (
                                     <TD className="text-right">
@@ -147,7 +143,7 @@ export default async function RecurringInvoiceDetailPage({
                                     </TD>
                                 ) : null}
                                 <TD className="text-right">
-                                    {formatGBP(lineNetPence(line))}
+                                    {formatMoney(lineNetPence(line), template.currency)}
                                 </TD>
                             </TR>
                         ))}
@@ -160,9 +156,7 @@ export default async function RecurringInvoiceDetailPage({
                     Generated invoices
                 </h2>
                 {generatedInvoices.length === 0 ? (
-                    <p className="text-sm text-muted">
-                        No invoices generated yet.
-                    </p>
+                    <EmptyState description="No invoices generated yet." />
                 ) : (
                     <Table>
                         <THead>

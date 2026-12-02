@@ -19,6 +19,7 @@ export type NavIcon =
     | 'bank'
     | 'spending'
     | 'reports'
+    | 'yearEnd'
     | 'dividends'
     | 'shareholders'
     | 'reserves'
@@ -42,7 +43,9 @@ export type NavIcon =
     | 'company'
     | 'payments'
     | 'reminders'
-    | 'assistant';
+    | 'templates'
+    | 'assistant'
+    | 'hmrc';
 
 export interface NavItem {
     href: string;
@@ -51,6 +54,12 @@ export interface NavItem {
     permission: Permission;
     /** Optional item the person can hide from their menu. Omitted = core. */
     feature?: MenuFeature;
+    /** Only shown when the deployment can call the AI Gateway. */
+    requiresAi?: true;
+    /** Only shown to VAT registered companies. */
+    requiresVat?: true;
+    /** Only shown to this kind of business. */
+    requiresEntity?: 'sole_trader' | 'limited_company';
     /** Other paths that highlight this item (e.g. pages under the Settings hub). */
     activePrefixes?: string[];
     /** Phase the section is planned for (shown as a badge in stubs). */
@@ -91,6 +100,8 @@ export interface SettingsPage extends NavItem {
     section: 'you' | 'business' | 'team';
     /** Hide from people with this permission (they edit it elsewhere). */
     hideWithPermission?: Permission;
+    /** Only shown once the server is set up to connect to HMRC. */
+    requiresHmrc?: true;
 }
 
 /** Destinations on the Settings hub, filtered by permission like the sidebar. */
@@ -146,12 +157,29 @@ export const SETTINGS_PAGES: SettingsPage[] = [
         section: 'business',
     },
     {
+        href: '/settings/document-templates',
+        label: 'Document Templates',
+        description: 'Choose how invoices, quotes and credit notes look, or design your own.',
+        icon: 'templates',
+        permission: 'settings:manage',
+        section: 'business',
+    },
+    {
         href: '/settings/payments',
         label: 'Online payments',
         description: 'Let clients pay invoices by card.',
         icon: 'payments',
         permission: 'settings:manage',
         section: 'business',
+    },
+    {
+        href: '/settings/hmrc',
+        label: 'HMRC',
+        description: 'Connect to HMRC so Alfa can file returns for you.',
+        icon: 'hmrc',
+        permission: 'tax:connect',
+        section: 'business',
+        requiresHmrc: true,
     },
     {
         href: '/settings/reminders',
@@ -198,11 +226,13 @@ export const SETTINGS_PAGES: SettingsPage[] = [
 /** Settings hub destinations this person should see. */
 export function visibleSettingsPages(
     permissionCheck: (permission: Permission) => boolean,
+    available: { hmrc?: boolean } = {},
 ): SettingsPage[] {
     return SETTINGS_PAGES.filter(
         (page) =>
             permissionCheck(page.permission) &&
-            !(page.hideWithPermission && permissionCheck(page.hideWithPermission)),
+            !(page.hideWithPermission && permissionCheck(page.hideWithPermission)) &&
+            !(page.requiresHmrc && !available.hmrc),
     );
 }
 
@@ -229,6 +259,13 @@ export const NAV_GROUPS: NavGroup[] = [
                 icon: 'bookkeeper',
                 permission: 'accounts:read',
                 feature: 'bookkeeper',
+                requiresAi: true,
+            },
+            {
+                href: '/queries',
+                label: 'Queries',
+                icon: 'queries',
+                permission: 'queries:read',
             },
         ],
     },
@@ -362,6 +399,12 @@ export const NAV_GROUPS: NavGroup[] = [
                 permission: 'filing:read',
             },
             {
+                href: '/year-end',
+                label: 'Year end',
+                icon: 'yearEnd',
+                permission: 'filing:read',
+            },
+            {
                 href: '/profitability',
                 label: 'Profitability',
                 icon: 'profitability',
@@ -376,16 +419,24 @@ export const NAV_GROUPS: NavGroup[] = [
                 feature: 'forecast',
             },
             {
+                href: '/vat-returns',
+                label: 'VAT returns',
+                icon: 'hmrc',
+                permission: 'filing:read',
+                requiresVat: true,
+            },
+            {
+                href: '/income-tax',
+                label: 'Income Tax',
+                icon: 'hmrc',
+                permission: 'filing:read',
+                requiresEntity: 'sole_trader',
+            },
+            {
                 href: '/deadlines',
                 label: 'Deadlines',
                 icon: 'deadlines',
                 permission: 'filing:read',
-            },
-            {
-                href: '/queries',
-                label: 'Queries',
-                icon: 'queries',
-                permission: 'queries:read',
             },
         ],
     },
@@ -411,13 +462,20 @@ export function flattenNavItems(groups: NavGroup[]): NavItem[] {
 export interface NavFilter {
     permissionCheck: (permission: Permission) => boolean;
     entityType?: string | null;
+    /** Whether AI is set up on this deployment (`aiGatewayConfigured()`). */
+    aiAvailable: boolean;
     /** Optional items this person shows. Null or omitted shows every item. */
     enabledFeatures?: readonly MenuFeature[] | null;
+    /** Whether the company is VAT registered; VAT-only items are hidden when false. */
+    vatRegistered?: boolean;
 }
 
 /** Whether the item exists for this role and entity type, shown or not. */
 function isAvailable(item: NavItem, filter: NavFilter): boolean {
     if (!filter.permissionCheck(item.permission)) return false;
+    if (item.requiresAi && !filter.aiAvailable) return false;
+    if (item.requiresVat && filter.vatRegistered === false) return false;
+    if (item.requiresEntity && filter.entityType !== item.requiresEntity) return false;
     if (item.feature && !featureAppliesTo(item.feature, filter.entityType)) {
         return false;
     }
@@ -462,6 +520,13 @@ export function hiddenNavGroups(groups: NavGroup[], filter: NavFilter): NavGroup
             isAvailable(item, filter) &&
             item.feature !== undefined &&
             !isFeatureEnabled(item.feature, filter.enabledFeatures),
+    );
+}
+
+/** Optional items that disappear when AI isn't set up on the deployment. */
+export function aiOnlyFeatures(groups: NavGroup[]): MenuFeature[] {
+    return flattenNavItems(groups).flatMap((item) =>
+        item.requiresAi && item.feature ? [item.feature] : [],
     );
 }
 

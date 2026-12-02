@@ -3,7 +3,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { guardTenantPage, hasPermission } from "@/lib/auth";
 import { OpeningBalancesForm } from "@/components/ledger/opening-balances-form";
-import { Card, CardTitle, CardValue } from "@/components/ui/card";
+import { SetupStepBanner } from "@/components/data-onboarding/setup-step-banner";
+import { Card, CardTitle, CardValue, cardClasses } from "@/components/ui/card";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { financialYearStartDate } from "@/lib/dates";
 import { addDays, ctPaymentDueDate } from "@/lib/ledger/corporation-tax";
@@ -14,6 +15,8 @@ import {
 } from "@/lib/ledger/queries";
 import { formatGBP } from "@/lib/money";
 import { DisplayDate } from "@/components/date-format-provider";
+import { Callout } from "@/components/ui/callout";
+import { PageHeader } from "@/components/ui/page-header";
 
 export const metadata: Metadata = { title: "Tax & reserves" };
 
@@ -28,8 +31,13 @@ function percent(rate: number): string {
   return `${(rate * 100).toFixed(1)}%`;
 }
 
-export default async function ReservesPage() {
+export default async function ReservesPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>;
+}) {
   const { companyId, entityType } = await guardTenantPage("filing:read");
+  const sp = await searchParams;
   if (entityType !== "limited_company") redirect("/reports");
   const canSetOpening = await hasPermission("books:lock");
 
@@ -52,19 +60,19 @@ export default async function ReservesPage() {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-semibold">Tax &amp; reserves</h1>
-      <p className="mt-1 max-w-2xl text-muted">
-        A running estimate of corporation tax and of the profit the company can pay out as
-        dividends. Your accountant finalises the real figures.
-      </p>
+      <SetupStepBanner stepId="opening_balances" entityType={entityType} from={sp.from} />
+      <PageHeader
+        title={<>Tax &amp; reserves</>}
+        description="A running estimate of corporation tax and of the profit the company can pay out as dividends. Your accountant finalises the real figures."
+      />
 
       {!position.hasOpeningBalances ? (
-        <p className="mt-6 max-w-2xl rounded-xl bg-wash px-4 py-3 text-sm">
+        <Callout className="mt-6 max-w-2xl">
           These figures start from the first records in Alfa. If the company traded before
           then, add the retained earnings from its last balance sheet below
           {canSetOpening ? "" : " (an admin or your accountant can do this)"}, or reserves
           will be understated.
-        </p>
+        </Callout>
       ) : null}
 
       <div className="mt-6 grid gap-4 sm:grid-cols-3">
@@ -180,12 +188,28 @@ export default async function ReservesPage() {
       </section>
 
       {canSetOpening ? (
-        <section className="mt-10 rounded-2xl border border-border bg-surface p-5">
+        <section
+          id="opening-balances"
+          className={cardClasses("mt-10 scroll-mt-6")}
+        >
           <h2 className="font-display text-lg font-semibold">Opening balances</h2>
           <p className="mb-4 mt-1 max-w-2xl text-sm text-muted">
             For a company that traded before its records in Alfa. Enter the figures from the
             last filed accounts. Records dated on or before this date are then left out of the
             reserves and director&apos;s loan figures. Clear the date to remove them.
+          </p>
+          <p className="mb-4 max-w-2xl text-sm">
+            <Link
+              href={`/reserves/trial-balance${sp.from ? `?from=${encodeURIComponent(sp.from)}` : ""}`}
+              className="font-medium text-navy underline underline-offset-2 hover:no-underline"
+            >
+              Upload a trial balance instead
+            </Link>
+            <span className="text-muted">
+              {" "}
+              from Xero, QuickBooks or your accountant, and Alfa fills these in, with each bank
+              account&apos;s balance.
+            </span>
           </p>
           <OpeningBalancesForm
             openingBalancesAsAt={settings.openingBalancesAsAt}

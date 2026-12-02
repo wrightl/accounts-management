@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, MoreHorizontal, Receipt, X, type LucideIcon } from "lucide-react";
+import { Check, CreditCard, MessageSquareText, MoreHorizontal, Pencil, Plus, Receipt, RefreshCw, Tags, Trash2, Upload, X, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAlert } from "@/components/ui/alert-dialog";
 import { Dialog, DialogActions } from "@/components/ui/dialog";
@@ -19,6 +19,7 @@ import {
   dismissBankMatch,
   dismissBankMatchesBatch,
   explainBankCreditAction,
+  explainBankCreditsAction,
   renameBankSpendingCategoryAction,
   runSuggestMatches,
   unlinkExpenseAction,
@@ -27,6 +28,7 @@ import {
 } from "@/actions/bank";
 import { BankImportForm } from "@/components/bank/bank-import-form";
 import { AttachExpenseDialog } from "@/components/bank/expense-link-dialog";
+import { OwnerExplainDialog } from "@/components/bank/owner-explain-dialog";
 import { useNewExpenseFromBankList } from "@/components/bank/bank-list-position";
 import { CompanyCardsDialog } from "@/components/bank/company-cards-dialog";
 import type { BankAccountCards } from "@/lib/bank/company-cards";
@@ -41,13 +43,18 @@ import { explainMatch } from "@/lib/bookkeeper/explain";
 import { cn } from "@/lib/utils";
 import type { ActionResult } from "@/actions/result";
 import type { BankSpendingCategoryRow } from "@/lib/bank/spending-categories";
+import type { LabelWithUsage } from "@/lib/labels/queries";
+import { ManageLabelsButton } from "@/components/labels/manage-labels";
 import { DisplayDate } from "@/components/date-format-provider";
 
 function isCreditExplainMatchType(value: string | null): boolean {
   return (
     value === "other_income" ||
     value === "transfer" ||
-    value === "tax_or_loan"
+    value === "tax_or_loan" ||
+    value === "drawings" ||
+    value === "money_put_in" ||
+    value === "salary"
   );
 }
 
@@ -201,6 +208,7 @@ export function SuggestMatchesDialog({
                         runAction(() => confirmBankMatch(item.matchId), [item.matchId])
                       }
                     >
+                      <Check className="h-4 w-4" />
                       Accept
                     </Button>
                     <Button
@@ -211,6 +219,7 @@ export function SuggestMatchesDialog({
                         runAction(() => dismissBankMatch(item.matchId), [item.matchId])
                       }
                     >
+                      <X className="h-4 w-4" />
                       Decline
                     </Button>
                   </div>
@@ -235,6 +244,7 @@ export function SuggestMatchesDialog({
                 )
               }
             >
+              <X className="h-4 w-4" />
               Decline all
             </Button>
             <Button
@@ -247,6 +257,7 @@ export function SuggestMatchesDialog({
                 )
               }
             >
+              <Check className="h-4 w-4" />
               Accept all
             </Button>
           </>
@@ -263,14 +274,20 @@ export function BankToolbar({
   canWrite,
   customCategories,
   accountCards = [],
+  importOpenByDefault = false,
+  labels,
 }: {
   canWrite: boolean;
   customCategories: BankSpendingCategoryRow[];
   /** Bank accounts with their card endings, for the Company cards dialog. */
   accountCards?: BankAccountCards[];
+  /** Open the import dialog on arrival (`?import=1`, from the history checklist). */
+  importOpenByDefault?: boolean;
+  /** Shared labels, for the Labels button. Omitted when labels don't apply. */
+  labels?: LabelWithUsage[];
 }) {
   const router = useRouter();
-  const [importOpen, setImportOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(importOpenByDefault);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [cardsOpen, setCardsOpen] = useState(false);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
@@ -286,12 +303,10 @@ export function BankToolbar({
   return (
     <>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" onClick={() => setImportOpen(true)}>
-          Import
-        </Button>
+        {labels ? <ManageLabelsButton labels={labels} /> : null}
         <Button
           type="button"
-          variant="secondary"
+          variant="ghost"
           disabled={pending}
           onClick={() => {
             startTransition(async () => {
@@ -303,13 +318,20 @@ export function BankToolbar({
             });
           }}
         >
+          <RefreshCw className="h-4 w-4" />
           {pending ? "Matching…" : "Re-run suggestions"}
         </Button>
-        <Button type="button" variant="secondary" onClick={() => setCategoriesOpen(true)}>
+        <Button type="button" variant="ghost" onClick={() => setCategoriesOpen(true)}>
+          <Tags className="h-4 w-4" />
           Categories
         </Button>
-        <Button type="button" variant="secondary" onClick={() => setCardsOpen(true)}>
+        <Button type="button" variant="ghost" onClick={() => setCardsOpen(true)}>
+          <CreditCard className="h-4 w-4" />
           Company cards
+        </Button>
+        <Button type="button" onClick={() => setImportOpen(true)}>
+          <Upload className="h-4 w-4" />
+          Import
         </Button>
       </div>
       <CustomCategoriesDialog
@@ -573,6 +595,7 @@ function CustomCategoryRow({
           disabled={disabled || pending}
           onClick={() => setEditing(true)}
         >
+          <Pencil className="h-4 w-4" />
           Rename
         </Button>
         <Button
@@ -582,6 +605,7 @@ function CustomCategoryRow({
           title={inUse ? "Re-categorise or rename its transactions first" : undefined}
           onClick={() => run(() => deleteBankSpendingCategory(category.id))}
         >
+          <Trash2 className="h-4 w-4" />
           {pending ? "Removing…" : "Remove"}
         </Button>
       </div>
@@ -638,6 +662,7 @@ function CustomCategoriesDialog({
           />
         </div>
         <Button type="submit" disabled={pending || !name.trim()}>
+          <Plus className="h-4 w-4" />
           {pending ? "Adding…" : "Add"}
         </Button>
       </form>
@@ -673,14 +698,18 @@ function CustomCategoriesDialog({
 export function ExplainCreditDialog({
   open,
   onClose,
-  transactionId,
+  onSaved,
+  transactionIds,
   incomeCategories,
 }: {
   open: boolean;
   onClose: () => void;
-  transactionId: string;
+  /** Called after a successful save, before the dialog closes. */
+  onSaved?: () => void;
+  transactionIds: readonly string[];
   incomeCategories: readonly string[];
 }) {
+  const count = transactionIds.length;
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -694,11 +723,16 @@ export function ExplainCreditDialog({
   };
 
   return (
-    <Dialog open={open} onClose={handleClose} title="Explain credit">
+    <Dialog
+      open={open}
+      onClose={handleClose}
+      title={count === 1 ? "Explain credit" : `Explain ${count} credits`}
+    >
       <p className="text-sm text-muted">
-        Mark this incoming payment as other income, a transfer, or tax or loan
-        so it leaves the unreconciled list. Client payments should be matched to
-        an invoice instead.
+        {count === 1
+          ? "Mark this incoming payment as other income, a transfer, or tax or loan so it leaves the unreconciled list."
+          : `Give all ${count} incoming payments the same explanation so they leave the unreconciled list.`}{" "}
+        Client payments should be matched to an invoice instead.
       </p>
       <div className="mt-4 space-y-3">
         <div>
@@ -756,17 +790,27 @@ export function ExplainCreditDialog({
           onClick={() => {
             setError(null);
             startTransition(async () => {
-              const result = await explainBankCreditAction({
-                transactionId,
+              const explanation = {
                 matchType,
                 incomeCategory:
                   matchType === "other_income" ? incomeCategory : null,
                 note: note.trim() || null,
-              });
+              };
+              const result =
+                count === 1
+                  ? await explainBankCreditAction({
+                      transactionId: transactionIds[0],
+                      ...explanation,
+                    })
+                  : await explainBankCreditsAction({
+                      transactionIds: [...transactionIds],
+                      ...explanation,
+                    });
               if (!result.ok) {
                 setError(result.error ?? "Could not explain credit");
                 return;
               }
+              onSaved?.();
               router.refresh();
               onClose();
             });
@@ -956,6 +1000,7 @@ export function ReconciliationCell({
   const [pending, startTransition] = useTransition();
   const [explainOpen, setExplainOpen] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
+  const [ownerOpen, setOwnerOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { newExpenseHref, rememberPosition } = useNewExpenseFromBankList();
   const state = reconciliationState(row);
@@ -1037,20 +1082,30 @@ export function ReconciliationCell({
           items={[
             { key: "attach", label: "Link existing expense…", onSelect: () => setAttachOpen(true) },
             createExpenseItem,
+            { key: "owner", label: "Not an expense: pay or drawings…", onSelect: () => setOwnerOpen(true) },
           ]}
         />
       );
     } else if (state === "unreconciled" && isIncoming) {
       actions = (
-        <Button
-          type="button"
-          variant="ghost"
-          className="px-3 py-1"
-          disabled={pending}
-          onClick={() => setExplainOpen(true)}
-        >
-          Explain
-        </Button>
+        <>
+          <Button
+            type="button"
+            variant="ghost"
+            className="px-3 py-1"
+            disabled={pending}
+            onClick={() => setExplainOpen(true)}
+          >
+            <MessageSquareText className="h-4 w-4" />
+            Explain
+          </Button>
+          <RowActionsMenu
+            disabled={pending}
+            items={[
+              { key: "owner", label: "Money the owner put in…", onSelect: () => setOwnerOpen(true) },
+            ]}
+          />
+        </>
       );
     } else if (state === "matched" && row.matchType === "expense" && matchId) {
       actions = (
@@ -1138,7 +1193,7 @@ export function ReconciliationCell({
         <ExplainCreditDialog
           open={explainOpen}
           onClose={() => setExplainOpen(false)}
-          transactionId={row.id}
+          transactionIds={[row.id]}
           incomeCategories={incomeCategories}
         />
       ) : null}
@@ -1147,6 +1202,14 @@ export function ReconciliationCell({
           open={attachOpen}
           onClose={() => setAttachOpen(false)}
           transactionId={row.id}
+        />
+      ) : null}
+      {ownerOpen ? (
+        <OwnerExplainDialog
+          open={ownerOpen}
+          onClose={() => setOwnerOpen(false)}
+          transactionId={row.id}
+          incoming={isIncoming}
         />
       ) : null}
     </div>

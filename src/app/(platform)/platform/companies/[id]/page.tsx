@@ -1,12 +1,20 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { BackLink } from "@/components/ui/back-link";
 import { requirePlatformAdmin } from "@/lib/platform";
 import { hasDatabaseClient } from "@/db";
-import { getPlatformCompanyDetail } from "@/lib/platform/queries";
+import {
+  countCompanySupportNotes,
+  getPlatformCompanyDetail,
+  listCompanySupportNotes,
+} from "@/lib/platform/queries";
+import { ListPagination } from "@/components/ui/list-pagination";
+import { listPageHref, parseListPaging, fetchPage } from "@/lib/list-paging";
 import { getCompanyBillingDetail } from "@/lib/platform/billing-queries";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
 import {
   CompanyDeleteForm,
+  CompanyDemoResetForm,
   CompanyInviteAdminForm,
   CompanySupportNoteForm,
   CompanySuspendForm,
@@ -16,14 +24,19 @@ import { MemberActions } from "@/components/platform/member-actions";
 import { StatusPill } from "@/components/platform/status-pill";
 import { stripeDashboardUrl } from "@/lib/billing/stripe-dashboard";
 import { DisplayDate } from "@/components/date-format-provider";
+import { cardClasses } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
 
 export default async function PlatformCompanyDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<Record<string, string | undefined>>;
 }) {
   await requirePlatformAdmin();
   const { id } = await params;
+  const sp = await searchParams;
 
   if (!hasDatabaseClient()) {
     return (
@@ -37,18 +50,20 @@ export default async function PlatformCompanyDetailPage({
   const detail = await getPlatformCompanyDetail(id);
   if (!detail) notFound();
 
-  const { company, members, recentAudit, notes, inboundCounts, sendCounts } =
-    detail;
-  const { billing, entitlements } = await getCompanyBillingDetail(id);
+  const { company, members, recentAudit, inboundCounts, sendCounts } = detail;
+  const [{ billing, entitlements }, { rows: notes, ...notesPaging }] = await Promise.all([
+    getCompanyBillingDetail(id),
+    fetchPage(
+      parseListPaging(sp, "notes"),
+      () => countCompanySupportNotes(id),
+      (window) => listCompanySupportNotes(id, window),
+    ),
+  ]);
 
   return (
     <div>
-      <p className="text-sm text-muted">
-        <Link href="/platform/companies" className="hover:underline">
-          ← Companies
-        </Link>
-      </p>
-      <div className="mt-2 flex flex-wrap items-start justify-between gap-4">
+      <BackLink href="/platform/companies">Companies</BackLink>
+      <div className="mt-4 flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-semibold">{company.name}</h1>
           <p className="mt-1 text-muted">
@@ -56,6 +71,9 @@ export default async function PlatformCompanyDetailPage({
             <span className="font-mono text-xs">{company.slug}</span>
           </p>
         </div>
+        {company.isDemo ? (
+          <StatusPill status="demo" label="Demo company" tone="info" className="!text-sm normal-case" />
+        ) : null}
         {company.suspendedAt ? (
           <StatusPill
             status="suspended"
@@ -66,7 +84,7 @@ export default async function PlatformCompanyDetailPage({
       </div>
 
       <div className="mt-8 grid gap-6 lg:grid-cols-2">
-        <section className="rounded-2xl border border-border bg-white p-5">
+        <section className={cardClasses()}>
           <h2 className="font-display text-lg font-semibold">Profile</h2>
           <dl className="mt-3 space-y-2 text-sm">
             <div className="flex justify-between gap-4">
@@ -80,6 +98,10 @@ export default async function PlatformCompanyDetailPage({
             <div className="flex justify-between gap-4">
               <dt className="text-muted">Email</dt>
               <dd>{company.email ?? "—"}</dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-muted">Accounts email</dt>
+              <dd>{company.accountsEmail ?? "—"}</dd>
             </div>
             <div className="flex justify-between gap-4">
               <dt className="text-muted">Company number</dt>
@@ -96,7 +118,7 @@ export default async function PlatformCompanyDetailPage({
           </dl>
         </section>
 
-        <section className="rounded-2xl border border-border bg-white p-5">
+        <section className={cardClasses()}>
           <h2 className="font-display text-lg font-semibold">Job counts</h2>
           <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
             <div>
@@ -137,7 +159,7 @@ export default async function PlatformCompanyDetailPage({
           readOnly={entitlements.readOnly}
         />
 
-        <section className="rounded-2xl border border-border bg-white p-5">
+        <section className={cardClasses()}>
           <h2 className="font-display text-lg font-semibold">Invite admin</h2>
           <p className="mt-1 text-sm text-muted">
             Send a Clerk invite and attach the user as company admin.
@@ -217,9 +239,16 @@ export default async function PlatformCompanyDetailPage({
             ))
           )}
         </ul>
+        <ListPagination
+          {...notesPaging}
+          href={(to) => listPageHref(`/platform/companies/${company.id}`, sp, to, "notes")}
+        />
       </section>
 
       <div className="mt-8 grid gap-6 lg:grid-cols-2">
+        {company.isDemo ? (
+          <CompanyDemoResetForm companyId={company.id} companyName={company.name} />
+        ) : null}
         <CompanySuspendForm
           companyId={company.id}
           suspended={Boolean(company.suspendedAt)}
@@ -243,7 +272,7 @@ export default async function PlatformCompanyDetailPage({
         </div>
         <div className="mt-3">
           {recentAudit.length === 0 ? (
-            <p className="text-sm text-muted">No audit entries.</p>
+            <EmptyState description="No audit entries." />
           ) : (
             <Table>
               <THead>

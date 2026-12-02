@@ -1,6 +1,9 @@
+import { UserPlus } from "lucide-react";
 import Link from "next/link";
 import { guardTenantPage } from "@/lib/auth";
-import { listUsers } from "@/lib/users";
+import { listUserPage } from "@/lib/users";
+import { ListPagination } from "@/components/ui/list-pagination";
+import { listPageHref, parseListPaging } from "@/lib/list-paging";
 import { userStatus, userStatusLabel } from "@/lib/users/display";
 import { countPendingReimbursementsByPayee } from "@/lib/reimbursements/queries";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
@@ -9,12 +12,18 @@ import { DeleteUserButton } from "@/components/users/delete-user-button";
 import { roleLabel } from "@/lib/roles";
 import { buttonClasses } from "@/components/ui/button";
 import { SettingsPageHeader } from "@/components/settings/settings-page-header";
+import { EmptyState } from "@/components/ui/empty-state";
 
-export default async function UsersPage() {
+export default async function UsersPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>;
+}) {
   const session = await guardTenantPage("users:manage");
+  const sp = await searchParams;
 
-  const [rows, pendingByPayee] = await Promise.all([
-    listUsers(session.companyId),
+  const [{ rows, ...paging }, pendingByPayee] = await Promise.all([
+    listUserPage(session.companyId, parseListPaging(sp)),
     countPendingReimbursementsByPayee(session.companyId),
   ]);
 
@@ -25,6 +34,7 @@ export default async function UsersPage() {
         description="Invite co-founders and your accountant, and set what each person can do."
         actions={
           <Link href="/users/new" className={buttonClasses("primary")}>
+            <UserPlus className="h-4 w-4" />
             Invite user
           </Link>
         }
@@ -32,9 +42,7 @@ export default async function UsersPage() {
 
       <div>
         {rows.length === 0 ? (
-          <p className="text-sm text-muted">
-            No users yet. Invite someone to get started.
-          </p>
+          <EmptyState description="No users yet. Invite someone to get started." />
         ) : (
           <Table>
             <THead>
@@ -62,7 +70,7 @@ export default async function UsersPage() {
                     <div className="flex flex-wrap items-center gap-3">
                       <Link
                         href={`/users/${u.id}/edit`}
-                        className="text-sm text-brand hover:underline"
+                        className="text-sm text-foreground underline underline-offset-2"
                       >
                         Edit
                       </Link>
@@ -89,6 +97,7 @@ export default async function UsersPage() {
             </TBody>
           </Table>
         )}
+        <ListPagination {...paging} href={(to) => listPageHref("/users", sp, to)} />
       </div>
     </div>
   );

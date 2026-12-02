@@ -1,4 +1,5 @@
 import "server-only";
+import { isDemoCompany } from "@/lib/demo/guard";
 import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import { companyMemberships, notifications, users } from "@/db/schema";
@@ -70,10 +71,13 @@ export async function notify(payload: NotifyPayload): Promise<NotifyResult> {
   let skipped = 0;
   const db = getDb();
   const emails: Promise<void>[] = [];
+  // A demo company's activity stays inside the app: no email or push.
+  const demo = await isDemoCompany(payload.companyId);
 
   for (const userId of recipientIds) {
     const matrix = await getEffectiveChannels(userId, payload.companyId);
-    const channels = resolveChannelsForEvent(matrix, payload.type);
+    const resolved = resolveChannelsForEvent(matrix, payload.type);
+    const channels = demo ? { ...resolved, email: false, push: false } : resolved;
 
     if (!channels.inApp && !channels.email && !channels.push) {
       skipped += 1;
@@ -154,6 +158,7 @@ export async function notify(payload: NotifyPayload): Promise<NotifyResult> {
     if (channels.push) {
       void sendPushToUser({
         userId,
+        companyId: payload.companyId,
         title: payload.title,
         body: payload.body,
         href: payload.href ?? null,

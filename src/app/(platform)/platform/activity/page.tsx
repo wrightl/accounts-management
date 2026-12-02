@@ -8,23 +8,20 @@ import {
 } from "@/lib/platform/queries";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
 import { ExpandableText } from "@/components/platform/expandable-text";
-import { ClearFilters, Pager, parseOffset } from "@/components/platform/pager";
+import { ClearFilters } from "@/components/platform/pager";
+import { ListPagination } from "@/components/ui/list-pagination";
+import { listPageHref, parseListPaging, fetchPage } from "@/lib/list-paging";
 import { DisplayDate } from "@/components/date-format-provider";
+import { EmptyState } from "@/components/ui/empty-state";
 
-const PAGE_SIZE = 50;
 
 export default async function PlatformActivityPage({
   searchParams,
 }: {
-  searchParams: Promise<{
-    companyId?: string;
-    action?: string;
-    offset?: string;
-  }>;
+  searchParams: Promise<Record<string, string | undefined>>;
 }) {
   await requirePlatformAdmin();
   const params = await searchParams;
-  const offset = parseOffset(params.offset);
 
   if (!hasDatabaseClient()) {
     return (
@@ -39,9 +36,12 @@ export default async function PlatformActivityPage({
     companyId: params.companyId || undefined,
     actionPrefix: params.action || undefined,
   };
-  const [rows, total, companyOptions] = await Promise.all([
-    listPlatformActivity({ ...filters, limit: PAGE_SIZE, offset }),
-    countPlatformActivity(filters),
+  const [{ rows, ...paging }, companyOptions] = await Promise.all([
+    fetchPage(
+      parseListPaging(params),
+      () => countPlatformActivity(filters),
+      (window) => listPlatformActivity({ ...filters, ...window }),
+    ),
     listCompanyOptions(),
   ]);
 
@@ -56,7 +56,7 @@ export default async function PlatformActivityPage({
         <select
           name="companyId"
           defaultValue={params.companyId ?? ""}
-          className="rounded-lg border border-border bg-white px-3 py-2 text-sm"
+          className="rounded-xl border border-border bg-white px-3 py-2 text-sm"
         >
           <option value="">All companies</option>
           {companyOptions.map((c) => (
@@ -69,7 +69,7 @@ export default async function PlatformActivityPage({
           name="action"
           defaultValue={params.action ?? ""}
           placeholder="Action prefix (e.g. platform.)"
-          className="rounded-lg border border-border px-3 py-2 text-sm"
+          className="rounded-xl border border-border px-3 py-2 text-sm"
         />
         <button
           type="submit"
@@ -85,7 +85,7 @@ export default async function PlatformActivityPage({
 
       <div className="mt-6">
         {rows.length === 0 ? (
-          <p className="text-sm text-muted">No activity matching filters.</p>
+          <EmptyState description="No activity matching filters." />
         ) : (
           <Table>
             <THead>
@@ -130,17 +130,9 @@ export default async function PlatformActivityPage({
         )}
       </div>
 
-      <Pager
-        path="/platform/activity"
-        params={{ companyId: params.companyId, action: params.action }}
-        offset={offset}
-        pageSize={PAGE_SIZE}
-        shown={rows.length}
-        total={total}
-        firstLabel="« Newest"
-        newerLabel="← Newer"
-        olderLabel="Older →"
-        lastLabel="Oldest »"
+      <ListPagination
+        {...paging}
+        href={(to) => listPageHref("/platform/activity", params, to)}
       />
     </div>
   );

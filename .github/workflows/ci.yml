@@ -48,6 +48,11 @@ jobs:
 
       - name: Unit & integration tests (shard ${{ matrix.shard }}/3)
         run: npx vitest run --shard=${{ matrix.shard }}/3
+        env:
+          # HMRC sandbox application for the fraud prevention header check
+          # (tests/integration/hmrc-fraud-headers-sandbox.test.ts). Skipped when unset.
+          HMRC_SANDBOX_CLIENT_ID: ${{ secrets.HMRC_SANDBOX_CLIENT_ID }}
+          HMRC_SANDBOX_CLIENT_SECRET: ${{ secrets.HMRC_SANDBOX_CLIENT_SECRET }}
 
   build-e2e:
     runs-on: ubuntu-latest
@@ -181,6 +186,17 @@ jobs:
           name: npm-audit
           path: agent-output/
 
+      # The change to review, without the generated Drizzle snapshots. The
+      # migration SQL in drizzle/ stays in.
+      - name: PR diff
+        if: steps.cap.outputs.continue == 'true'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          mkdir -p agent-output
+          git diff "origin/${BASE_REF}...HEAD" -- . ':(exclude)drizzle/meta' > agent-output/pr.diff
+          wc -l agent-output/pr.diff
+
       - name: Run reviewer
         id: claude
         if: steps.cap.outputs.continue == 'true'
@@ -190,7 +206,7 @@ jobs:
           github_token: ${{ steps.app.outputs.token }}
           prompt: |
             Review PR #${{ github.event.pull_request.number }} in ${{ github.repository }}.
-            The branch is checked out; see the change with `gh pr diff ${{ github.event.pull_request.number }}`.
+            The branch is checked out; the change is in agent-output/pr.diff (generated drizzle/meta snapshots left out).
             Dependency audit output is in agent-output/npm-audit.txt (may be absent).
             Post inline comments with mcp__github_inline_comment__create_inline_comment, then submit one review with
             `gh pr review ${{ github.event.pull_request.number }} --request-changes --body-file <file>` or `--comment --body-file <file>`.
@@ -199,7 +215,7 @@ jobs:
             --settings .claude/ci-settings.json
             --max-turns 30
             --max-budget-usd 3
-            --allowedTools "Read,Glob,Grep,Task,Write(agent-output/**),mcp__github_inline_comment__create_inline_comment,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr review:*)"
+            --allowedTools "Read,Glob,Grep,Task,Write(agent-output/**),mcp__github_inline_comment__create_inline_comment,Bash(gh pr view:*),Bash(gh pr review:*)"
 
       - name: Record run
         if: always() && steps.cap.outputs.continue == 'true'

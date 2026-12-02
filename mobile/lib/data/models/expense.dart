@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+
+import '../../core/utils/formatters.dart';
 import '../../core/utils/json.dart';
 
 class Expense {
@@ -6,11 +9,17 @@ class Expense {
     required this.companyId,
     required this.description,
     required this.amountPence,
+    this.currency,
+    this.originalAmountMinor,
+    this.amountFormatted,
     required this.category,
     required this.expenseDate,
     required this.status,
     required this.billable,
     this.vatRate = 0,
+    this.taxCode,
+    this.taxCodeLabel,
+    this.vatPence = 0,
     this.clientId,
     this.clientName,
     this.paidByUserId,
@@ -19,6 +28,8 @@ class Expense {
     required this.receipts,
     this.createdByName,
     this.paymentSource,
+    this.notes,
+    this.labels = const [],
     required this.createdAt,
     required this.updatedAt,
   });
@@ -27,11 +38,30 @@ class Expense {
   final String companyId;
   final String description;
   final int amountPence;
+
+  /// The currency paid in, when not sterling; [amountPence] is the converted
+  /// sterling figure the books use.
+  final String? currency;
+
+  /// The amount in [currency], in minor units (cents).
+  final int? originalAmountMinor;
+
+  /// As the web shows it, e.g. "£9.60 (US\$12.00)".
+  final String? amountFormatted;
   final String category;
   final DateTime expenseDate;
   final String status;
   final bool billable;
   final int vatRate;
+
+  /// e.g. `reduced`; null from servers older than tax codes.
+  final String? taxCode;
+
+  /// e.g. "Reduced rate", as the web shows it.
+  final String? taxCodeLabel;
+
+  /// The VAT on the expense, in pence.
+  final int vatPence;
   final String? clientId;
   final String? clientName;
   final String? paidByUserId;
@@ -42,6 +72,10 @@ class Expense {
 
   /// How a pending emailed expense was probably paid; null once reviewed.
   final ExpensePaymentSource? paymentSource;
+
+  /// The team's own note and labels; not part of the accountant pack.
+  final String? notes;
+  final List<ExpenseLabel> labels;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -53,17 +87,35 @@ class Expense {
 
   String get statusLabel => expenseStatusLabel(status);
 
+  bool get isForeign => currency != null && originalAmountMinor != null;
+
+  /// Sterling, then the amount paid when in another currency, as on the web.
+  String get displayAmount =>
+      amountFormatted ?? CurrencyUtils.formatPence(amountPence);
+
   factory Expense.fromJson(Map<String, dynamic> json) {
     return Expense(
       id: asString(json['id']),
       companyId: asString(json['companyId']),
       description: asString(json['description']),
       amountPence: asInt(json['amountPence']),
+      currency: json['currency'] is String ? json['currency'] as String : null,
+      originalAmountMinor: json['originalAmountMinor'] == null
+          ? null
+          : asInt(json['originalAmountMinor']),
+      amountFormatted: json['amountFormatted'] is String
+          ? json['amountFormatted'] as String
+          : null,
       category: asString(json['category'], 'Other'),
       expenseDate: asDateTime(json['expenseDate'] ?? json['spentAt']),
       status: asString(json['status'], 'recorded'),
       billable: json['billable'] == true,
       vatRate: asInt(json['vatRate']),
+      taxCode: json['taxCode'] is String ? json['taxCode'] as String : null,
+      taxCodeLabel: json['taxCodeLabel'] is String
+          ? json['taxCodeLabel'] as String
+          : null,
+      vatPence: asInt(json['vatPence']),
       clientId: json['clientId'] as String?,
       clientName: json['clientName'] as String?,
       paidByUserId: json['paidByUserId'] as String?,
@@ -77,10 +129,40 @@ class Expense {
       paymentSource: json['paymentSource'] is Map
           ? ExpensePaymentSource.fromJson(asMap(json['paymentSource']))
           : null,
+      notes: json['notes'] is String && (json['notes'] as String).isNotEmpty
+          ? json['notes'] as String
+          : null,
+      labels: asList(json['labels'])
+          .whereType<Map>()
+          .map((e) => ExpenseLabel.fromJson(asMap(e)))
+          .toList(),
       createdAt: asDateTime(json['createdAt']),
       updatedAt: asDateTime(json['updatedAt'] ?? json['createdAt']),
     );
   }
+}
+
+/// A company label, as on the web (name and one of the web's colours).
+class ExpenseLabel {
+  ExpenseLabel({required this.id, required this.name, required this.color});
+
+  final String id;
+  final String name;
+  final String color;
+
+  factory ExpenseLabel.fromJson(Map<String, dynamic> json) => ExpenseLabel(
+        id: asString(json['id']),
+        name: asString(json['name']),
+        color: asString(json['color'], 'slate'),
+      );
+}
+
+/// One page of the expense list.
+class ExpensePage {
+  ExpensePage({required this.items, required this.hasMore});
+
+  final List<Expense> items;
+  final bool hasMore;
 }
 
 /// The server's suggestion for how an emailed expense was paid, and why.
@@ -134,10 +216,35 @@ class ExpenseReceipt {
   }
 }
 
+/// Receipt files the server accepts, as on the web upload.
+const receiptFileExtensions = ['pdf', 'jpg', 'jpeg', 'png', 'heic', 'webp'];
+
+bool isPdfPath(String path) => path.toLowerCase().endsWith('.pdf');
+
+/// A downloaded receipt file.
+class ReceiptFile {
+  ReceiptFile({
+    required this.filename,
+    required this.contentType,
+    required this.bytes,
+  });
+
+  final String filename;
+  final String contentType;
+  final Uint8List bytes;
+
+  bool get isImage => contentType.startsWith('image/');
+  bool get isPdf =>
+      contentType == 'application/pdf' ||
+      filename.toLowerCase().endsWith('.pdf');
+}
+
 class CreateExpenseRequest {
   CreateExpenseRequest({
     required this.description,
-    required this.amountPence,
+    this.amountPence,
+    this.currency,
+    this.originalAmount,
     required this.category,
     required this.expenseDate,
     required this.status,
@@ -146,12 +253,29 @@ class CreateExpenseRequest {
     this.clientId,
     this.orderId,
     this.vatRate = 0,
+    this.taxCode,
+    this.vatPounds,
+    this.vatSource,
     this.mileageMiles,
     this.mileageRatePence,
+    this.clientRequestId,
   });
 
+  /// One id per captured expense, so a retry after going offline isn't
+  /// saved twice.
+  final String? clientRequestId;
+
   final String description;
-  final int amountPence;
+
+  /// Sterling. Leave null for a foreign expense to have the server convert
+  /// [originalAmount] at the Bank of England rate.
+  final int? amountPence;
+
+  /// Set with [originalAmount] when paid in another currency.
+  final String? currency;
+
+  /// The amount paid in [currency], as typed, e.g. "12.50".
+  final String? originalAmount;
   final String category;
   final DateTime expenseDate;
 
@@ -161,7 +285,20 @@ class CreateExpenseRequest {
   final bool billable;
   final String? clientId;
   final String? orderId;
+
+  /// Still sent alongside [taxCode] for servers that only know rates.
   final int vatRate;
+
+  /// One of the codes from [ExpenseOptions.taxCodes]; null when the company
+  /// isn't VAT registered or for mileage.
+  final String? taxCode;
+
+  /// The VAT in pounds, e.g. "2.00", when it was read from the receipt or
+  /// typed. Null lets the server work it out from the rate.
+  final String? vatPounds;
+
+  /// `receipt` or `manual`, set with [vatPounds].
+  final String? vatSource;
 
   /// Set both to log a mileage allowance; the server works out the amount.
   final num? mileageMiles;
@@ -169,9 +306,16 @@ class CreateExpenseRequest {
 
   bool get isMileage => mileageMiles != null;
 
+  bool get isForeign =>
+      currency != null && currency!.toUpperCase() != 'GBP' && !isMileage;
+
   Map<String, dynamic> toJson() => {
         'description': description,
-        'amountPence': amountPence,
+        if (amountPence != null) 'amountPence': amountPence,
+        if (isForeign) ...{
+          'currency': currency!.toUpperCase(),
+          'originalAmount': originalAmount,
+        },
         'category': category,
         'expenseDate': expenseDate.toIso8601String().split('T').first,
         'status': status,
@@ -180,6 +324,12 @@ class CreateExpenseRequest {
         'clientId': clientId,
         'orderId': orderId,
         'vatRate': vatRate,
+        'taxCode': ?taxCode,
+        if (vatSource != null && vatPounds != null) ...{
+          'vatPounds': vatPounds,
+          'vatSource': vatSource,
+        },
+        'clientRequestId': ?clientRequestId,
         if (isMileage) ...{
           'useMileage': true,
           'mileageMiles': mileageMiles,
@@ -196,6 +346,7 @@ class ReceiptExtraction {
     this.spentAt,
     this.category,
     this.currency,
+    this.vatPounds,
     required this.confidence,
   });
 
@@ -206,6 +357,9 @@ class ReceiptExtraction {
 
   /// e.g. GBP, USD; null when not detected.
   final String? currency;
+
+  /// The VAT shown on the receipt, e.g. "2.00", in the receipt's currency.
+  final String? vatPounds;
 
   /// `high`, `partial` or `none`.
   final String confidence;
@@ -220,6 +374,7 @@ class ReceiptExtraction {
       if (amountPounds != null) 'amount',
       if (spentAt != null) 'date',
       if (category != null) 'category',
+      if (vatPounds != null) 'VAT',
     ];
     if (parts.isEmpty) return 'No fields could be read — fill in the details manually.';
     return 'Filled: ${parts.join(', ')}';
@@ -238,6 +393,7 @@ class ReceiptExtraction {
       spentAt: date == null ? null : DateTime.tryParse(date),
       category: text('category'),
       currency: text('currency'),
+      vatPounds: text('vatPounds'),
       confidence: text('confidence') ?? 'none',
     );
   }
@@ -247,23 +403,60 @@ class ReceiptExtraction {
 class ExpenseOptions {
   ExpenseOptions({
     required this.categories,
+    this.currencies = const ['GBP'],
     required this.payers,
     this.defaultPayerId,
     required this.clients,
     required this.orders,
     required this.vatRegistered,
     required this.defaultVatRate,
+    this.taxCodes = fallbackExpenseTaxCodes,
+    this.defaultTaxCode,
     this.defaultMileageRatePence = 45,
   });
 
   final List<String> categories;
+
+  /// GBP first, then the currencies the server can convert.
+  final List<String> currencies;
   final List<ExpenseChoice> payers;
   final String? defaultPayerId;
   final List<ExpenseChoice> clients;
   final List<ExpenseOrderChoice> orders;
   final bool vatRegistered;
   final int defaultVatRate;
+
+  /// The tax codes an expense can use, in the web picker's order.
+  final List<ExpenseTaxCode> taxCodes;
+
+  /// The company's default code, e.g. `standard`.
+  final String? defaultTaxCode;
   final int defaultMileageRatePence;
+
+  /// The default code if it's in [taxCodes], else the one matching
+  /// [defaultVatRate] (for servers older than tax codes), else the first.
+  String get initialTaxCode {
+    if (taxCodes.any((t) => t.code == defaultTaxCode)) return defaultTaxCode!;
+    return taxCodeForRate(defaultVatRate) ?? taxCodes.first.code;
+  }
+
+  /// The code a bare rate stands for: 20% standard, 5% reduced, 0% zero rated.
+  String? taxCodeForRate(int rate) {
+    final code = switch (rate) {
+      20 => 'standard',
+      5 => 'reduced',
+      0 => 'zero_rated',
+      _ => null,
+    };
+    return taxCodes.any((t) => t.code == code) ? code : null;
+  }
+
+  ExpenseTaxCode? taxCode(String? code) {
+    for (final t in taxCodes) {
+      if (t.code == code) return t;
+    }
+    return null;
+  }
 
   factory ExpenseOptions.fromJson(Map<String, dynamic> json) {
     List<ExpenseChoice> choices(dynamic value) => asList(value)
@@ -271,8 +464,15 @@ class ExpenseOptions {
         .map((e) => ExpenseChoice.fromJson(asMap(e)))
         .toList();
     final categories = asList(json['categories']).map(asString).toList();
+    final currencies = asList(json['currencies']).map(asString).toList();
+    final taxCodes = asList(json['taxCodes'])
+        .whereType<Map>()
+        .map((e) => ExpenseTaxCode.fromJson(asMap(e)))
+        .where((t) => t.code.isNotEmpty)
+        .toList();
     return ExpenseOptions(
       categories: categories.isEmpty ? expenseCategories : categories,
+      currencies: currencies.isEmpty ? const ['GBP'] : currencies,
       payers: choices(json['payers']),
       defaultPayerId: json['defaultPayerId'] as String?,
       clients: choices(json['clients']),
@@ -282,10 +482,52 @@ class ExpenseOptions {
           .toList(),
       vatRegistered: json['vatRegistered'] == true,
       defaultVatRate: asInt(json['defaultVatRate']),
+      taxCodes: taxCodes.isEmpty ? fallbackExpenseTaxCodes : taxCodes,
+      defaultTaxCode: json['defaultTaxCode'] is String
+          ? json['defaultTaxCode'] as String
+          : null,
       defaultMileageRatePence: asInt(json['defaultMileageRatePence'], 45),
     );
   }
 }
+
+/// A VAT tax code an expense can use (src/lib/tax-codes.ts).
+class ExpenseTaxCode {
+  const ExpenseTaxCode({
+    required this.code,
+    required this.label,
+    required this.rate,
+  });
+
+  final String code;
+  final String label;
+
+  /// The VAT rate the code applies, e.g. 20; 0 for every unrated code.
+  final int rate;
+
+  bool get rated => rate > 0;
+
+  /// e.g. "Standard rate (20%)" or "Exempt".
+  String get display => rated ? '$label ($rate%)' : label;
+
+  factory ExpenseTaxCode.fromJson(Map<String, dynamic> json) => ExpenseTaxCode(
+        code: asString(json['code']),
+        label: asString(json['label'], asString(json['code'])),
+        rate: asInt(json['rate']),
+      );
+}
+
+/// The expense codes, for a server that doesn't send them yet. Same labels
+/// and order as taxCodesFor("purchases") on the web.
+const fallbackExpenseTaxCodes = [
+  ExpenseTaxCode(code: 'standard', label: 'Standard rate', rate: 20),
+  ExpenseTaxCode(code: 'reduced', label: 'Reduced rate', rate: 5),
+  ExpenseTaxCode(code: 'zero_rated', label: 'Zero rated', rate: 0),
+  ExpenseTaxCode(code: 'exempt', label: 'Exempt', rate: 0),
+  ExpenseTaxCode(code: 'outside_scope', label: 'Outside the scope of VAT', rate: 0),
+  ExpenseTaxCode(code: 'reverse_charge', label: 'Reverse charge', rate: 0),
+  ExpenseTaxCode(code: 'postponed_import', label: 'Postponed import VAT', rate: 0),
+];
 
 class ExpenseChoice {
   ExpenseChoice({required this.id, required this.name});

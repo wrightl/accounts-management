@@ -1,54 +1,64 @@
 "use server";
 
+import { aiCallAllowed } from "@/lib/demo/guard";
 import { createHash, randomUUID } from "node:crypto";
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import {
+  bankAccounts,
+  bankTransactions,
   clients,
   companies,
   invoiceImportBatches,
   invoiceImportDrafts,
   invoicePdfReads,
   invoices,
+  reconciliationMatches,
 } from "@/db/schema";
 import type { ActionResult } from "@/actions/result";
 import { aiGatewayConfigured } from "@/lib/ai/models";
+import { requireActionPermission } from "@/lib/auth";
+import {
+  findBankTransactionsForImportDraft,
+  type InvoiceBankMatch,
+} from "@/lib/bank/queries";
 import { getEntitlements } from "@/lib/billing/entitlements";
 import { todayIsoDate } from "@/lib/dates";
 import { MAX_RECEIPT_BYTES, sniffReceiptContentType } from "@/lib/expenses/receipt-file";
 import { suggestClient } from "@/lib/invoices/import/clients";
+import { isDocumentCurrency, STERLING } from "@/lib/currency";
 import {
   normalizeClientKey,
+  parsedCurrency,
   validateParsedInvoice,
   type ParsedInvoice,
 } from "@/lib/invoices/import/parse";
 import {
   draftFromExtraction,
   extractInvoiceFromPdf,
+  type InvoiceExtraction,
 } from "@/lib/invoices/import/pdf-extract";
+import { LOCAL_READ_WARNING, readInvoicePdfLocally } from "@/lib/invoices/import/pdf-local";
 import { pdfImportMonthlyLimit } from "@/lib/invoices/import/limits";
 import { mutate, mutateWide } from "@/lib/mutate";
 import { getStorage } from "@/lib/storage";
 
-const EXTRACT_TIMEOUT_MS = 45_000;
+// Leaves room in the page's 60s for a local read if the model times out.
+const EXTRACT_TIMEOUT_MS = 30_000;
+/** The page's maxDuration (60s), less time to save the draft afterwards. */
+const READ_BUDGET_MS = 55_000;
+/** Below this, a local read isn't worth starting. */
+const MIN_LOCAL_READ_MS = 3_000;
 
 export type PdfBatchResult = { ok: true; id: string } | { ok: false; error: string };
 
 /** Start a batch for uploading invoice PDFs one at a time. */
 export async function createPdfImportBatch(): Promise<PdfBatchResult> {
-  if (!aiGatewayConfigured()) {
-    return { ok: false, error: "Reading PDFs isn't set up on this deployment" };
-  }
   return mutateWide<PdfBatchResult>("accounts:write", async ({ companyId, localUserId }) => {
     const [batch] = await getDb()
       .insert(invoiceImportBatches)
-      .values({
-        companyId,
-        kind: "pdf",
-        filename: "Uploaded PDFs",
-        createdByUserId: localUserId,
-      })
+      .values({ companyId, kind: "pdf", createdByUserId: localUserId })
       .returning({ id: invoiceImportBatches.id });
     return { ok: true, id: batch.id };
   });
@@ -58,9 +68,12 @@ export async function createPdfImportBatch(): Promise<PdfBatchResult> {
  * Count one read against this month's allowance, or return false if it's used
  * up. A single statement, so parallel uploads can't both take the last one.
  */
-async function reservePdfRead(companyId: string, limit: number | null): Promise<boolean> {
+async function reservePdfRead(
+  companyId: string,
+  month: string,
+  limit: number | null,
+): Promise<boolean> {
   const db = getDb();
-  const month = todayIsoDate().slice(0, 7);
   if (limit != null && limit <= 0) return false;
   const reserved = await db
     .insert(invoicePdfReads)
@@ -72,6 +85,20 @@ async function reservePdfRead(companyId: string, limit: number | null): Promise<
     })
     .returning({ reads: invoicePdfReads.reads });
   return reserved.length > 0;
+}
+
+/** Give back a reserved read when the model didn't return one. */
+async function releasePdfRead(companyId: string, month: string) {
+  await getDb()
+    .update(invoicePdfReads)
+    .set({ reads: sql`${invoicePdfReads.reads} - 1` })
+    .where(
+      and(
+        eq(invoicePdfReads.companyId, companyId),
+        eq(invoicePdfReads.month, month),
+        sql`${invoicePdfReads.reads} > 0`,
+      ),
+    );
 }
 
 /** Problems that only the database can see, on top of the invoice's own checks. */
@@ -93,13 +120,33 @@ async function numberProblem(
   return taken ? `Invoice number ${invoice.number} is already in Alfa` : null;
 }
 
-/** Record how this draft's client resolves, without overriding an earlier choice. */
-async function ensureClientResolution(
+/**
+ * The client a new draft starts linked to: whatever an earlier draft in this
+ * import with the same client uses, else a confident match, else none.
+ */
+async function initialDraftClient(
   companyId: string,
   batchId: string,
   invoice: ParsedInvoice,
-) {
+): Promise<string | null> {
+  const { client } = invoice;
+  if (!client.name && !client.companyName && !client.email) return null;
   const db = getDb();
+  const [earlier] = await db
+    .select({ clientId: invoiceImportDrafts.clientId })
+    .from(invoiceImportDrafts)
+    .where(
+      and(
+        eq(invoiceImportDrafts.companyId, companyId),
+        eq(invoiceImportDrafts.batchId, batchId),
+        isNotNull(invoiceImportDrafts.clientId),
+        ne(invoiceImportDrafts.status, "skipped"),
+        sql`${invoiceImportDrafts.parsed} -> 'client' ->> 'key' = ${client.key}`,
+      ),
+    )
+    .orderBy(desc(invoiceImportDrafts.position))
+    .limit(1);
+  if (earlier?.clientId) return earlier.clientId;
   const existing = await db
     .select({
       id: clients.id,
@@ -109,21 +156,71 @@ async function ensureClientResolution(
     })
     .from(clients)
     .where(eq(clients.companyId, companyId));
-  const suggestion = suggestClient(invoice.client, existing);
-  const entry = JSON.stringify({
-    [invoice.client.key]: suggestion.preselect ? suggestion.clientId : null,
-  });
-  await db
-    .update(invoiceImportBatches)
-    .set({
-      clientResolutions: sql`${entry}::jsonb || ${invoiceImportBatches.clientResolutions}`,
-    })
-    .where(
-      and(
-        eq(invoiceImportBatches.id, batchId),
-        eq(invoiceImportBatches.companyId, companyId),
-      ),
-    );
+  const suggestion = suggestClient(client, existing);
+  return suggestion.preselect ? suggestion.clientId : null;
+}
+
+function logReadFailure(reader: "ai" | "local", err: unknown) {
+  console.warn(
+    JSON.stringify({
+      level: "warn",
+      msg: "invoice_pdf_extract_failed",
+      reader,
+      error: err instanceof Error ? err.message : String(err),
+    }),
+  );
+}
+
+type PdfRead = {
+  extraction: InvoiceExtraction;
+  reader: "ai" | "local";
+  /** The monthly AI allowance, when it being used up is why AI wasn't used. */
+  overLimit?: number;
+};
+
+/**
+ * Read with the model when it's available and this month's allowance has
+ * room, otherwise (or if it fails) locally with pdf.js and Tesseract, in
+ * whatever time is left of the request. Null when neither could read it.
+ */
+async function readInvoicePdf(
+  companyId: string,
+  bytes: Buffer,
+  startedAt: number,
+): Promise<PdfRead | null> {
+  let overLimit: number | undefined;
+  if (aiGatewayConfigured() && (await aiCallAllowed(companyId))) {
+    const limit = pdfImportMonthlyLimit(await getEntitlements(companyId));
+    const month = todayIsoDate().slice(0, 7);
+    if (await reservePdfRead(companyId, month, limit)) {
+      try {
+        const extraction = await extractInvoiceFromPdf(
+          bytes,
+          AbortSignal.timeout(EXTRACT_TIMEOUT_MS),
+        );
+        return { extraction, reader: "ai" };
+      } catch (err) {
+        logReadFailure("ai", err);
+        // A failed read isn't one the company got, so it doesn't count.
+        await releasePdfRead(companyId, month);
+      }
+    } else if (limit != null) {
+      overLimit = limit;
+    }
+  }
+  const remaining = READ_BUDGET_MS - (Date.now() - startedAt);
+  if (remaining < MIN_LOCAL_READ_MS) {
+    logReadFailure("local", new Error(`Only ${remaining}ms left for a local read`));
+    return null;
+  }
+  try {
+    const extraction = await readInvoicePdfLocally(bytes, remaining);
+    console.info(JSON.stringify({ level: "info", msg: "invoice_pdf_extract", reader: "local" }));
+    return { extraction, reader: "local", overLimit };
+  } catch (err) {
+    logReadFailure("local", err);
+    return null;
+  }
 }
 
 export type UploadResult =
@@ -138,15 +235,13 @@ export async function uploadInvoicePdf(
   batchId: string,
   formData: FormData,
 ): Promise<UploadResult> {
+  const startedAt = Date.now();
   const file = formData.get("document");
   if (!(file instanceof File) || file.size === 0) return { ok: false, error: "Choose a PDF file" };
   if (file.size > MAX_RECEIPT_BYTES) return { ok: false, error: `${file.name} is over 4.5 MB` };
   const bytes = Buffer.from(await file.arrayBuffer());
   if (sniffReceiptContentType(bytes) !== "application/pdf") {
     return { ok: false, error: `${file.name} isn't a PDF` };
-  }
-  if (!aiGatewayConfigured()) {
-    return { ok: false, error: "Reading PDFs isn't set up on this deployment" };
   }
 
   return mutateWide<UploadResult>(
@@ -167,7 +262,9 @@ export async function uploadInvoicePdf(
         return { ok: false, error: "This import is no longer open" };
       }
 
-      // Before any AI spend: the same file can't be read twice.
+      // The same file can't be added twice to one import, or again once it's
+      // on an invoice. An import left open elsewhere doesn't block it: saving
+      // checks the invoices again.
       const sha256 = createHash("sha256").update(bytes).digest("hex");
       const [seenDraft] = await db
         .select({ id: invoiceImportDrafts.id })
@@ -175,6 +272,7 @@ export async function uploadInvoicePdf(
         .where(
           and(
             eq(invoiceImportDrafts.companyId, companyId),
+            eq(invoiceImportDrafts.batchId, batchId),
             eq(invoiceImportDrafts.documentSha256, sha256),
             ne(invoiceImportDrafts.status, "skipped"),
           ),
@@ -195,15 +293,7 @@ export async function uploadInvoicePdf(
           ok: false,
           error: seenInvoice
             ? `${file.name} is already attached to invoice ${seenInvoice.number}`
-            : `${file.name} has already been uploaded`,
-        };
-      }
-
-      const limit = pdfImportMonthlyLimit(await getEntitlements(companyId));
-      if (!(await reservePdfRead(companyId, limit))) {
-        return {
-          ok: false,
-          error: `You've reached this month's limit of ${limit} PDFs. Import the rest by CSV, or try again next month.`,
+            : `${file.name} is already in this import`,
         };
       }
 
@@ -219,6 +309,7 @@ export async function uploadInvoicePdf(
         .where(eq(companies.id, companyId));
       const blank: ParsedInvoice = {
         number: null,
+        currency: STERLING,
         client: { key: normalizeClientKey(null, null, null), name: null, companyName: null, email: null, address: null },
         issueDate: "",
         dueDate: null,
@@ -236,23 +327,19 @@ export async function uploadInvoicePdf(
       let invoice = blank;
       const errors: string[] = [];
       const warnings: string[] = [];
-      try {
-        const extraction = await extractInvoiceFromPdf(
-          bytes,
-          AbortSignal.timeout(EXTRACT_TIMEOUT_MS),
-        );
-        const draft = draftFromExtraction(extraction, company);
+      const read = await readInvoicePdf(companyId, bytes, startedAt);
+      if (read) {
+        const draft = draftFromExtraction(read.extraction, company);
         invoice = draft.invoice;
         errors.push(...draft.errors);
         warnings.push(...draft.warnings);
-      } catch (err) {
-        console.warn(
-          JSON.stringify({
-            level: "warn",
-            msg: "invoice_pdf_extract_failed",
-            error: err instanceof Error ? err.message : String(err),
-          }),
-        );
+        if (read.reader === "local") {
+          warnings.push(LOCAL_READ_WARNING);
+          if (read.overLimit) {
+            warnings.push(`This month's ${read.overLimit} AI reads are used up.`);
+          }
+        }
+      } else {
         errors.push("Alfa couldn't read this file. Fill in the details from the PDF.");
       }
       errors.push(...validateParsedInvoice(invoice));
@@ -278,6 +365,7 @@ export async function uploadInvoicePdf(
           position,
           status: "needs_review",
           parsed: invoice,
+          clientId: await initialDraftClient(companyId, batchId, invoice),
           errors: [...new Set(errors)],
           warnings,
           documentPath: stored.path,
@@ -286,9 +374,6 @@ export async function uploadInvoicePdf(
           documentSha256: sha256,
         })
         .returning({ id: invoiceImportDrafts.id });
-      if (invoice.client.name || invoice.client.companyName || invoice.client.email) {
-        await ensureClientResolution(companyId, batchId, invoice);
-      }
       return { ok: true, id: draft.id };
     },
     { paths: [`/invoices/import/${batchId}`] },
@@ -301,7 +386,7 @@ async function loadOpenDraft(companyId: string, batchId: string, draftId: string
     .from(invoiceImportDrafts)
     .innerJoin(
       invoiceImportBatches,
-      eq(invoiceImportDrafts.batchId, invoiceImportBatches.id),
+      and(eq(invoiceImportDrafts.batchId, invoiceImportBatches.id), eq(invoiceImportBatches.companyId, invoiceImportDrafts.companyId)),
     )
     .where(
       and(
@@ -319,12 +404,12 @@ const optionalText = z.string().trim().max(500).nullable();
 
 const editedInvoiceSchema = z.object({
   number: optionalText,
-  client: z.object({
-    name: optionalText,
-    companyName: optionalText,
-    email: optionalText,
-    address: z.string().trim().max(2000).nullable(),
-  }),
+  currency: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .refine(isDocumentCurrency, "Choose a currency")
+    .optional(),
   issueDate: z.string().max(10),
   dueDate: z.string().max(10).nullable(),
   netPence: pence,
@@ -347,11 +432,73 @@ const editedInvoiceSchema = z.object({
     .max(500),
 });
 
-/** Save the user's corrections to a draft and re-check it. It still needs approving. */
+/**
+ * The bank payment a draft can be linked to: this company's, incoming, unmatched,
+ * for the whole invoice, and not chosen by another draft in the import.
+ */
+async function bankLinkProblem(
+  companyId: string,
+  batchId: string,
+  draftId: string,
+  bankTransactionId: string,
+  invoice: ParsedInvoice,
+): Promise<{ error: string } | { bookedAt: string }> {
+  const [tx] = await getDb()
+    .select({
+      amountPence: bankTransactions.amountPence,
+      bookedAt: bankTransactions.bookedAt,
+      matchId: reconciliationMatches.id,
+    })
+    .from(bankTransactions)
+    .innerJoin(bankAccounts, eq(bankTransactions.bankAccountId, bankAccounts.id))
+    .leftJoin(
+      reconciliationMatches,
+      eq(reconciliationMatches.bankTransactionId, bankTransactions.id),
+    )
+    .where(
+      and(
+        eq(bankTransactions.id, bankTransactionId),
+        eq(bankAccounts.companyId, companyId),
+      ),
+    )
+    .limit(1);
+  if (!tx || tx.amountPence <= 0) return { error: "Bank payment not found" };
+  if (parsedCurrency(invoice) !== STERLING) {
+    return { error: "Link the bank payment from the invoice once the import is saved" };
+  }
+  if (invoice.status !== "paid" || invoice.amountPaidPence !== invoice.grossPence) {
+    return { error: "Only an invoice paid in full can be linked to a bank payment" };
+  }
+  if (tx.amountPence !== invoice.grossPence) {
+    return { error: "The bank payment must be for the invoice's gross total" };
+  }
+  if (tx.matchId) return { error: "That bank payment is already reconciled" };
+  const [taken] = await getDb()
+    .select({ id: invoiceImportDrafts.id })
+    .from(invoiceImportDrafts)
+    .where(
+      and(
+        eq(invoiceImportDrafts.companyId, companyId),
+        eq(invoiceImportDrafts.batchId, batchId),
+        eq(invoiceImportDrafts.bankTransactionId, bankTransactionId),
+        ne(invoiceImportDrafts.id, draftId),
+        ne(invoiceImportDrafts.status, "skipped"),
+      ),
+    )
+    .limit(1);
+  if (taken) return { error: "Another invoice in this import uses that bank payment" };
+  return { bookedAt: tx.bookedAt };
+}
+
+/**
+ * Save the user's corrections to a draft and re-check it. It still needs approving.
+ * The client isn't edited here: it is chosen in the import's Clients section.
+ */
 export async function updateImportDraft(
   batchId: string,
   draftId: string,
-  invoice: ParsedInvoice,
+  invoice: Omit<ParsedInvoice, "client"> & { client?: unknown },
+  bankTransactionId: string | null = null,
 ): Promise<ActionResult> {
   return mutate(
     "accounts:write",
@@ -363,42 +510,88 @@ export async function updateImportDraft(
       if (!parsed.success) {
         return { ok: false, error: "Check the invoice details: something isn't valid" };
       }
+      if (bankTransactionId !== null && !z.string().uuid().safeParse(bankTransactionId).success) {
+        return { ok: false, error: "Bank payment not found" };
+      }
       const edited = parsed.data;
-      const email = edited.client.email?.toLowerCase() || null;
       // Worked out here, not taken from the browser, so status and amounts agree.
       const next: ParsedInvoice = {
         ...edited,
+        currency: edited.currency ?? parsedCurrency(draft.parsed),
         status:
           edited.grossPence > 0 && edited.amountPaidPence >= edited.grossPence
             ? "paid"
             : "sent",
-        client: {
-          ...edited.client,
-          email,
-          key: normalizeClientKey(email, edited.client.name, edited.client.companyName),
-        },
+        client: draft.parsed.client,
         sourceRows: [],
       };
+      if (bankTransactionId) {
+        const link = await bankLinkProblem(companyId, batchId, draftId, bankTransactionId, next);
+        if ("error" in link) return { ok: false, error: link.error };
+        // Paid on the day the money arrived.
+        next.paidDate = link.bookedAt;
+      }
       const errors = validateParsedInvoice(next);
       const problem = await numberProblem(companyId, next);
       if (problem) errors.push(problem);
 
       await getDb()
         .update(invoiceImportDrafts)
-        .set({ parsed: next, errors, status: "needs_review" })
+        .set({ parsed: next, errors, status: "needs_review", bankTransactionId })
         .where(
           and(
             eq(invoiceImportDrafts.id, draftId),
             eq(invoiceImportDrafts.companyId, companyId),
           ),
         );
-      if (next.client.name || next.client.companyName || next.client.email) {
-        await ensureClientResolution(companyId, batchId, next);
-      }
       return { ok: true, id: draftId };
     },
     { paths: [`/invoices/import/${batchId}`] },
   );
+}
+
+/** Bank payments a draft could be linked to, best first. */
+export async function findImportDraftBankMatches(
+  batchId: string,
+  draftId: string,
+): Promise<{ ok: true; matches: InvoiceBankMatch[] } | { ok: false; error: string }> {
+  const authz = await requireActionPermission("accounts:read");
+  if (!authz.ok) return authz;
+  if (!authz.user.companyId) {
+    return { ok: false, error: "Complete onboarding before using the dashboard." };
+  }
+  const companyId = authz.user.companyId;
+  const draft = await loadOpenDraft(companyId, batchId, draftId);
+  if (!draft) return { ok: false, error: "Draft not found" };
+
+  const chosen = await getDb()
+    .select({ id: invoiceImportDrafts.bankTransactionId })
+    .from(invoiceImportDrafts)
+    .where(
+      and(
+        eq(invoiceImportDrafts.companyId, companyId),
+        eq(invoiceImportDrafts.batchId, batchId),
+        ne(invoiceImportDrafts.id, draftId),
+        ne(invoiceImportDrafts.status, "skipped"),
+      ),
+    );
+  const exclude = new Set(chosen.flatMap((c) => (c.id ? [c.id] : [])));
+  const { parsed } = draft;
+  // A foreign invoice's bank payment is linked from the invoice after saving.
+  if (parsedCurrency(parsed) !== STERLING) return { ok: true, matches: [] };
+  const matches = await findBankTransactionsForImportDraft(
+    companyId,
+    {
+      number: parsed.number,
+      clientName: parsed.client.name,
+      clientCompanyName: parsed.client.companyName,
+      grossPence: parsed.grossPence,
+      issueDate: parsed.issueDate,
+      dueDate: parsed.dueDate,
+    },
+    exclude,
+  );
+  return { ok: true, matches };
 }
 
 /** Approve one draft, or every draft with no problems. Nothing is ever auto-approved. */
@@ -435,6 +628,12 @@ export async function approveImportDrafts(
             eq(invoiceImportDrafts.companyId, companyId),
             eq(invoiceImportDrafts.status, "needs_review"),
             sql`jsonb_array_length(${invoiceImportDrafts.errors}) = 0`,
+            // Drafts read without AI are only approved one at a time.
+            "draftId" in selection
+              ? undefined
+              : sql`not (${invoiceImportDrafts.warnings} @> ${JSON.stringify([
+                  LOCAL_READ_WARNING,
+                ])}::jsonb)`,
             "draftId" in selection ? eq(invoiceImportDrafts.id, selection.draftId) : undefined,
           ),
         );

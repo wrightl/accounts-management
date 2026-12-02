@@ -1,9 +1,8 @@
-import Link from "next/link";
 import { guardTenantPage, hasPermission } from "@/lib/auth";
 import { getActiveShareholdersForSplit } from "@/lib/shareholders/queries";
 import { DividendDeclareForm } from "@/components/dividends/dividends-form";
-import { buttonClasses } from "@/components/ui/button";
 import { getReservesPosition } from "@/lib/ledger/queries";
+import { PageHeader } from "@/components/ui/page-header";
 
 export default async function NewDividendPage({
   searchParams,
@@ -23,18 +22,17 @@ export default async function NewDividendPage({
 
   return (
     <div>
-      <div className="mb-6">
-        <Link href="/dividends" className={buttonClasses("ghost")}>
-          ← Dividends
-        </Link>
-      </div>
-      <h1 className="mb-2 font-display text-2xl font-semibold">New dividend</h1>
-      {split.balanced && (
-        <p className="mb-6 text-sm text-muted">
-          Enter a total amount. It is split across all active shareholders by share
-          count.
-        </p>
-      )}
+      <PageHeader
+        backHref="/dividends"
+        backLabel="Dividends"
+        title="Create dividend"
+        description={
+          split.balanced
+            ? "Enter a total and it is split across active shareholders by share count."
+            : undefined
+        }
+        className="mb-6"
+      />
       <DividendDeclareForm
         canWrite={canWrite}
         balanced={split.balanced}

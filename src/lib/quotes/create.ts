@@ -1,15 +1,16 @@
 import "server-only";
+import { storedLineTax } from "@/lib/documents/schema";
+import { priceDocument } from "@/lib/document-rate";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { clients, quoteLineItems, quotes } from "@/db/schema";
 import { allocateQuoteNumber } from "@/lib/invoices/allocate";
-import { invoiceTotals, poundsToPence } from "@/lib/money";
+import { poundsToPence } from "@/lib/money";
 import { replaceQuotePaymentMilestones } from "@/lib/orders/copy-from-quote";
 import { validateMilestones, type PaymentMilestoneInput } from "@/lib/quotes/payment-schedule";
 import type { QuoteParsed } from "@/lib/quotes/schema";
 import { insertQuoteVersion, linesToSnapshot } from "@/lib/quotes/versions";
 import { getOrCreateCompanySettings } from "@/lib/settings/queries";
-import { parseVatRate, resolveLineVatRate } from "@/lib/vat";
 import type { ActionResult } from "@/actions/result";
 
 /**
@@ -39,15 +40,18 @@ export async function createDraftQuoteRecord(
       description: l.description,
       quantity: l.quantity,
       unitPricePence: poundsToPence(l.unitPricePounds),
-      vatRate: resolveLineVatRate(company, parseVatRate(l.vatRate)),
+      ...storedLineTax(company, l),
       discountPercent: l.discountPercent ?? 0,
       position: i,
     }));
   } catch {
     return { ok: false, error: "Enter a valid unit price on each line item" };
   }
-  const totals = invoiceTotals(lineValues);
-  const milestoneError = validateMilestones(milestones, totals.grossPence);
+  const priced = await priceDocument(data, data.issueDate, lineValues);
+  if (!priced.ok) return priced;
+  const totals = priced.fields;
+  // Milestones are in the quote's currency.
+  const milestoneError = validateMilestones(milestones, totals.grossMinor);
   if (milestoneError) return { ok: false, error: milestoneError };
 
   const quoteId = await db.transaction(async (tx) => {
@@ -73,7 +77,7 @@ export async function createDraftQuoteRecord(
       lineValues.map((l) => ({ ...l, quoteId: row.id })),
     );
 
-    await replaceQuotePaymentMilestones(tx, row.id, milestones);
+    await replaceQuotePaymentMilestones(tx, companyId, row.id, milestones);
 
     await insertQuoteVersion(tx, {
       quoteId: row.id,

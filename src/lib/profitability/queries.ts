@@ -1,4 +1,5 @@
 import "server-only";
+import { toSterlingPence } from "@/lib/currency";
 import { 
   creditNoteCountsInAccounts,
   invoiceCountsInAccounts,
@@ -92,7 +93,7 @@ export async function listRebillableExpenses(
         orderNumber: orders.number,
       })
       .from(expenses)
-      .leftJoin(orders, eq(expenses.orderId, orders.id))
+      .leftJoin(orders, and(eq(expenses.orderId, orders.id), eq(orders.companyId, expenses.companyId)))
       .where(
         and(
           eq(expenses.companyId, companyId),
@@ -163,7 +164,7 @@ export async function listProjectExpenses(
       orderNumber: orders.number,
     })
     .from(expenses)
-    .leftJoin(orders, eq(expenses.orderId, orders.id))
+    .leftJoin(orders, and(eq(expenses.orderId, orders.id), eq(orders.companyId, expenses.companyId)))
     .where(
       and(
         eq(expenses.companyId, companyId),
@@ -240,7 +241,7 @@ export async function listOrderProfitability(
         clientName: clientDisplayNameSql.as("client_name"),
       })
       .from(orders)
-      .innerJoin(clients, eq(orders.clientId, clients.id))
+      .innerJoin(clients, and(eq(orders.clientId, clients.id), eq(clients.companyId, orders.companyId)))
       .where(and(eq(orders.companyId, companyId), onlyOrders))
       .orderBy(desc(orders.createdAt)),
     db
@@ -251,7 +252,7 @@ export async function listOrderProfitability(
     db
       .select({ orderId: invoices.orderId, net: sum(creditNotes.netPence).mapWith(Number) })
       .from(creditNotes)
-      .innerJoin(invoices, eq(creditNotes.invoiceId, invoices.id))
+      .innerJoin(invoices, and(eq(creditNotes.invoiceId, invoices.id), eq(invoices.companyId, creditNotes.companyId)))
       .where(
         and(
           eq(creditNotes.companyId, companyId),
@@ -267,10 +268,11 @@ export async function listOrderProfitability(
         quantity: invoiceLineItems.quantity,
         unitPricePence: invoiceLineItems.unitPricePence,
         discountPercent: invoiceLineItems.discountPercent,
+        fxRate: invoices.fxRate,
       })
       .from(invoiceLineItems)
       .innerJoin(invoices, eq(invoiceLineItems.invoiceId, invoices.id))
-      .innerJoin(expenses, eq(invoiceLineItems.expenseId, expenses.id))
+      .innerJoin(expenses, and(eq(invoiceLineItems.expenseId, expenses.id), eq(expenses.companyId, companyId)))
       .where(and(eq(invoices.companyId, companyId), BOOKED)),
     db
       .select({
@@ -298,7 +300,8 @@ export async function listOrderProfitability(
   const rebillOwn = new Map<string, number>();
   const rebillElsewhere = new Map<string, number>();
   for (const l of rebillLines) {
-    const net = lineNetPence(l);
+    // Line prices are in the invoice's currency.
+    const net = toSterlingPence(lineNetPence(l), l.fxRate);
     if (l.invoiceOrderId && l.invoiceOrderId === l.expenseOrderId) {
       rebillOwn.set(l.invoiceOrderId, (rebillOwn.get(l.invoiceOrderId) ?? 0) + net);
     } else if (l.expenseOrderId) {
@@ -438,7 +441,7 @@ export async function listOrderOptions(companyId: string) {
       status: orders.status,
     })
     .from(orders)
-    .innerJoin(clients, eq(orders.clientId, clients.id))
+    .innerJoin(clients, and(eq(orders.clientId, clients.id), eq(clients.companyId, orders.companyId)))
     .where(eq(orders.companyId, companyId))
     .orderBy(desc(orders.createdAt))
     .limit(300);

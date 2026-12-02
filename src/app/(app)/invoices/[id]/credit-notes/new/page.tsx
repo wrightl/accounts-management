@@ -1,12 +1,11 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { guardTenantPage } from "@/lib/auth";
 import { getInvoiceDetail } from "@/lib/invoices/queries";
 import { storedStatus } from "@/lib/invoices/status";
 import { todayIsoDate } from "@/lib/dates";
-import { formatGBP, penceToPounds } from "@/lib/money";
+import { formatMoney, penceToPounds } from "@/lib/money";
 import { CreditNoteForm } from "@/components/credit-notes/credit-note-form";
-import { buttonClasses } from "@/components/ui/button";
+import { PageHeader } from "@/components/ui/page-header";
 
 export default async function NewCreditNotePage({
   params,
@@ -21,11 +20,11 @@ export default async function NewCreditNotePage({
   const status = storedStatus(detail.invoice.status);
   if (status !== "sent" && status !== "paid") notFound();
 
-  const { invoice, lines, creditablePence, creditedPence } = detail;
+  const { invoice, lines, creditableMinor, creditedMinor } = detail;
   // A full credit is the common case, so start from the invoice's lines when
   // nothing has been credited yet. After a partial credit, start blank.
   const initialLines =
-    creditedPence === 0
+    creditedMinor === 0
       ? lines.map((l) => ({
           key: l.id,
           description: l.description,
@@ -33,6 +32,7 @@ export default async function NewCreditNotePage({
           unitPricePounds: String(penceToPounds(l.unitPricePence)),
           discountPercent: l.discountPercent ? String(l.discountPercent) : "",
           vatRate: l.vatRate,
+    taxCode: l.taxCode ?? undefined,
         }))
       : [];
   const today = todayIsoDate();
@@ -41,24 +41,27 @@ export default async function NewCreditNotePage({
 
   return (
     <div>
-      <div className="mb-6 flex items-center gap-3">
-        <Link href={`/invoices/${id}`} className={buttonClasses("ghost")}>
-          ← {invoice.number}
-        </Link>
-      </div>
-      <h1 className="font-display text-2xl font-semibold">Credit note for {invoice.number}</h1>
-      <p className="mt-1 mb-6 text-muted">
-        Invoice total {invoice.grossFormatted}
-        {creditedPence > 0 ? ` · ${formatGBP(creditedPence)} already credited` : null}
-      </p>
-      {creditablePence <= 0 ? (
+      <PageHeader
+        backHref={`/invoices/${id}`}
+        backLabel={invoice.number}
+        title={<>Credit note for {invoice.number}</>}
+        description={
+          <>
+            The invoice total is {invoice.grossFormatted}
+            {creditedMinor > 0 ? `, of which ${formatMoney(creditedMinor, invoice.currency)} is already credited` : null}.
+          </>
+        }
+        className="mb-6"
+      />
+      {creditableMinor <= 0 ? (
         <p className="text-sm text-muted">This invoice has been fully credited.</p>
       ) : (
         <CreditNoteForm
           invoiceId={invoice.id}
           invoiceNumber={invoice.number}
           initialLines={initialLines}
-          creditablePence={creditablePence}
+          creditablePence={creditableMinor}
+          currency={invoice.currency}
           vatEnabled={invoice.vatPence > 0}
           defaultIssueDate={defaultIssueDate}
         />

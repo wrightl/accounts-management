@@ -1,12 +1,16 @@
 import "server-only";
-import { eq } from "drizzle-orm";
+import type { DocumentCurrencyColumns } from "@/lib/document-rate";
+import { and, eq } from "drizzle-orm";
 import {
+  companies,
   orderLineItems,
   orderPaymentMilestones,
   orders,
   quotePaymentMilestones,
   quotes,
 } from "@/db/schema";
+import { rowOfCompany } from "@/lib/tenant-scope";
+import { carriedLineTax } from "@/lib/tax-codes";
 import type { Tx } from "@/lib/invoices/allocate";
 import { allocateOrderNumber } from "@/lib/invoices/allocate";
 import { todayIsoDate } from "@/lib/invoices/status";
@@ -18,20 +22,20 @@ import {
 import type { PaymentMilestoneInput } from "@/lib/quotes/payment-schedule";
 
 type QuoteOrderSource = {
-  quote: {
+  quote: Omit<DocumentCurrencyColumns, "fxRateSource"> & {
     id: string;
     clientId: string;
     notes: string | null;
-    netPence: number;
-    vatPence: number;
-    grossPence: number;
     orderId: string | null;
+    fxRateSource: string | null;
   };
   lines: Array<{
     description: string;
     quantity: number;
     unitPricePence: number;
     vatRate: number;
+    taxCode?: string | null;
+    taxCodeNeedsReview?: boolean;
     discountPercent: number;
     position: number;
   }>;
@@ -59,6 +63,15 @@ export async function createOrderFromQuote(
       status: "active",
       issueDate,
       notes: source.quote.notes,
+      // The quote's prices, currency and rate carry over; invoices raised from
+      // the order each take the rate for their own issue date.
+      currency: source.quote.currency,
+      fxRate: source.quote.fxRate,
+      fxRateDate: source.quote.fxRateDate,
+      fxRateSource: source.quote.fxRateSource as DocumentCurrencyColumns["fxRateSource"],
+      netMinor: source.quote.netMinor,
+      vatMinor: source.quote.vatMinor,
+      grossMinor: source.quote.grossMinor,
       netPence: source.quote.netPence,
       vatPence: source.quote.vatPence,
       grossPence: source.quote.grossPence,
@@ -66,11 +79,15 @@ export async function createOrderFromQuote(
     })
     .returning({ id: orders.id });
 
+  const [company] = await tx
+    .select({ vatRegistered: companies.vatRegistered })
+    .from(companies)
+    .where(eq(companies.id, companyId));
   const lineValues: OrderLineValue[] = source.lines.map((l) => ({
     description: l.description,
     quantity: l.quantity,
     unitPricePence: l.unitPricePence,
-    vatRate: l.vatRate,
+    ...carriedLineTax(l, company ?? { vatRegistered: false }),
     discountPercent: l.discountPercent,
     position: l.position,
   }));
@@ -95,12 +112,24 @@ export async function createOrderFromQuote(
 
 export async function replaceQuotePaymentMilestones(
   tx: Tx,
+  companyId: string,
   quoteId: string,
   milestones: PaymentMilestoneInput[],
 ) {
+  // The insert below has no WHERE, so check the quote is the company's first.
+  const [own] = await tx
+    .select({ id: quotes.id })
+    .from(quotes)
+    .where(and(eq(quotes.id, quoteId), eq(quotes.companyId, companyId)));
+  if (!own) throw new Error("Quote not found");
   await tx
     .delete(quotePaymentMilestones)
-    .where(eq(quotePaymentMilestones.quoteId, quoteId));
+    .where(
+      and(
+        eq(quotePaymentMilestones.quoteId, quoteId),
+        rowOfCompany(quotePaymentMilestones.quoteId, quotes, companyId),
+      ),
+    );
   if (milestones.length === 0) return;
   await tx
     .insert(quotePaymentMilestones)
@@ -109,12 +138,24 @@ export async function replaceQuotePaymentMilestones(
 
 export async function replaceOrderPaymentMilestones(
   tx: Tx,
+  companyId: string,
   orderId: string,
   milestones: PaymentMilestoneInput[],
 ) {
+  // The insert below has no WHERE, so check the order is the company's first.
+  const [own] = await tx
+    .select({ id: orders.id })
+    .from(orders)
+    .where(and(eq(orders.id, orderId), eq(orders.companyId, companyId)));
+  if (!own) throw new Error("Order not found");
   await tx
     .delete(orderPaymentMilestones)
-    .where(eq(orderPaymentMilestones.orderId, orderId));
+    .where(
+      and(
+        eq(orderPaymentMilestones.orderId, orderId),
+        rowOfCompany(orderPaymentMilestones.orderId, orders, companyId),
+      ),
+    );
   if (milestones.length === 0) return;
   await tx
     .insert(orderPaymentMilestones)

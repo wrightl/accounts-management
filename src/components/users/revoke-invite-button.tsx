@@ -1,5 +1,6 @@
 "use client";
 
+import { Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { revokeUserInvite } from "@/actions/users";
@@ -59,12 +60,13 @@ export function RevokeInviteButton({
           type="button"
           disabled={pending}
           onClick={onRevoke}
-          className="text-sm text-red-600 hover:underline disabled:opacity-50"
+          className="text-sm text-destructive hover:underline disabled:opacity-50"
         >
           {pending ? "Revoking…" : "Revoke"}
         </button>
       ) : (
         <Button type="button" variant={variant} disabled={pending} onClick={onRevoke}>
+          <Trash2 className="h-4 w-4" />
           {pending ? "Revoking…" : "Revoke"}
         </Button>
       )}
