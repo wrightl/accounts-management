@@ -20,7 +20,7 @@ import { toast } from "@/components/ui/toast-store";
 import type { ChecklistStep, StepState } from "@/lib/data-onboarding/checklist";
 import type { DataOnboardingView } from "@/lib/data-onboarding/queries";
 import type { StepId } from "@/lib/data-onboarding/steps";
-import { MOVE_GUIDES, MOVE_INTRO } from "@/lib/data-onboarding/sources";
+import { MOVE_GUIDES, moveIntro } from "@/lib/data-onboarding/sources";
 import { cn } from "@/lib/utils";
 import { cardClasses } from "@/components/ui/card";
 
@@ -94,9 +94,10 @@ export function DataOnboardingCard({
             Bring in your history
           </h2>
           <p className="mt-0.5 text-sm text-muted">
-            {MOVE_INTRO} A short checklist takes you through it, and you can pause any time.
+            {moveIntro(checklist.steps.map((s) => s.id))} A short checklist takes you through it, and you can
+            pause any time.
           </p>
-          <MovingGuide stepIds={null} />
+          <MovingGuide stepIds={checklist.steps.map((s) => s.id)} />
           {errorLine}
         </div>
         <div className="flex flex-wrap gap-2">
