@@ -2,7 +2,7 @@
  * Builds the demo company's books as plain rows, counted back from `today`.
  * Pure: no database, no clock. The same inputs always give the same rows.
  */
-import { sterlingTotals } from "@/lib/currency";
+import { documentTotals, sterlingTotals, toSterlingPence } from "@/lib/currency";
 import type {
   accountantQueries,
   accountantQueryMessages,
@@ -54,6 +54,7 @@ import { ctPaymentDueDate } from "@/lib/ledger/corporation-tax";
 import { invoiceTotals, type LineItem } from "@/lib/money";
 import { vatDueDate, vatQuarterFor } from "@/lib/safe-to-pay/calc";
 import { vatFromInclusiveGross } from "@/lib/vat";
+import type { TaxCode } from "@/lib/tax-codes";
 import {
   DEMO_FY_END_MONTH,
   DEMO_VAT_QUARTER_END_MONTH,
@@ -81,6 +82,7 @@ import {
   DEMO_COMPANY,
   DEMO_DECLINE_REASONS,
   DEMO_DIRECTORS,
+  DEMO_FOREIGN_CLIENTS,
   DEMO_LABELS,
   DEMO_MEALS,
   DEMO_MONTHLY_BILLS,
@@ -132,6 +134,18 @@ export type DemoBooks = {
   company: Partial<Row<typeof companies>>;
   /** First day of the records. */
   recordsStart: string;
+  /**
+   * Expenses from this day (the current VAT quarter) keep the review flag the
+   * app's own tax-code guess gives them; older ones count as already checked.
+   */
+  taxReviewFrom: string;
+  /**
+   * Every VAT quarter from the start of the records to the current one, with
+   * the day its VAT was paid (null while not yet filed). Not a table: the
+   * reset turns it into HMRC's records once the books are written, because
+   * the boxes come from the app's own VAT return.
+   */
+  vatQuarters: DemoVatQuarter[];
   clients: Row<typeof clients>[];
   labels: Row<typeof labels>[];
   spendingCategories: Row<typeof bankSpendingCategories>[];
@@ -177,6 +191,23 @@ export type DemoBooks = {
   documentSequences: Array<{ kind: "invoice" | "quote" | "order" | "credit_note"; year: number; nextSeq: number }>;
 };
 
+/** Same note syncFxDifference writes (src/lib/invoices/fx-difference.ts, server-only). */
+const FX_DIFFERENCE_NOTE = "Exchange difference on settlement";
+
+function round4(n: number): number {
+  return Math.round(n * 10_000) / 10_000;
+}
+
+export type DemoVatQuarter = {
+  periodStart: string;
+  periodEnd: string;
+  dueDate: string;
+  /** When the return was filed and the VAT paid; null until then. */
+  paidOn: string | null;
+  /** What left the bank for it (0 when nothing has been paid yet). */
+  paidPence: number;
+};
+
 // --- Working types -----------------------------------------------------------
 
 type Line = LineItem & {
@@ -184,6 +215,8 @@ type Line = LineItem & {
   vatRate: number;
   discountPercent: number;
   expenseId?: string | null;
+  /** Set where the rate alone doesn't say (0% advice to a client abroad is outside scope, not zero rated). */
+  taxCode?: TaxCode;
 };
 
 type ClientState = DemoClientSpec & { id: string; fromMonth: number; untilMonth: number };
@@ -204,8 +237,19 @@ type InvoiceDraft = {
   notes?: string;
   /** Leave unpaid whatever the client's habit. */
   unpaid?: boolean;
-  /** Pay this much (gross) on this date, leaving the rest owing. */
+  /**
+   * Pay this much (gross) on this date, leaving the rest owing. In the
+   * invoice's currency, minor units, for a foreign invoice.
+   */
   partPayment?: { date: string; amountPence: number };
+  /**
+   * A foreign-currency invoice: lines are priced in `currency`, booked in
+   * sterling at `rate` (units per £1), and paid at `settleRate`.
+   */
+  fx?: { currency: string; rate: number; rateDate: string; settleRate: number };
+  netMinor?: number;
+  vatMinor?: number;
+  grossMinor?: number;
   // Filled in later.
   number: string;
   net: number;
@@ -311,6 +355,7 @@ class DemoBuilder {
     this.buildProjects();
     this.buildOpenQuotes();
     this.buildSpecialInvoices();
+    this.buildForeignWork();
     this.buildExpenses();
     this.finaliseInvoices();
     this.settleInvoices();
@@ -327,6 +372,7 @@ class DemoBuilder {
     this.buildActivity();
     this.buildCompany();
     this.out.documentSequences = this.sequences();
+    this.out.taxReviewFrom = vatQuarterFor(this.today, DEMO_VAT_QUARTER_END_MONTH).start;
     return this.out;
   }
 
@@ -858,6 +904,53 @@ class DemoBuilder {
     partial.partPayment = { date: previousWorkday(addDays(t, -12)), amountPence: 0 };
   }
 
+  /**
+   * Work for clients abroad, invoiced in their currency. Added after the
+   * sterling clients so their story is unchanged. The newest euro invoice at
+   * least a week old is half paid, so a part payment in a foreign currency shows too.
+   */
+  private buildForeignWork() {
+    const last = this.months.length - 1;
+    for (const spec of DEMO_FOREIGN_CLIENTS) {
+      const fromMonth = Math.max(0, "start" in spec.from ? spec.from.start : last - spec.from.end);
+      const { currency, fxRate, everyMonths, amountMinor, service, ...clientSpec } = spec;
+      const client: ClientState = { ...clientSpec, id: this.id(), fromMonth, untilMonth: last };
+      this.clients.push(client);
+      this.out.clients.push({
+        id: client.id,
+        companyId: this.companyId,
+        name: spec.contact,
+        companyName: spec.name,
+        email: spec.email,
+        addressLines: spec.address,
+        notes: spec.notes ?? null,
+        createdAt: at(this.months[fromMonth]!, 9),
+      });
+
+      const drafts: InvoiceDraft[] = [];
+      for (let m = fromMonth; m <= last; m += everyMonths) {
+        const issue = previousWorkday(addDays(addMonths(this.months[m]!, 1), -1));
+        if (issue > this.today) break;
+        const price = Math.round(this.rng.int(amountMinor[0], amountMinor[1]) / 500) * 500;
+        const rate = round4(fxRate * (1 + this.rng.int(-25, 25) / 1000));
+        const settleRate = round4(rate * (1 + this.rng.int(-15, 15) / 1000));
+        drafts.push(
+          this.newInvoice(
+            client,
+            issue,
+            [{ description: service, quantity: 1, unitPricePence: price, vatRate: 0, discountPercent: 0, taxCode: "outside_scope" }],
+            "special",
+            { fx: { currency, rate, rateDate: previousWorkday(addDays(issue, -1)), settleRate } },
+          ),
+        );
+      }
+      const partPaid = [...drafts].reverse().find((d) => d.issueDate < addDays(this.today, -7));
+      if (currency === "EUR" && partPaid) {
+        partPaid.partPayment = { date: previousWorkday(addDays(this.today, -4)), amountPence: 0 };
+      }
+    }
+  }
+
   // --- expenses -----------------------------------------------------------------
 
   private buildExpenses() {
@@ -1052,11 +1145,25 @@ class DemoBuilder {
       }
       this.total(inv);
     }
-    const partial = this.invoices.find((i) => i.partPayment);
-    if (partial?.partPayment) partial.partPayment.amountPence = Math.round(partial.gross / 2);
+    // Part payments are half the invoice, in its own currency.
+    for (const inv of this.invoices) {
+      if (inv.partPayment && inv.partPayment.amountPence === 0) {
+        inv.partPayment.amountPence = Math.round((inv.fx ? inv.grossMinor! : inv.gross) / 2);
+      }
+    }
   }
 
   private total(inv: InvoiceDraft) {
+    if (inv.fx) {
+      const t = documentTotals(inv.lines, { currency: inv.fx.currency, fxRate: inv.fx.rate });
+      inv.net = t.netPence;
+      inv.vat = t.vatPence;
+      inv.gross = t.grossPence;
+      inv.netMinor = t.netMinor;
+      inv.vatMinor = t.vatMinor;
+      inv.grossMinor = t.grossMinor;
+      return;
+    }
     const t = invoiceTotals(inv.lines);
     inv.net = t.netPence;
     inv.vat = t.vatPence;
@@ -1091,7 +1198,7 @@ class DemoBuilder {
 
     // Two client payments arrived in the bank this week but aren't recorded yet.
     this.invoices
-      .filter((i) => i.payDate && !i.partPayment && i.payDate >= addDays(t, -9))
+      .filter((i) => i.payDate && !i.partPayment && !i.fx && i.payDate >= addDays(t, -9))
       .sort((a, b) => b.payDate!.localeCompare(a.payDate!))
       .slice(0, 2)
       .forEach((i) => (i.unrecordedReceipt = true));
@@ -1173,7 +1280,7 @@ class DemoBuilder {
         });
         continue;
       }
-      let amount = inv.gross;
+      let amount = inv.fx ? inv.grossMinor! : inv.gross;
       if (inv === disputed) amount -= disputedCredit;
       if (inv === charged) {
         amount -= 1500;
@@ -1192,6 +1299,7 @@ class DemoBuilder {
       }
       this.addPayment(inv, inv.payDate, amount);
       inv.settledOn = inv.payDate;
+      if (inv.fx) this.fxDifference(inv, inv.payDate);
     }
 
     // Ashgrove went into administration: write the last invoices off.
@@ -1215,14 +1323,38 @@ class DemoBuilder {
     }
   }
 
-  private addPayment(inv: InvoiceDraft, date: string, amountPence: number) {
+  /**
+   * The exchange gain or loss once a foreign invoice is paid in full: the
+   * sterling it was booked at less the sterling received, kept as one
+   * `fx_difference` write-off (positive is a loss), as syncFxDifference does.
+   */
+  private fxDifference(inv: InvoiceDraft, on: string) {
+    const residual = inv.gross - inv.paidPence;
+    if (residual === 0) return;
+    this.out.writeOffs.push({
+      id: this.id(),
+      companyId: this.companyId,
+      invoiceId: inv.id,
+      kind: "fx_difference",
+      amountPence: residual,
+      amountMinor: 0,
+      writtenOffOn: on,
+      note: FX_DIFFERENCE_NOTE,
+      createdAt: at(on, 10, 31),
+    });
+  }
+
+  /** `amount` is in the invoice's currency: pence, or minor units of a foreign currency. */
+  private addPayment(inv: InvoiceDraft, date: string, amount: number) {
     const paymentId = this.id();
+    // A foreign client pays the exact foreign amount; the bank converts it at the day's rate.
+    const amountPence = inv.fx ? toSterlingPence(amount, inv.fx.settleRate) : amount;
     this.out.payments.push({
       id: paymentId,
       invoiceId: inv.id,
       amountPence,
-      amountMinor: amountPence,
-      method: "Bank transfer",
+      amountMinor: amount,
+      method: inv.fx ? "International transfer" : "Bank transfer",
       reference: inv.number,
       receivedAt: at(date, 10, 30),
     });
@@ -1462,11 +1594,17 @@ class DemoBuilder {
   private buildTaxAndDividends() {
     const t = this.today;
     // VAT: each finished quarter, paid a few days before it's due.
-    for (let q = vatQuarterFor(this.start, DEMO_VAT_QUARTER_END_MONTH); q.end < t; q = vatQuarterFor(addDays(q.end, 1), DEMO_VAT_QUARTER_END_MONTH)) {
+    for (let q = vatQuarterFor(this.start, DEMO_VAT_QUARTER_END_MONTH); ; q = vatQuarterFor(addDays(q.end, 1), DEMO_VAT_QUARTER_END_MONTH)) {
       const due = vatDueDate(q.end);
       const paid = previousWorkday(addDays(due, -3));
-      if (paid > t) continue;
+      if (q.end >= t || paid > t) {
+        // The quarter still running, or one ended but not filed yet.
+        this.out.vatQuarters.push({ periodStart: q.start, periodEnd: q.end, dueDate: due, paidOn: null, paidPence: 0 });
+        if (q.end >= t) break;
+        continue;
+      }
       const amount = this.vatBetween(q.start, q.end);
+      this.out.vatQuarters.push({ periodStart: q.start, periodEnd: q.end, dueDate: due, paidOn: paid, paidPence: amount });
       this.event({
         date: paid, account: "current", amountPence: -amount, counterparty: "HMRC VAT",
         reference: `${DEMO_COMPANY.vatNumber.replace(/\s/g, "")} ${q.end.slice(0, 7)}`, type: "FASTER PAYMENT", category: "TAX",
@@ -1613,11 +1751,23 @@ class DemoBuilder {
         number: inv.number,
         clientId: inv.client.id,
         status: inv.status === "sent" && settled ? "paid" : inv.status,
-        currency: "GBP",
         issueDate: inv.issueDate,
         dueDate: inv.dueDate,
         notes: inv.notes ?? null,
-        ...sterlingTotals({ netPence: inv.net, vatPence: inv.vat, grossPence: inv.gross }),
+        ...(inv.fx
+          ? {
+              currency: inv.fx.currency,
+              fxRate: inv.fx.rate,
+              fxRateDate: inv.fx.rateDate,
+              fxRateSource: "boe" as const,
+              netPence: inv.net,
+              vatPence: inv.vat,
+              grossPence: inv.gross,
+              netMinor: inv.netMinor!,
+              vatMinor: inv.vatMinor!,
+              grossMinor: inv.grossMinor!,
+            }
+          : { currency: "GBP", ...sterlingTotals({ netPence: inv.net, vatPence: inv.vat, grossPence: inv.gross }) }),
         createdByUserId: this.people.leadId,
         createdAt: at(inv.issueDate, 8, 30),
         sentAt: sent ? at(inv.issueDate, 9, 15) : null,
@@ -1641,6 +1791,7 @@ class DemoBuilder {
           discountPercent: l.discountPercent,
           position,
           expenseId: l.expenseId ?? null,
+          ...(l.taxCode ? { taxCode: l.taxCode } : {}),
         }),
       );
       // Send and reminder history for the last couple of months.
@@ -1900,6 +2051,7 @@ class DemoBuilder {
       {
         entityType: "limited_company",
         financialYearEndMonth: DEMO_FY_END_MONTH,
+        // VAT returns are filed in buildTaxAndDividends, on the day they're paid.
         vatRegistered: false,
         vatQuarterEndMonth: DEMO_VAT_QUARTER_END_MONTH,
         incorporatedOn: this.incorporatedOn,
@@ -2120,6 +2272,8 @@ function emptyBooks(start: string): DemoBooks {
   return {
     company: {},
     recordsStart: start,
+    taxReviewFrom: start,
+    vatQuarters: [],
     clients: [], labels: [], spendingCategories: [], declineReasons: [],
     quotes: [], quoteVersions: [], quoteLineItems: [], quoteMilestones: [],
     orders: [], orderLineItems: [], orderMilestones: [], recurringInvoices: [],

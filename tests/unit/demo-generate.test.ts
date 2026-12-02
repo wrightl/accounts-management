@@ -120,7 +120,34 @@ describe("generateDemoBooks", () => {
         expect(b.invoices.some((i) => i.status === "draft")).toBe(true);
         expect(b.invoices.some((i) => i.status === "void")).toBe(true);
         expect(b.invoices.some((i) => i.latePaymentForInvoiceId)).toBe(true);
-        expect(b.writeOffs.map((w) => w.kind).sort()).toEqual(["bad_debt", "bad_debt", "bank_charges"]);
+        expect(b.writeOffs.filter((w) => w.kind !== "fx_difference").map((w) => w.kind).sort()).toEqual([
+          "bad_debt",
+          "bad_debt",
+          "bank_charges",
+        ]);
+        // Clients abroad, invoiced in dollars and euros with no UK VAT.
+        const foreign = b.invoices.filter((i) => i.currency !== "GBP");
+        expect(new Set(foreign.map((i) => i.currency))).toEqual(new Set(["USD", "EUR"]));
+        for (const inv of foreign) {
+          expect(inv.vatPence).toBe(0);
+          expect(inv.grossPence).toBe(Math.round(inv.grossMinor! / inv.fxRate!));
+        }
+        const foreignIds = new Set(foreign.map((i) => i.id));
+        const foreignLines = b.invoiceLineItems.filter((l) => foreignIds.has(l.invoiceId));
+        expect(foreignLines.every((l) => l.taxCode === "outside_scope")).toBe(true);
+        // Paid in full in their currency, with the sterling difference booked.
+        for (const inv of foreign.filter((i) => i.status === "paid")) {
+          const paid = b.payments.filter((p) => p.invoiceId === inv.id);
+          expect(paid.reduce((t, p) => t + p.amountMinor, 0)).toBe(inv.grossMinor);
+          const diff = b.writeOffs.filter((w) => w.invoiceId === inv.id && w.kind === "fx_difference");
+          const pence = paid.reduce((t, p) => t + p.amountPence, 0) + diff.reduce((t, w) => t + w.amountPence, 0);
+          expect(pence).toBe(inv.grossPence);
+        }
+        // A euro invoice part paid in euros.
+        const partPaid = foreign.find(
+          (i) => i.currency === "EUR" && i.status !== "paid" && b.payments.some((p) => p.invoiceId === i.id),
+        );
+        expect(partPaid).toBeDefined();
         expect(b.creditNotes.some((c) => c.refundedPence! > 0)).toBe(true);
         expect(b.expenses.some((e) => e.status === "pending")).toBe(true);
         expect(b.expenses.some((e) => e.detectedCurrency === "USD")).toBe(true);

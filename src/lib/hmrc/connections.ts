@@ -4,6 +4,7 @@ import { and, eq, gt, isNull, lt } from "drizzle-orm";
 import { getDb } from "@/db";
 import { companies, hmrcConnections, hmrcOauthStates } from "@/db/schema";
 import { writeAudit } from "@/lib/audit";
+import { isDemoCompany } from "@/lib/demo/guard";
 import { needsReseal, open, seal } from "@/lib/crypto/secret-box";
 import {
   HMRC_GRANT_MONTHS,
@@ -256,6 +257,11 @@ export async function getHmrcAccessToken(
   companyId: string,
   options: { now?: Date; fetchImpl?: typeof fetch } = {},
 ): Promise<{ accessToken: string; connectionId: string }> {
+  // Every call to HMRC gets its token here, so this is where a demo company
+  // is stopped: its connection is a stand-in (src/lib/demo/vat-history.ts).
+  if (await isDemoCompany(companyId)) {
+    throw new HmrcNotConnectedError("A demo company isn't connected to HMRC, so nothing was sent.");
+  }
   const config = hmrcConfig();
   const now = options.now ?? new Date();
   const db = getDb();

@@ -230,6 +230,8 @@ export async function companiesToSyncVatObligations(environment: HmrcEnvironment
         eq(hmrcConnections.environment, environment),
         isNull(hmrcConnections.revokedAt),
         eq(companies.vatRegistered, true),
+        // A demo company's connection is a stand-in with no tokens.
+        eq(companies.isDemo, false),
       ),
     );
   return rows.map((r) => r.companyId);

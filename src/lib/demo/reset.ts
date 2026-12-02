@@ -8,6 +8,7 @@ import { todayIsoDate } from "@/lib/dates";
 import { DEMO_LOGO_FILENAME, drawLogoPng, receiptFilename, renderReceiptPdf } from "@/lib/demo/files";
 import { generateDemoBooks, type DemoBooks, type DemoPeople } from "@/lib/demo/generate";
 import { DEMO_DIRECTORS } from "@/lib/demo/story";
+import { writeDemoVatHistory } from "@/lib/demo/vat-history";
 import { NotDemoCompanyError, wipeDemoCompanyData } from "@/lib/demo/wipe";
 import { writeDemoBooks, type StoredReceipt } from "@/lib/demo/write";
 import { logPlatformEvent } from "@/lib/platform-log";
@@ -139,6 +140,10 @@ export async function resetDemoCompany(options: {
     await deletePaths(newPaths, companyId);
     throw err;
   }
+
+  // HMRC's side of the VAT story, from the app's own figures for the books
+  // just written. A failure leaves the books in place, without the history.
+  await writeDemoVatHistory({ companyId, quarters: books.vatQuarters, submittedByUserId: people.leadId, today });
 
   const kept = new Set(newPaths);
   await deletePaths(oldPaths.filter((p) => !kept.has(p)), companyId);
