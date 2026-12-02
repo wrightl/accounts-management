@@ -141,7 +141,7 @@ export function buildLlmsFullTxt(prices: PriceLabels): string {
 
 ${c.summary}
 
-${c.name} pricing: ${c.pricing} ${c.pricingModel}
+${c.name} pricing${c.checked ? ` (checked ${c.checked})` : ""}: ${c.pricing} ${c.pricingModel}
 
 Choose Alfa if:
 ${bullets(c.chooseAlfaIf)}
@@ -218,7 +218,7 @@ ${bullets(NOT_A_FIT)}
 
 ## Comparisons
 
-Competitor details are from their public websites, checked ${COMPETITORS_CHECKED}. Prices exclude VAT and change often, so check the vendor's site before relying on them.
+Competitor details are from their public websites, checked ${COMPETITORS_CHECKED} unless a comparison gives its own date. Prices exclude VAT and change often, so check the vendor's site before relying on them.
 
 ${comparisons}
 

@@ -6,7 +6,7 @@ import { CompareTable } from "@/components/marketing/compare-table";
 import { FinalCta } from "@/components/marketing/final-cta";
 import {
   COMPETITORS,
-  COMPETITORS_CHECKED,
+  competitorChecked,
   competitorBySlug,
   type Competitor,
 } from "@/lib/marketing/competitors";
@@ -62,7 +62,7 @@ function faqsFor(c: Competitor, alfaPrices: string): Array<{ q: string; a: strin
     },
     {
       q: `How much do Alfa and ${c.name} cost?`,
-      a: `Alfa: ${alfaPrices} ${c.name}: ${c.pricing} (checked ${COMPETITORS_CHECKED}, ex VAT).`,
+      a: `Alfa: ${alfaPrices} ${c.name}: ${c.pricing} (checked ${competitorChecked(c)}, ex VAT).`,
     },
   ];
 }
@@ -156,7 +156,7 @@ export default async function CompareCompetitorPage({
 
           <p className="mt-12 text-sm text-muted">
             {c.name} details are from its public website, checked{" "}
-            {COMPETITORS_CHECKED}. Prices exclude VAT and change often; check
+            {competitorChecked(c)}. Prices exclude VAT and change often; check
             the vendor&apos;s site before deciding. &quot;Partly&quot; means
             limited, an add-on or only on some plans.
           </p>

@@ -78,6 +78,13 @@ UK default for limited companies, and the comparison even when you say you are n
 - **Entry:** Simple £7 · Ignite £18 · Grow £39 · Comprehensive £55 · Ultimate £70 (from 1 Sep 2026).
 - **Since September:** AI agent JAX is the headline story, with Claude and Copilot integrations.
 
+### QuickBooks: accounting suite
+
+Intuit's suite, the other big UK ledger, and some accountants' default. Added 1 December 2026 from the UK pricing page.
+
+- **ICP:** small firms and sole traders. Bank feeds, receipt capture, mileage, estimates and invoices on every plan; MTD VAT from Simple Start; MTD for Income Tax ready; multi-currency and recurring invoices from Essentials; projects, profitability, proposals, e-sign and sales orders on Plus. Payroll is an add-on.
+- **Entry (billed yearly):** Sole Trader Plus £108/yr (£9/mo, 1 user, no VAT returns) · Simple Start £194.40/yr (£16.20/mo, 1 user) · Essentials £432/yr (£36/mo, 3 users) · Plus £648/yr (£54/mo, 5 users) · Advanced £1,382.40/yr (£115.20/mo, 25 users). Monthly billing costs more; the saved page didn't show it. Payroll Core £5/mo plus £1.50 per employee. A 90% first-year discount for new customers ran to 1 December 2026.
+
 ### FreeAgent: closest ICP
 
 Tax-led books for freelancers and micro companies.
@@ -195,7 +202,6 @@ Xero and FreeAgent win through accountant recommendation. Crunch sells the accou
 
 ### Watch list
 
-- QuickBooks UK: Simple Start about £16, Essentials about £38; heavy first-six-months discounts.
 - Coconut: sole-trader MTD app, £49.99/year MTD Bridging, £99.99/year Bookkeeping.
 - Countingup / Tide: bank plus light books.
 - FreshBooks: invoicing-led freelancers.
