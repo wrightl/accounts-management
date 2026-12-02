@@ -32,19 +32,25 @@ const FIELD_ALIASES = {
 type ClientField = keyof typeof FIELD_ALIASES;
 
 /**
- * Address parts in the order they're joined, when an export splits the
- * address over columns. Xero gives a postal (PO) and a street (SA) address;
- * the postal one is preferred.
+ * The ways an export splits an address over columns, in order of preference,
+ * each with its parts in the order they're joined. Xero gives a postal (PO)
+ * and a street (SA) address; each row uses the first style it has filled in,
+ * so a contact with only a street address keeps it.
  */
-const ADDRESS_PARTS: readonly (readonly string[])[] = [
-  ["po address line 1", "sa address line 1", "billing street", "address line 1", "street"],
-  ["po address line 2", "sa address line 2", "address line 2"],
-  ["po address line 3", "sa address line 3", "address line 3"],
-  ["po address line 4", "sa address line 4", "address line 4"],
-  ["po city", "sa city", "billing city", "city", "town"],
-  ["po region", "sa region", "billing county", "billing state", "county", "region"],
-  ["po postal code", "sa postal code", "billing postcode", "billing zip", "postcode", "post code", "postal code"],
-  ["po country", "sa country", "billing country", "country"],
+const ADDRESS_STYLES: readonly (readonly (readonly string[])[])[] = [
+  ["po address line 1", "po address line 2", "po address line 3", "po address line 4", "po city", "po region", "po postal code", "po country"].map((h) => [h]),
+  ["sa address line 1", "sa address line 2", "sa address line 3", "sa address line 4", "sa city", "sa region", "sa postal code", "sa country"].map((h) => [h]),
+  [["billing street"], ["billing city"], ["billing county", "billing state"], ["billing postcode", "billing zip"], ["billing country"]],
+  [
+    ["address line 1", "street"],
+    ["address line 2"],
+    ["address line 3"],
+    ["address line 4"],
+    ["city", "town"],
+    ["county", "region"],
+    ["postcode", "post code", "postal code"],
+    ["country"],
+  ],
 ];
 
 function columnFor(headers: string[], aliases: readonly string[]): number | null {
@@ -79,9 +85,11 @@ export function parseClientImportCsv(csvText: string): ParsedClientImportRow[] {
     if (index != null && !(field === "company_name" && index === colIndex.get("name"))) colIndex.set(field, index);
   }
   // A single address column wins; otherwise join the parts an export splits it into.
-  const addressParts = colIndex.has("address_lines")
+  const addressStyles = colIndex.has("address_lines")
     ? []
-    : ADDRESS_PARTS.map((aliases) => columnFor(headers, aliases)).filter((i): i is number => i != null);
+    : ADDRESS_STYLES.map((parts) =>
+        parts.map((aliases) => columnFor(headers, aliases)).filter((i): i is number => i != null),
+      ).filter((columns) => columns.length > 0);
 
   const seenEmails = new Set<string>();
   const seenKeys = new Set<string>();
@@ -110,12 +118,10 @@ export function parseClientImportCsv(csvText: string): ParsedClientImportRow[] {
       else email = emailRaw.toLowerCase();
     }
 
+    const addressCells = (columns: number[]) => columns.map((i) => (cols[i] ?? "").trim()).filter(Boolean);
     const addressLines =
       get("address_lines") ||
-      addressParts
-        .map((i) => (cols[i] ?? "").trim())
-        .filter(Boolean)
-        .join(", ") ||
+      addressCells(addressStyles.find((columns) => addressCells(columns).length > 0) ?? []).join(", ") ||
       null;
     const notes = get("notes") || null;
 

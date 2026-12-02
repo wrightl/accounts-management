@@ -155,6 +155,12 @@ describe("contact exports", () => {
       errors: [],
     });
     expect(rows[1]).toMatchObject({ name: "Studio Co", addressLines: null, errors: [] });
+    // Only a street address: it's used rather than lost to the empty postal columns.
+    expect(rows[2]).toMatchObject({
+      name: "Street Only Ltd",
+      addressLines: "4 Mill Lane, Leeds, LS1 4AB, United Kingdom",
+      errors: [],
+    });
   });
 
   it("reads a QuickBooks customer list, keeping the customer as the company", () => {
