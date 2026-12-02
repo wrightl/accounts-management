@@ -200,6 +200,15 @@ export function classifyAccount(
   if (hasAny(name, ["creditors", "creditor", "accounts payable", "trade payables", "accruals", "accrued"])) {
     return { kind: "creditors", ...none };
   }
+  // Dividends paid come out of retained earnings, so they lower the opening reserves. One the
+  // company owes is a liability, and one it receives is income.
+  if (hasAny(name, ["dividend", "dividends"])) {
+    if (hasAny(name, ["payable", "due", "unpaid", "owed", "owing"])) return { kind: "other_liability", ...none };
+    if (hasAny(name, ["received", "receivable", "income"])) {
+      return { kind: hasAny(name, ["receivable"]) ? "other_asset" : "profit_and_loss", ...none };
+    }
+    return { kind: "retained_earnings", ...none };
+  }
   // Charges and interest on the bank account are costs, not the account.
   if (hasAny(name, ["bank charges", "bank fees", "bank interest"])) return { kind: "profit_and_loss", ...none };
   // Anything that sounds like the balance sheet is kept aside, so a guess can't change the reserves.
@@ -280,6 +289,12 @@ export interface TrialBalanceSummary {
   debtorsPence: number;
   /** Lines that need a bank account or a director before they can be saved. */
   unassigned: TrialBalanceLine[];
+  /**
+   * Lines Alfa couldn't place, kept as another asset or liability and so left
+   * out of the reserves. An income or expense among them would overstate or
+   * understate the reserves, so the review screen lists them.
+   */
+  unplaced: TrialBalanceLine[];
 }
 
 export function summariseTrialBalance(lines: readonly TrialBalanceLine[]): TrialBalanceSummary {
@@ -310,6 +325,7 @@ export function summariseTrialBalance(lines: readonly TrialBalanceLine[]): Trial
     unassigned: lines.filter(
       (l) => (l.kind === "bank" && !l.bankAccountId) || (l.kind === "director_loan" && !l.directorUserId),
     ),
+    unplaced: lines.filter((l) => l.kind === "other_asset" || l.kind === "other_liability"),
   };
 }
 

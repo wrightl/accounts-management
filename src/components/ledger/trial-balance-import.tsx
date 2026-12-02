@@ -237,6 +237,13 @@ export function TrialBalanceImport({ suggestedAsAt, today }: { suggestedAsAt: st
               ))}
               <li className="text-muted">Every other line is kept for your accountant in the year-end pack.</li>
             </ul>
+            {summary.unplaced.length > 0 ? (
+              <p className="mt-3 text-sm text-muted">
+                Not counted in retained earnings: {summary.unplaced.map((l) => l.accountName).join(", ")}. If
+                any of these is an income, an expense or dividends paid, change it above so the reserves
+                are right.
+              </p>
+            ) : null}
             {owedPence != null && summary.debtorsPence !== owedPence ? (
               <p className="mt-3 text-sm text-muted">
                 The trial balance says customers owed {formatGBP(summary.debtorsPence)}. Your invoices in

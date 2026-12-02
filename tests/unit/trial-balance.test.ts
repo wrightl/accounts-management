@@ -81,6 +81,29 @@ describe("classifyAccount", () => {
     expect(kind("Consultancy income", -100)).toBe("profit_and_loss");
   });
 
+  it("takes dividends paid out of the reserves, and keeps dividends owed or received apart", () => {
+    expect(kind("Dividends")).toBe("retained_earnings");
+    expect(kind("Dividends paid")).toBe("retained_earnings");
+    expect(kind("Dividends payable", -100)).toBe("other_liability");
+    expect(kind("Dividends received", -100)).toBe("profit_and_loss");
+
+    const parsed = parseTrialBalance(
+      [
+        "Account,Debit,Credit",
+        "Starling Business,7000.00,",
+        "Retained earnings,,10000.00",
+        "Dividends,3000.00,",
+        "Flights,500.00,",
+        "Sales,,500.00",
+      ].join("\n"),
+      context,
+    );
+    if (!parsed.ok) throw new Error(parsed.error);
+    const summary = summariseTrialBalance(parsed.lines);
+    expect(summary).toMatchObject({ balanced: true, reservesPence: 750_000 });
+    expect(summary.unplaced.map((l) => l.accountName)).toEqual(["Flights"]);
+  });
+
   it("matches bank accounts and directors by name, or the only one there is", () => {
     expect(classifyAccount("Starling Business", 100, context)).toMatchObject({ kind: "bank", bankAccountId: "bank-1" });
     expect(classifyAccount("Business Current Account", 100, context)).toMatchObject({ kind: "bank", bankAccountId: "bank-1" });
