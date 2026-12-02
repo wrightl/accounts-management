@@ -14,7 +14,7 @@ const rules = [
   [/\bgit\s+(checkout|switch)\s+(main|master)\b/, "switching to main"],
   [/\bgh\s+pr\s+merge\b/, "merging PRs (a human merges)"],
   [/\bgh\s+pr\s+review\b[^;&|]*--approve\b/, "approving PRs (a human approves)"],
-  [/\bgh\s+(api|secret|variable|repo\s+(edit|delete))\b/, "changing repo settings or secrets"],
+  [/\bgh\s+(secret|variable|repo\s+(edit|delete))\b/, "changing repo settings or secrets"],
   [/\brm\s+-[a-z]*r[a-z]*f?\s+(\/|~|\$HOME|\.\s*$|\.\.)/, "recursive delete outside the project"],
   [/\b(vercel|vc)\s+(deploy\b[^;&|]*--prod|promote|rollback|env\s+(add|rm|pull))/, "production deploys or Vercel env changes"],
   [/\b(drizzle-kit\s+push|npm\s+run\s+(db:push|db:migrate|build)\b)/, "running migrations against a real database"],
@@ -23,9 +23,181 @@ const rules = [
   [/\.env(\.[\w.]+)?\b|\.secrets\b/, "reading env files or secrets"],
 ];
 
+/**
+ * `gh api` reaches the whole GitHub REST API, settings and secrets included.
+ * Agents may use it only for pull request work (open, update, comment, read
+ * reviews and CI) and search, as the GitHub tools that did this are gone.
+ * Merging and approving stay with a person, as with `gh pr`.
+ */
+const GH_API_ALLOWED = [
+  /^search\/(code|issues|commits|repositories|users)$/,
+  /^repos\/[^/]+\/[^/]+\/pulls(\/\d+(\/(comments|reviews|requested_reviewers|files|commits|ccr)(\/.*)?)?)?$/,
+  /^repos\/[^/]+\/[^/]+\/pulls\/comments\/\d+(\/replies)?$/,
+  /^repos\/[^/]+\/[^/]+\/issues\/\d+\/(comments|labels)$/,
+  /^repos\/[^/]+\/[^/]+\/issues\/comments\/\d+$/,
+  /^repos\/[^/]+\/[^/]+\/commits\/[^/]+\/(check-runs|status)$/,
+  /^repos\/[^/]+\/[^/]+\/check-runs\/\d+(\/annotations)?$/,
+  /^repos\/[^/]+\/[^/]+\/actions\/(runs|jobs)(\/\d+(\/(logs|jobs|rerun|rerun-failed-jobs))?)?$/,
+];
+
+/**
+ * Split arguments as a shell would: quotes and backslashes. Null when a quote
+ * is left open. The hook sees the command before the shell expands it, so each
+ * word also says whether the shell would change it: `bare` for an expansion or
+ * glob outside quotes, which can also split into more words, and `quoted` for
+ * `$` or a backtick inside double quotes.
+ */
+function shellWords(text) {
+  const words = [];
+  let word = null;
+  let quote = null;
+  const start = () => (word ??= { text: "", bare: false, quoted: false });
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      else word.text += ch;
+    } else if (quote === '"') {
+      if (ch === '"') quote = null;
+      else if (ch === "\\" && i + 1 < text.length) word.text += text[++i];
+      else {
+        if (ch === "$" || ch === "`") word.quoted = true;
+        word.text += ch;
+      }
+    } else if (/\s/.test(ch)) {
+      if (word !== null) words.push(word);
+      word = null;
+    } else {
+      start();
+      if (ch === "'" || ch === '"') quote = ch;
+      else if (ch === "\\" && i + 1 < text.length) word.text += text[++i];
+      else {
+        if (/[$`*?[\]{}~]/.test(ch)) word.bare = true;
+        word.text += ch;
+      }
+    }
+  }
+  if (quote) return null;
+  if (word !== null) words.push(word);
+  return words;
+}
+
+// `gh api` flags that take a value, so the value isn't mistaken for the endpoint.
+const LONG_VALUE_FLAGS = new Set(["--raw-field", "--field", "--header", "--method", "--input", "--jq", "--template", "--cache", "--preview", "--hostname"]);
+const SHORT_VALUE_FLAGS = { f: "--raw-field", F: "--field", H: "--header", X: "--method", q: "--jq", t: "--template", p: "--preview" };
+// Flags that take no value. Any other flag, or flag form, is refused rather than guessed at.
+const NO_VALUE_FLAGS = new Set(["--paginate", "--slurp", "-i", "--include", "--silent", "--verbose"]);
+
+/**
+ * Why a `gh api` call is refused, or null when it is pull request work. The
+ * arguments are parsed, so a path inside a quoted body can't stand in for the
+ * real endpoint, and exactly one endpoint must be given. It fails closed: a
+ * flag or form it doesn't parse is refused.
+ */
+export function ghApiProblem(args) {
+  const parsed = shellWords(args);
+  if (!parsed) return "calling the GitHub API with a quote left open";
+  // An expansion or glob outside quotes could become any endpoint, flag or extra word.
+  if (parsed.some((w) => w.bare)) return "calling the GitHub API with words the shell would expand";
+  const words = parsed.map((w) => w.text);
+  const expands = (i) => parsed[i].quoted;
+  const EXPANDED = "calling the GitHub API with an endpoint, method or review event the shell would expand";
+  const positional = [];
+  const fields = [];
+  let method = null;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const at = i;
+    if (/^\d*[<>]/.test(w)) {
+      // A redirection such as 2>/dev/null, or 2> followed by its file.
+      if (/^\d*[<>]+&?$/.test(w)) i++;
+      continue;
+    }
+    if (!w.startsWith("-")) {
+      if (expands(i)) return EXPANDED;
+      positional.push(w);
+      continue;
+    }
+    if (NO_VALUE_FLAGS.has(w)) continue;
+    let flag;
+    let value;
+    if (w.startsWith("--")) {
+      const eq = w.indexOf("=");
+      flag = eq < 0 ? w : w.slice(0, eq);
+      if (!LONG_VALUE_FLAGS.has(flag)) return `calling the GitHub API with a flag the hook doesn't know (${w})`;
+      value = eq < 0 ? (words[++i] ?? null) : w.slice(eq + 1);
+    } else {
+      // A short flag, with its value attached (-fevent=COMMENT, -XPOST) or as the next word.
+      flag = SHORT_VALUE_FLAGS[w[1]];
+      if (!flag) return `calling the GitHub API with a flag the hook doesn't know (${w})`;
+      value = w.length > 2 ? w.slice(2) : (words[++i] ?? null);
+    }
+    if (value === null) return "calling the GitHub API with a flag missing its value";
+    // The value is in the flag's own word, or in the next one.
+    const valueExpands = expands(i) || expands(at);
+    if (flag === "--input") return "sending a request body from a file the hook can't check";
+    if (flag === "--method") {
+      if (valueExpands) return EXPANDED;
+      method = value.toUpperCase();
+    }
+    if (flag === "--raw-field" || flag === "--field") {
+      const eq = value.indexOf("=");
+      const name = (eq < 0 ? value : value.slice(0, eq)).trim();
+      // A body may quote "$(cat notes.md)", but a field name or review event must be literal.
+      if (valueExpands && (/[$`]/.test(name) || name === "event")) return EXPANDED;
+      fields.push({ name, value: eq < 0 ? "" : value.slice(eq + 1), typed: flag === "--field" });
+    }
+  }
+  if (positional.length !== 1) return "calling the GitHub API without exactly one endpoint it can check";
+  const endpoint = positional[0].replace(/^\//, "").split("?")[0];
+
+  // A path that climbs out of an allowed prefix, or hides characters, is never pull request work.
+  if (/(^|\/)\.\.?(\/|$)|%|\\/.test(endpoint)) return "calling the GitHub API with a path it can't check";
+  if (method === "DELETE") return "deleting through the GitHub API";
+  if (fields.some((f) => f.name === "event" && /^approve$/i.test(f.value))) return "approving PRs (a human approves)";
+  if (/\/merges?$|auto_merge|\/(secrets|variables|keys|hooks|collaborators|branches\/[^/]+\/protection)\b/.test(endpoint)) {
+    return "merging PRs or changing repo settings or secrets";
+  }
+  // A review that writes anything must say, in the command itself, that it only comments or asks for changes.
+  const writes = fields.length > 0 || (method !== null && method !== "GET");
+  if (/\/pulls\/\d+\/reviews\b/.test(endpoint) && writes) {
+    const event = fields.find((f) => f.name === "event");
+    if (!event || (event.typed && event.value.startsWith("@")) || !/^(COMMENT|REQUEST_CHANGES)$/.test(event.value)) {
+      return "writing a PR review that isn't plainly a comment or a request for changes";
+    }
+  }
+  return GH_API_ALLOWED.some((p) => p.test(endpoint))
+    ? null
+    : `the GitHub API outside pull requests and search (${endpoint})`;
+}
+
 for (const [pattern, what] of rules) {
   if (pattern.test(command)) {
     process.stderr.write(`Blocked by .claude/hooks/block-dangerous.mjs: ${what} is not allowed for agents. Find another way or stop and explain.\n`);
+    process.exit(2);
+  }
+}
+
+/** The arguments after a `gh api`, up to the first `;`, `&`, `|` or line break outside quotes. */
+function argsAfter(text, start) {
+  let quote = null;
+  let i = start;
+  for (; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      else if (ch === "\\" && quote === '"') i++;
+    } else if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === "\\") i++;
+    else if (/[;&|\n]/.test(ch)) break;
+  }
+  return text.slice(start, i);
+}
+
+for (const match of command.matchAll(/\bgh\s+api\b/g)) {
+  const problem = ghApiProblem(argsAfter(command, match.index + match[0].length));
+  if (problem) {
+    process.stderr.write(`Blocked by .claude/hooks/block-dangerous.mjs: ${problem} is not allowed for agents. Find another way or stop and explain.\n`);
     process.exit(2);
   }
 }
