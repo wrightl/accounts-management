@@ -61,8 +61,10 @@ export type Competitor = {
   kind: string;
   /** One sentence on what it is, neutral in tone. */
   summary: string;
-  /** Entry pricing as published at COMPETITORS_CHECKED, ex VAT. */
+  /** Entry pricing as published at COMPETITORS_CHECKED (or `checked`), ex VAT. */
   pricing: string;
+  /** When this competitor was checked, if later than COMPETITORS_CHECKED. */
+  checked?: string;
   pricingModel: string;
   chooseAlfaIf: readonly string[];
   chooseThemIf: readonly string[];
@@ -104,6 +106,48 @@ export const COMPETITORS: readonly Competitor[] = [
       bankFeed: "yes",
       bankCsv: "yes",
       dividends: "yes",
+      vatRecords: "yes",
+      mtdFiling: "yes",
+      accountantInvite: "yes",
+      accountantPack: "partial",
+    },
+  },
+  {
+    slug: "quickbooks",
+    name: "QuickBooks",
+    kind: "UK accounting suite",
+    summary:
+      "QuickBooks Online is Intuit's accounting software, with bank feeds, Making Tax Digital VAT filing from Simple Start, multi-currency from Essentials, projects, proposals and e-signatures on Plus, and payroll as an add-on.",
+    pricing:
+      "Billed yearly: Sole Trader Plus £108 a year (£9 a month, 1 user, no VAT returns), Simple Start £194.40 (£16.20 a month, 1 user), Essentials £432 (£36 a month, 3 users), Plus £648 (£54 a month, 5 users). Payroll from £5 a month plus £1.50 per employee. New customers are often offered large first-year discounts.",
+    pricingModel: "Per business, tiered by plan, with a user limit on each plan.",
+    checked: "1 December 2026",
+    chooseAlfaIf: [
+      "You bill by project or milestone and want quote, order and milestone invoice in one flow",
+      "Co-founders pay for things personally and you want receipt email and reimbursement runs",
+      "You are a limited company and want dividends, board minutes and a one-click accountant pack",
+      "You want up to 5 users on the entry paid plan rather than 1",
+    ],
+    chooseThemIf: [
+      "You need live bank feeds or payroll",
+      "You want to file Making Tax Digital VAT returns from your bookkeeping software",
+      "You need stock, purchase orders or a large range of connected apps",
+      "Your accountant runs their practice on QuickBooks",
+    ],
+    support: {
+      quotes: "partial",
+      milestones: "partial",
+      invoices: "yes",
+      recurring: "partial",
+      time: "partial",
+      esign: "partial",
+      receipts: "yes",
+      receiptEmail: "partial",
+      mileage: "yes",
+      reimbursements: "partial",
+      bankFeed: "yes",
+      bankCsv: "yes",
+      dividends: "partial",
       vatRecords: "yes",
       mtdFiling: "yes",
       accountantInvite: "yes",
@@ -334,6 +378,11 @@ export const COMPETITORS: readonly Competitor[] = [
     },
   },
 ] as const;
+
+/** When a competitor's details were last checked. */
+export function competitorChecked(c: Competitor): string {
+  return c.checked ?? COMPETITORS_CHECKED;
+}
 
 export function competitorBySlug(slug: string): Competitor | undefined {
   return COMPETITORS.find((c) => c.slug === slug);
