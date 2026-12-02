@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   companies,
@@ -12,6 +12,7 @@ import {
 } from "@/db/schema";
 import { secretBoxConfigured } from "@/lib/crypto/secret-box";
 import { demoReference } from "@/lib/demo/guard";
+import { lockDemoReset } from "@/lib/demo/wipe";
 import { addDays, at, previousWorkday } from "@/lib/demo/calendar";
 import { DEMO_NINO, type DemoProfile } from "@/lib/demo/story";
 import { DEFAULT_CATEGORY_MAPPING, type CategoryMapping } from "@/lib/income-tax/categories";
@@ -74,6 +75,10 @@ export async function writeDemoItsaHistory(params: {
   const db = getDb();
 
   await db.transaction(async (tx) => {
+    // Under the reset's lock, and starting clean (see writeDemoVatHistory).
+    await lockDemoReset(tx, companyId);
+    await tx.delete(itsaBusinesses).where(eq(itsaBusinesses.companyId, companyId));
+    await tx.delete(itsaCategoryMappings).where(eq(itsaCategoryMappings.companyId, companyId));
     await tx
       .update(hmrcConnections)
       .set({ scopes: ["read:vat", "write:vat", ...HMRC_ITSA_SCOPES].join(" "), itsaSyncedAt: now })
@@ -135,6 +140,16 @@ export async function writeDemoItsaHistory(params: {
   }
 
   await db.transaction(async (tx) => {
+    await lockDemoReset(tx, companyId);
+    await tx.delete(itsaObligations).where(eq(itsaObligations.companyId, companyId));
+    await tx
+      .delete(taxSubmissions)
+      .where(
+        and(
+          eq(taxSubmissions.companyId, companyId),
+          inArray(taxSubmissions.kind, ["itsa_quarterly", "itsa_final_declaration"]),
+        ),
+      );
     await tx.insert(itsaObligations).values([
       ...quarters.map((q) => ({
         companyId,

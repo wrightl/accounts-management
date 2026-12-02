@@ -1,5 +1,5 @@
 import "server-only";
-import { asc, eq, sql } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { companies, companyMemberships, users } from "@/db/schema";
 import { writeAudit } from "@/lib/audit";
@@ -10,7 +10,7 @@ import { generateDemoBooks, type DemoBooks, type DemoPeople } from "@/lib/demo/g
 import { demoProfileFor, type DemoProfile } from "@/lib/demo/story";
 import { writeDemoItsaHistory } from "@/lib/demo/itsa-history";
 import { writeDemoVatHistory } from "@/lib/demo/vat-history";
-import { NotDemoCompanyError, wipeDemoCompanyData } from "@/lib/demo/wipe";
+import { lockDemoReset, NotDemoCompanyError, wipeDemoCompanyData } from "@/lib/demo/wipe";
 import { writeDemoBooks, type StoredReceipt } from "@/lib/demo/write";
 import { logPlatformEvent } from "@/lib/platform-log";
 import { getStorage } from "@/lib/storage";
@@ -136,7 +136,7 @@ export async function resetDemoCompany(options: {
   try {
     await db.transaction(async (tx) => {
       // One reset at a time per company.
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`demo-reset:${companyId}`}))`);
+      await lockDemoReset(tx, companyId);
       await wipeDemoCompanyData(tx, companyId);
       await writeDemoBooks(tx, companyId, books, files);
     });
@@ -145,13 +145,16 @@ export async function resetDemoCompany(options: {
     throw err;
   }
 
-  // HMRC's side of the VAT story, from the app's own figures for the books
-  // just written. A failure leaves the books in place, without the history.
-  await writeDemoVatHistory({ companyId, quarters: books.vatQuarters, submittedByUserId: people.leadId, today });
-  await writeDemoItsaHistory({ companyId, profile, submittedByUserId: people.leadId, today });
-
-  const kept = new Set(newPaths);
-  await deletePaths(oldPaths.filter((p) => !kept.has(p)), companyId);
+  // HMRC's side of the story, from the app's own figures for the books just
+  // written. A failure leaves the books in place, without the history; the
+  // old files go either way, since nothing refers to them any more.
+  try {
+    await writeDemoVatHistory({ companyId, quarters: books.vatQuarters, submittedByUserId: people.leadId, today });
+    await writeDemoItsaHistory({ companyId, profile, submittedByUserId: people.leadId, today });
+  } finally {
+    const kept = new Set(newPaths);
+    await deletePaths(oldPaths.filter((p) => !kept.has(p)), companyId);
+  }
 
   const counts = Object.fromEntries(
     Object.entries(books)

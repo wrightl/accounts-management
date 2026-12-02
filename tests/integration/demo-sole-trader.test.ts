@@ -143,6 +143,9 @@ describe("the sole-trader demo", () => {
     const summary = await getItsaPeriodSummary(demoId, october);
     expect(summary.ok).toBe(true);
     if (!summary.ok) return;
+    // Where the server can't seal a National Insurance number the demo has
+    // none; it still sends, because a demo sends nothing to HMRC.
+    await db.update(companies).set({ nino: null }).where(eq(companies.id, demoId));
     // Nothing to sort out first: categories are confirmed.
     expect(quarterlyUpdateBlockers(summary.summary)).toEqual([]);
 

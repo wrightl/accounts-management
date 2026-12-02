@@ -195,6 +195,11 @@ describe("generateDemoBooks", () => {
       expect(b.deadlineFilings.some((f) => f.kind === "itsa_quarterly")).toBe(true);
     });
 
+    it("has nothing from the limited company's story in it", () => {
+      const b = books("2026-11-18", SOLE_TRADER_PROFILE);
+      expect(JSON.stringify(b)).not.toMatch(/brightwater|Sam Carter|Priya Shah/i);
+    });
+
     it("pays Self Assessment from the business account as drawings", () => {
       const b = books("2026-11-18", SOLE_TRADER_PROFILE);
       const sa = b.bankTransactions.filter((t) => t.counterparty === "HMRC Self Assessment");

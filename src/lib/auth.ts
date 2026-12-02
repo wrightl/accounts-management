@@ -143,9 +143,18 @@ export async function requireUser(): Promise<SessionUser> {
 }
 
 /** Whether the current user holds a permission. */
+/**
+ * Whether this user may use a permission here: their role allows it, and it
+ * isn't one a demo company refuses (DEMO_BLOCKED_PERMISSIONS). Pages and
+ * actions both go through this, so a demo never shows a button it refuses.
+ */
+function allowed(user: Pick<SessionUser, "role" | "isDemo"> | null, permission: Permission): boolean {
+  if (!user || !can(user.role, permission)) return false;
+  return !(user.isDemo && DEMO_BLOCKED_PERMISSIONS.has(permission));
+}
+
 export async function hasPermission(permission: Permission): Promise<boolean> {
-  const user = await getCurrentUser();
-  return can(user?.role, permission);
+  return allowed(await getCurrentUser(), permission);
 }
 
 /**
@@ -155,7 +164,7 @@ export async function hasPermission(permission: Permission): Promise<boolean> {
  */
 export async function requirePermission(permission: Permission): Promise<SessionUser> {
   const user = await requireUser();
-  if (!can(user.role, permission)) {
+  if (!allowed(user, permission)) {
     throw new ForbiddenError(permission);
   }
   return user;
@@ -194,7 +203,7 @@ export async function requireActionPermission(
   if (!can(user.role, permission)) {
     return { ok: false, error: "You do not have permission to do that." };
   }
-  if (user.isDemo && DEMO_BLOCKED_PERMISSIONS.has(permission)) {
+  if (!allowed(user, permission)) {
     return { ok: false, error: DEMO_REFUSAL };
   }
   return { ok: true, user };
@@ -206,7 +215,7 @@ export async function requireActionPermission(
  */
 export async function guardPage(permission: Permission): Promise<SessionUser> {
   const user = await requireUser();
-  if (!can(user.role, permission)) redirect("/dashboard");
+  if (!allowed(user, permission)) redirect("/dashboard");
   return user;
 }
 

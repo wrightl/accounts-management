@@ -1965,7 +1965,7 @@ class DemoBuilder {
           id: e.pending.jobId,
           companyId: c,
           resendEmailId: `demo-${c}-${e.id}`,
-          fromEmail: e.pending.submittedBy === this.people.leadId ? "sam@brightwater-advisory.example.com" : this.profile.second.email,
+          fromEmail: e.pending.submittedBy === this.people.leadId ? this.profile.lead.email : this.profile.second.email,
           toEmail: "receipts@inbound.example.com",
           subject: `Receipt: ${e.description}`,
           status: "processed",

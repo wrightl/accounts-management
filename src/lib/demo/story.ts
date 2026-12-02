@@ -25,7 +25,7 @@ export const DEMO_COMPANY = {
 
 /** The two directors, who are also the only shareholders. */
 export const DEMO_DIRECTORS = {
-  lead: { name: "Sam Carter", shares: 60 },
+  lead: { name: "Sam Carter", shares: 60, email: "sam@brightwater-advisory.example.com" },
   second: { name: "Priya Shah", shares: 40, email: "priya.shah@brightwater-advisory.example.com" },
 } as const;
 
@@ -65,7 +65,7 @@ export interface DemoProfile {
     openingSavingsPence: number;
   };
   /** The owner (lead director, or the sole trader) and the second person on the team. */
-  lead: { name: string; shares: number };
+  lead: { name: string; shares: number; email: string };
   second: { name: string; shares: number; email: string };
   /** Multiplies day rates, retainers and associate costs. */
   revenueScale: number;
@@ -103,7 +103,7 @@ export const SOLE_TRADER_PROFILE: DemoProfile = {
     openingCurrentAccountPence: 1_400_000,
     openingSavingsPence: 800_000,
   },
-  lead: { name: "Alex Morgan", shares: 0 },
+  lead: { name: "Alex Morgan", shares: 0, email: "alex@morgan-strategy.example.com" },
   second: { name: "Jamie Fox", shares: 0, email: "jamie.fox@morgan-strategy.example.com" },
   revenueScale: 0.3,
 };
