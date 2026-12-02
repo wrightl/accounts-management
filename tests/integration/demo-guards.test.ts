@@ -46,13 +46,25 @@ vi.mock("@/lib/email", async (original) => ({
   sendEmail: emailMocks.sendEmail,
 }));
 
+// Billing behaves as if Stripe were set up, so each billing action would get
+// past its own checks and only the demo guard can stop it.
+vi.mock("@/lib/billing/catalog", async (original) => ({
+  ...(await original<typeof import("@/lib/billing/catalog")>()),
+  isStripeConfigured: vi.fn(async () => true),
+}));
+const pushMocks = vi.hoisted(() => ({ sendPushToUser: vi.fn(async () => {}) }));
+vi.mock("@/lib/notifications/push", async (original) => ({
+  ...(await original<typeof import("@/lib/notifications/push")>()),
+  sendPushToUser: pushMocks.sendPushToUser,
+}));
+
 const { DEMO_REFUSAL, DEMO_AI_CALLS_PER_HOUR, aiCallAllowed } = await import("@/lib/demo/guard");
 const { hasPermission, requireActionPermission } = await import("@/lib/auth");
 const { inviteUser, deleteUser, updateUser, updateUserRole } = await import("@/actions/users");
 const { deleteCompany } = await import("@/actions/settings");
 const { startStripeConnectOnboarding } = await import("@/actions/online-payments");
 const { updateMyInboundAlias } = await import("@/actions/inbound-alias");
-const { selectBillingPlan } = await import("@/actions/billing");
+const { cancelSubscriptionAtPeriodEnd, selectBillingPlan, switchSignupToTrial } = await import("@/actions/billing");
 const { connectHmrc } = await import("@/actions/hmrc");
 const { notify } = await import("@/lib/notifications");
 
@@ -133,17 +145,25 @@ describe("actions refused in a demo company", () => {
     expect(row).toBeDefined();
   });
 
-  it("refuses Stripe Connect, billing changes and claiming a receipts address", async () => {
+  it("refuses Stripe Connect and claiming a receipts address", async () => {
     vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_demo_guard");
     try {
       expect(await startStripeConnectOnboarding()).toMatchObject({ ok: false, error: DEMO_REFUSAL });
     } finally {
       vi.unstubAllEnvs();
     }
-    const billing = await selectBillingPlan(form({ plan: "premium", interval: "month" }));
-    // Without Stripe configured the action stops earlier; either way nothing changes.
-    expect(billing.ok).toBe(false);
     expect(await updateMyInboundAlias("my-receipts")).toMatchObject({ ok: false, error: DEMO_REFUSAL });
+  });
+
+  it("refuses billing changes at each of billing's three checks", async () => {
+    // selectBillingPlan checks inline; switchSignupToTrial goes through
+    // requireSubscribeGateCompany; cancelling through requireCompanyBillingAuth.
+    expect(await selectBillingPlan(form({ plan: "premium", interval: "month" }))).toEqual({
+      ok: false,
+      error: DEMO_REFUSAL,
+    });
+    expect(await switchSignupToTrial()).toEqual({ ok: false, error: DEMO_REFUSAL });
+    expect(await cancelSubscriptionAtPeriodEnd()).toEqual({ ok: false, error: DEMO_REFUSAL });
   });
 
   it("still allows the same actions in a real company", async () => {
@@ -154,20 +174,30 @@ describe("actions refused in a demo company", () => {
 });
 
 describe("notifications in a demo company", () => {
-  it("are kept in the app and never emailed", async () => {
-    await notify({
-      companyId,
-      type: "user.invite.accepted",
-      title: "Someone joined",
-      body: "They can now sign in.",
-      roles: ["admin"],
-    });
+  // Emailed and pushed to admins by default, so only the demo check stops them.
+  const failedReceipt = {
+    type: "expense.inbound.failed" as const,
+    title: "A receipt email couldn't be read",
+    body: "Open it to see why.",
+    roles: ["admin" as const],
+  };
+
+  it("are kept in the app, and never emailed or pushed", async () => {
+    await notify({ companyId, ...failedReceipt });
     const rows = await db
       .select()
       .from(notifications)
       .where(and(eq(notifications.companyId, companyId), eq(notifications.userId, adminId)));
     expect(rows).toHaveLength(1);
     expect(emailMocks.sendEmail).not.toHaveBeenCalled();
+    expect(pushMocks.sendPushToUser).not.toHaveBeenCalled();
+  });
+
+  it("are emailed and pushed as usual for a real company", async () => {
+    await setDemo(false);
+    await notify({ companyId, ...failedReceipt });
+    await vi.waitFor(() => expect(emailMocks.sendEmail).toHaveBeenCalledTimes(1));
+    expect(pushMocks.sendPushToUser).toHaveBeenCalledTimes(1);
   });
 });
 
