@@ -91,6 +91,7 @@ export const COMPANY_TABLES = [
   "dataOnboarding",
   "deadlineFilings",
   "directorLoanEntries",
+  "openingBalanceLines",
   "dividendDeclarations",
   "documentSequences",
   "expenses",

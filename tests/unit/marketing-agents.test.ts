@@ -5,6 +5,8 @@ import {
   ALFA_SUPPORT,
   CAPABILITIES,
   COMPETITORS,
+  competitorChecked,
+  COMPETITORS_CHECKED,
 } from "@/lib/marketing/competitors";
 import { LIMITATIONS, PLANS, SITE_URL } from "@/lib/marketing/facts";
 import { buildLlmsFullTxt, buildLlmsTxt } from "@/lib/marketing/llms";
@@ -69,6 +71,13 @@ describe("comparisons", () => {
       expect(c.chooseAlfaIf.length).toBeGreaterThan(0);
       expect(c.chooseThemIf.length).toBeGreaterThan(0);
     }
+  });
+
+  it("dates each competitor by its own check when it has one", () => {
+    const quickbooks = COMPETITORS.find((c) => c.slug === "quickbooks")!;
+    expect(competitorChecked(quickbooks)).toBe("1 December 2026");
+    const xero = COMPETITORS.find((c) => c.slug === "xero")!;
+    expect(competitorChecked(xero)).toBe(COMPETITORS_CHECKED);
   });
 
   it("matches Alfa's stated limitations", () => {

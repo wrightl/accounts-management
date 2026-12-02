@@ -14,6 +14,7 @@ import {
   invoiceLineItems,
   invoiceWriteOffs,
   invoices,
+  openingBalanceLines,
   payments,
   reconciliationMatches,
   reimbursementItems,
@@ -35,6 +36,7 @@ import {
   paymentCountsInAccounts,
 } from "@/lib/invoices/accounts-scope";
 import { todayIsoDate } from "@/lib/dates";
+import { addDays } from "@/lib/ledger/corporation-tax";
 import { getCompanySettings } from "@/lib/settings/queries";
 import { listShareholders } from "@/lib/shareholders/queries";
 import type { PackPeriod } from "@/lib/year-end/period";
@@ -276,6 +278,16 @@ export type YearEndData = {
   cashReceipts: PackCashReceipt[];
   /** Expenses dated before the period and entered after the earlier pack that would have shown them. */
   lateExpenses: PackLateExpense[];
+  /** The trial balance imported for the day before the period starts, when there is one. */
+  openingTrialBalance?: PackOpeningLine[];
+};
+
+export type PackOpeningLine = {
+  accountName: string;
+  accountCode: string | null;
+  debitPence: number;
+  creditPence: number;
+  kind: (typeof openingBalanceLines.$inferSelect)["kind"];
 };
 
 function personName(user: { name: string | null; email: string }): string {
@@ -955,6 +967,24 @@ export async function loadYearEndData(
     totalShares,
     cashReceipts,
     lateExpenses,
+    openingTrialBalance: isLimited
+      ? await db
+          .select({
+            accountName: openingBalanceLines.accountName,
+            accountCode: openingBalanceLines.accountCode,
+            debitPence: openingBalanceLines.debitPence,
+            creditPence: openingBalanceLines.creditPence,
+            kind: openingBalanceLines.kind,
+          })
+          .from(openingBalanceLines)
+          .where(
+            and(
+              eq(openingBalanceLines.companyId, company.id),
+              eq(openingBalanceLines.asAt, addDays(period.from, -1)),
+            ),
+          )
+          .orderBy(asc(openingBalanceLines.position))
+      : [],
   };
 }
 
