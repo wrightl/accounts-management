@@ -342,3 +342,23 @@ describe("deleting a company", () => {
     expect(live.map((c) => c.companyId)).toEqual([otherCompanyId]);
   });
 });
+
+describe("the assistant's company overview", () => {
+  it("says how up to date the bank data is, for this company only", async () => {
+    const { ASSISTANT_TOOLS } = await import("@/lib/assistant/tools/catalog");
+    const overview = ASSISTANT_TOOLS.find((t) => t.name === "company_overview")!;
+    const run = async () =>
+      (await overview.execute({ companyId, recordScope: "all", sources: [] }, {})) as {
+        bankData: { latestTransactionDate: string | null; liveFeeds: { connected: number; needsReconnecting: boolean } | null };
+      };
+
+    expect((await run()).bankData).toMatchObject({ latestTransactionDate: null, liveFeeds: null });
+
+    await connection("item_theirs", { forCompany: otherCompanyId });
+    expect((await run()).bankData.liveFeeds).toBeNull();
+
+    const c = await connection("item_overview");
+    await db.update(bankConnections).set({ status: "reauth_required" }).where(eq(bankConnections.id, c.id));
+    expect((await run()).bankData.liveFeeds).toMatchObject({ connected: 1, needsReconnecting: true });
+  });
+});

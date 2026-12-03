@@ -81,7 +81,7 @@ export const USE_CASES: readonly UseCase[] = [
     limits: [
       "Alfa does not run payroll, so directors' salaries are paid through a separate payroll service.",
       "Alfa does not file accounts or tax returns; your accountant still does.",
-      "Bank data comes in by CSV import, not a live bank feed.",
+      "Bank data comes in by CSV import; live bank feeds are in beta only.",
     ],
     faqs: [
       {
@@ -141,7 +141,7 @@ export const USE_CASES: readonly UseCase[] = [
     limits: [
       "Books are kept in sterling. Alfa does not hold foreign-currency bank accounts or revalue open balances at the year end.",
       "Japanese yen is not available as an invoice currency.",
-      "Bank data comes in by CSV import, not a live bank feed.",
+      "Bank data comes in by CSV import; live bank feeds are in beta only.",
     ],
     faqs: [
       {

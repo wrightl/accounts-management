@@ -1,9 +1,10 @@
 import "server-only";
 import { z } from "zod";
-import { and, desc, eq, gte, ilike, lte, or, sql, sum } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, lte, max, or, sql, sum } from "drizzle-orm";
 import { getDb } from "@/db";
 import { bankAccounts, bankTransactions, companies, expenses } from "@/db/schema";
 import { formatExpenseRef } from "@/lib/references";
+import { bankFeedsStatusLine } from "@/lib/bank/feeds/connect";
 import { expenseInPack } from "@/lib/accountant/record-scope";
 import { listClients } from "@/lib/clients/queries";
 import { getTopClientsByRevenue } from "@/lib/dashboard/queries";
@@ -318,7 +319,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
   defineTool({
     name: "company_overview",
     description:
-      "The company's name, whether it's a limited company or sole trader, VAT registration, the current financial year and the date the books are locked up to.",
+      "The company's name, whether it's a limited company or sole trader, VAT registration, the current financial year, the date the books are locked up to, and how up to date the bank data is (the latest bank transaction, and any live bank feeds). Check bank data before answering about recent payments.",
     permission: "workspace:read",
     href: "/settings",
     inputSchema: z.object({}),
@@ -337,6 +338,14 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
         .limit(1);
       if (!c) return { error: "Company not found" };
       const today = todayIsoDate();
+      const [[latest], feeds] = await Promise.all([
+        getDb()
+          .select({ bookedAt: max(bankTransactions.bookedAt) })
+          .from(bankTransactions)
+          .innerJoin(bankAccounts, eq(bankTransactions.bankAccountId, bankAccounts.id))
+          .where(eq(bankAccounts.companyId, companyId)),
+        bankFeedsStatusLine(companyId),
+      ]);
       return {
         name: c.name,
         kind: c.entityType === "limited_company" ? "Limited company" : "Sole trader",
@@ -346,6 +355,20 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
           to: financialYearEndDate(c.fyEndMonth, today),
         },
         booksLockedThrough: c.booksLockedThrough,
+        bankData: {
+          latestTransactionDate: latest?.bookedAt ?? null,
+          liveFeeds: feeds
+            ? {
+                connected: feeds.connected,
+                // The least recently updated feed, so this never overstates freshness.
+                lastUpdatedAt: feeds.lastSyncedAt?.toISOString() ?? null,
+                needsReconnecting: feeds.needsAttention,
+              }
+            : null,
+          note: feeds
+            ? "Transactions arrive from the bank each day. If a feed needs reconnecting, recent payments may be missing."
+            : "Bank transactions come in by CSV import, so anything after the latest transaction date isn't in Alfa yet.",
+        },
         today,
       };
     },

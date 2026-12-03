@@ -82,7 +82,7 @@ function buildPlans(catalog: StripeCatalog | null): Plan[] {
         "Document template designer — drag and drop your own invoice, quote and credit note templates",
         "Up to 15 users",
         "Priority support / early features",
-        "Live bank feed — future (not included yet)",
+        "Live bank feed (in beta, rolling out)",
       ],
     },
   ];
@@ -186,7 +186,7 @@ const COMPARE_ROWS: CompareRow[] = [
     label: "Live bank feed",
     trial: "no",
     essentials: "no",
-    premium: "Future",
+    premium: "Beta",
   },
   {
     label: "Priority support / early features",
@@ -310,7 +310,7 @@ export function PricingPlans({ catalog }: { catalog: StripeCatalog | null }) {
 
         <p className="mx-auto mt-10 max-w-3xl text-center text-sm text-muted">
           VAT export helps your accountant — it is not HMRC filing. Bank import
-          is CSV today, not a live feed. Books in sterling; invoice in other currencies. Per organisation, not per
+          is by CSV; live bank feeds are in beta. Books in sterling; invoice in other currencies. Per organisation, not per
           seat.
         </p>
 
@@ -319,8 +319,8 @@ export function PricingPlans({ catalog }: { catalog: StripeCatalog | null }) {
             Compare plans
           </h3>
           <p className="mx-auto mt-3 max-w-2xl text-center text-sm text-muted">
-            What each tier includes today. Live bank feed is planned for
-            Premium — it is not included yet.
+            What each tier includes today. Live bank feeds are in beta
+            and will come to Premium as they roll out.
           </p>
           <div className="mt-8 overflow-x-auto rounded-2xl border border-border bg-white">
             <table className="w-full min-w-[36rem] border-collapse text-sm">

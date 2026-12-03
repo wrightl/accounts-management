@@ -19,7 +19,7 @@ export function BankFeedsOAuthReturn() {
     started.current = true;
     const link = takePendingLink();
     if (!link) {
-      // sessionStorage is only readable in the browser, so this can't be worked out while rendering.
+      // Browser storage is only readable in the browser, so this can't be worked out while rendering.
       void Promise.resolve().then(() => setLost(true));
       return;
     }
@@ -31,8 +31,8 @@ export function BankFeedsOAuthReturn() {
       {lost ? (
         <>
           <p>
-            Alfa couldn&apos;t pick up where you left off. This happens if the bank opened in a different browser or
-            tab. Start again from Bank feeds.
+            Alfa couldn&apos;t pick up where you left off. This happens if the bank sent you back to a different
+            browser from the one you started in, or you took more than 30 minutes. Start again from Bank feeds.
           </p>
           <Link href="/settings/bank-feeds" className={buttonClasses("primary")}>
             Back to Bank feeds

@@ -6,12 +6,15 @@
  * sign-in. Allowed by the CSP in next.config.ts.
  *
  * UK banks sign people in on the bank's own site or app (OAuth), which
- * leaves Alfa mid-journey. The token is kept in sessionStorage so the
- * page the bank returns to can carry on with the same Link session.
+ * leaves Alfa mid-journey. The token is kept in localStorage, not
+ * sessionStorage, because on a phone the bank's app sends people back in a
+ * new browser tab. It's only kept for a short while and is removed once used.
  */
 
 const SCRIPT_SRC = "https://cdn.plaid.com/link/v2/stable/link-initialize.js";
 const STORAGE_KEY = "alfa.bankFeeds.link";
+/** Long enough to sign in at the bank; Plaid's own token lasts longer. */
+const PENDING_LINK_MAX_AGE_MS = 30 * 60 * 1000;
 
 interface PlaidHandler {
   open(): void;
@@ -62,19 +65,24 @@ export interface PendingLink {
   connectionId: string | null;
 }
 
-export function rememberPendingLink(pending: PendingLink): void {
+export function rememberPendingLink(pending: PendingLink, now = Date.now()): void {
   try {
-    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(pending));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...pending, savedAt: now }));
   } catch {
     // Private mode: the OAuth return page will ask the person to start again.
   }
 }
 
-export function takePendingLink(): PendingLink | null {
+export function takePendingLink(now = Date.now()): PendingLink | null {
   try {
-    const raw = sessionStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<PendingLink>;
+    const parsed = JSON.parse(raw) as Partial<PendingLink> & { savedAt?: unknown };
+    const fresh = typeof parsed.savedAt === "number" && now - parsed.savedAt <= PENDING_LINK_MAX_AGE_MS;
+    if (!fresh) {
+      localStorage.removeItem(STORAGE_KEY);
+      return null;
+    }
     return typeof parsed.linkToken === "string"
       ? { linkToken: parsed.linkToken, connectionId: typeof parsed.connectionId === "string" ? parsed.connectionId : null }
       : null;
@@ -85,7 +93,7 @@ export function takePendingLink(): PendingLink | null {
 
 export function forgetPendingLink(): void {
   try {
-    sessionStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(STORAGE_KEY);
   } catch {
     // Nothing to forget.
   }

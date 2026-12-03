@@ -22,7 +22,7 @@ export function PricingFaq({
     {
       id: "live_bank_feed",
       q: "Is there a live bank feed?",
-      a: "Not yet. Export a CSV from your bank, import it, and match payments to invoices. A live feed is planned for Premium later — it is not included today.",
+      a: "Live feeds from UK banks are in beta for a small group of companies, starting with Starling and Monzo, and will come to Premium as they roll out. Everyone else exports a CSV from their bank, imports it, and matches payments to invoices.",
     },
     {
       id: "currency",

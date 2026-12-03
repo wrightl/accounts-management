@@ -9,7 +9,7 @@ const FAQS = [
   },
   {
     q: "Is there a live bank feed?",
-    a: "No. Export a CSV from your bank (Starling, Monzo, and others), import it, and match payments to invoices.",
+    a: "Live feeds from UK banks are in beta for a small group of companies, starting with Starling and Monzo, and will come to Premium as they roll out. Everyone else exports a CSV from their bank, imports it, and matches payments to invoices.",
   },
   {
     q: "Can my accountant use it?",

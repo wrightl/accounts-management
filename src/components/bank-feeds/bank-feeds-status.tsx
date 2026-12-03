@@ -5,16 +5,19 @@ import { SyncNowButton } from "@/components/bank-feeds/sync-now-button";
 
 /** A line on Transactions about the company's bank feeds, or an offer to connect one. */
 export function BankFeedsStatus({
+  canManage = true,
   connected,
   needsAttention,
   lastSyncedAt,
 }: {
+  /** False for people with read-only access: they see the status but get no links or buttons. */
+  canManage?: boolean;
   connected: number;
   needsAttention: boolean;
   /** The least recently updated feed, so the line never overstates how fresh things are. */
   lastSyncedAt: string | null;
 }) {
-  const manage = (
+  const manage = !canManage ? null : (
     <Link href="/settings/bank-feeds" className="text-foreground underline underline-offset-2 hover:no-underline">
       {connected ? "Manage bank feeds" : "Connect your bank"}
     </Link>
@@ -23,7 +26,9 @@ export function BankFeedsStatus({
   if (needsAttention) {
     return (
       <Callout tone="warning" className="mb-4">
-        A bank feed needs your attention before it can fetch new transactions. {manage}
+        {canManage
+          ? <>A bank feed needs your attention before it can fetch new transactions. {manage}</>
+          : "A bank feed has stopped fetching new transactions until someone at the company reconnects it, so recent payments may be missing."}
       </Callout>
     );
   }
@@ -46,7 +51,7 @@ export function BankFeedsStatus({
         <>Stop downloading CSV statements: {manage} and new transactions arrive each day.</>
       )}
       </p>
-      {connected ? <SyncNowButton /> : null}
+      {connected && canManage ? <SyncNowButton /> : null}
     </div>
   );
 }

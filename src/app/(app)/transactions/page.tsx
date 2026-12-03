@@ -116,8 +116,10 @@ export default async function TransactionsPage({
   }));
 
   // Only people who can connect a feed are pointed at one.
-  const feedsAvailable = canWrite && !inPack && (await bankFeedsAccess(companyId)) === "available";
+  // People who can't manage feeds (accountants, viewers) still see how fresh the bank data is.
+  const feedsAvailable = (await bankFeedsAccess(companyId)) === "available";
   const feedStatus = feedsAvailable ? await bankFeedsStatusLine(companyId) : null;
+  const showFeedStatus = feedsAvailable && (canWrite ? !inPack : feedStatus !== null);
 
   const customCategoryNames = customCategories.map((c) => c.name);
   // Ticking rows for bulk labels and explanations; table view only.
@@ -149,8 +151,9 @@ export default async function TransactionsPage({
         }
       />
 
-      {feedsAvailable ? (
+      {showFeedStatus ? (
         <BankFeedsStatus
+          canManage={canWrite && !inPack}
           connected={feedStatus?.connected ?? 0}
           needsAttention={feedStatus?.needsAttention ?? false}
           lastSyncedAt={feedStatus?.lastSyncedAt?.toISOString() ?? null}

@@ -72,7 +72,7 @@ const FEATURES: FeatureSplitProps[] = [
   {
     eyebrow: "Banking",
     title: "Import a bank CSV and match payments",
-    body: "Export a CSV from your bank, import it, and match incoming payments to invoices. Suggested matches mean less manual reconciliation — no live Open Banking required.",
+    body: "Export a CSV from your bank, import it, and match incoming payments to invoices. Suggested matches mean less manual reconciliation. Live bank feeds are in beta.",
     imageSrc: "/marketing/transactions.png",
     imageAlt: "Bank transactions list with suggested invoice matches",
     reverse: true,
