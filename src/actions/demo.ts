@@ -5,7 +5,7 @@ import type { ActionResult } from "@/actions/result";
 import { redirect } from "next/navigation";
 import { writeAudit } from "@/lib/audit";
 import { requireActionPermission, requireActionUser } from "@/lib/auth";
-import { createDemoCopy, openDemoCopy } from "@/lib/demo/copy";
+import { DEMO_COPY_CREATED_ACTION, createDemoCopy, openDemoCopy } from "@/lib/demo/copy";
 import { isPlatformAdmin } from "@/lib/platform";
 import { NotDemoCompanyError, resetDemoCompany } from "@/lib/demo/reset";
 import { ensureLocalUser } from "@/lib/users";
@@ -66,9 +66,11 @@ export async function startDemoCopy(story: string): Promise<ActionResult> {
   await openDemoCopy(localUserId, result.companyId);
   if (result.created) {
     await writeAudit({
-      companyId: result.companyId,
+      // Not filed under the copy, whose audit trail goes when it's deleted: the
+      // demo funnel counts these long after the copy itself has expired.
+      companyId: null,
       actorUserId: localUserId,
-      action: "demo.copy.created",
+      action: DEMO_COPY_CREATED_ACTION,
       entityType: "company",
       entityId: result.companyId,
       meta: { story },

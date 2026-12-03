@@ -1,5 +1,5 @@
 {
-  "id": "38e28a6d-7d9d-41e2-9cee-6ec5fbfce16e",
+  "id": "cbb41aae-80be-42ef-8375-c6378396ef3c",
   "prevId": "15e9b7ef-2b71-4454-b60c-916ffb3926ac",
   "version": "7",
   "dialect": "postgresql",
@@ -692,38 +692,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "source": {
-          "name": "source",
-          "type": "bank_account_source",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'csv'"
-        },
-        "connection_id": {
-          "name": "connection_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "external_account_id": {
-          "name": "external_account_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "account_mask": {
-          "name": "account_mask",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "feed_start_date": {
-          "name": "feed_start_date",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -747,28 +715,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "uniq_bank_accounts_feed_account": {
-          "name": "uniq_bank_accounts_feed_account",
-          "columns": [
-            {
-              "expression": "connection_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "external_account_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"bank_accounts\".\"connection_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -784,232 +730,12 @@
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
-        },
-        "bank_accounts_connection_id_bank_connections_id_fk": {
-          "name": "bank_accounts_connection_id_bank_connections_id_fk",
-          "tableFrom": "bank_accounts",
-          "tableTo": "bank_connections",
-          "columnsFrom": [
-            "connection_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "bank_accounts_feed_account_linked": {
-          "name": "bank_accounts_feed_account_linked",
-          "value": "(\"bank_accounts\".\"connection_id\" is null) or (\"bank_accounts\".\"external_account_id\" is not null)"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.bank_connections": {
-      "name": "bank_connections",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "company_id": {
-          "name": "company_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "provider": {
-          "name": "provider",
-          "type": "bank_feed_provider",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "external_id": {
-          "name": "external_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "institution_id": {
-          "name": "institution_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "institution_name": {
-          "name": "institution_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "status": {
-          "name": "status",
-          "type": "bank_connection_status",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'active'"
-        },
-        "credentials_sealed": {
-          "name": "credentials_sealed",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "sync_cursor": {
-          "name": "sync_cursor",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "consent_expires_at": {
-          "name": "consent_expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_synced_at": {
-          "name": "last_synced_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_error_code": {
-          "name": "last_error_code",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_error_message": {
-          "name": "last_error_message",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_by_user_id": {
-          "name": "created_by_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "revoked_at": {
-          "name": "revoked_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "revoked_by_user_id": {
-          "name": "revoked_by_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "idx_bank_connections_company": {
-          "name": "idx_bank_connections_company",
-          "columns": [
-            {
-              "expression": "company_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "uniq_bank_connections_external": {
-          "name": "uniq_bank_connections_external",
-          "columns": [
-            {
-              "expression": "provider",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "external_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "bank_connections_company_id_companies_id_fk": {
-          "name": "bank_connections_company_id_companies_id_fk",
-          "tableFrom": "bank_connections",
-          "tableTo": "companies",
-          "columnsFrom": [
-            "company_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "bank_connections_created_by_user_id_users_id_fk": {
-          "name": "bank_connections_created_by_user_id_users_id_fk",
-          "tableFrom": "bank_connections",
-          "tableTo": "users",
-          "columnsFrom": [
-            "created_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "bank_connections_revoked_by_user_id_users_id_fk": {
-          "name": "bank_connections_revoked_by_user_id_users_id_fk",
-          "tableFrom": "bank_connections",
-          "tableTo": "users",
-          "columnsFrom": [
-            "revoked_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "bank_connections_credentials_while_live": {
-          "name": "bank_connections_credentials_while_live",
-          "value": "(\"bank_connections\".\"revoked_at\" is null) = (\"bank_connections\".\"credentials_sealed\" is not null)"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.bank_spending_categories": {
@@ -1073,183 +799,6 @@
           "tableTo": "companies",
           "columnsFrom": [
             "company_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.bank_sync_runs": {
-      "name": "bank_sync_runs",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "company_id": {
-          "name": "company_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "connection_id": {
-          "name": "connection_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "trigger": {
-          "name": "trigger",
-          "type": "bank_sync_trigger",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "started_at": {
-          "name": "started_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "finished_at": {
-          "name": "finished_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "fetched": {
-          "name": "fetched",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "inserted": {
-          "name": "inserted",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "skipped": {
-          "name": "skipped",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "skipped_non_gbp": {
-          "name": "skipped_non_gbp",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "skipped_before_start": {
-          "name": "skipped_before_start",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "skipped_unlinked": {
-          "name": "skipped_unlinked",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "removed": {
-          "name": "removed",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "error_code": {
-          "name": "error_code",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "error_message": {
-          "name": "error_message",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "idx_bank_sync_runs_company": {
-          "name": "idx_bank_sync_runs_company",
-          "columns": [
-            {
-              "expression": "company_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_bank_sync_runs_connection": {
-          "name": "idx_bank_sync_runs_connection",
-          "columns": [
-            {
-              "expression": "connection_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "started_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "bank_sync_runs_company_id_companies_id_fk": {
-          "name": "bank_sync_runs_company_id_companies_id_fk",
-          "tableFrom": "bank_sync_runs",
-          "tableTo": "companies",
-          "columnsFrom": [
-            "company_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "bank_sync_runs_connection_id_bank_connections_id_fk": {
-          "name": "bank_sync_runs_connection_id_bank_connections_id_fk",
-          "tableFrom": "bank_sync_runs",
-          "tableTo": "bank_connections",
-          "columnsFrom": [
-            "connection_id"
           ],
           "columnsTo": [
             "id"
@@ -2240,6 +1789,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "demo_ready_at": {
+          "name": "demo_ready_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -2287,17 +1842,23 @@
           "method": "btree",
           "with": {}
         },
-        "idx_companies_demo_owner": {
-          "name": "idx_companies_demo_owner",
+        "uniq_companies_demo_owner_entity": {
+          "name": "uniq_companies_demo_owner_entity",
           "columns": [
             {
               "expression": "demo_owner_user_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
+            },
+            {
+              "expression": "entity_type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
             }
           ],
-          "isUnique": false,
+          "isUnique": true,
           "where": "\"companies\".\"demo_owner_user_id\" is not null",
           "concurrently": false,
           "method": "btree",
@@ -12498,41 +12059,6 @@
       "values": [
         "cash",
         "accruals"
-      ]
-    },
-    "public.bank_account_source": {
-      "name": "bank_account_source",
-      "schema": "public",
-      "values": [
-        "csv",
-        "feed"
-      ]
-    },
-    "public.bank_connection_status": {
-      "name": "bank_connection_status",
-      "schema": "public",
-      "values": [
-        "active",
-        "reauth_required",
-        "error",
-        "revoked"
-      ]
-    },
-    "public.bank_feed_provider": {
-      "name": "bank_feed_provider",
-      "schema": "public",
-      "values": [
-        "plaid"
-      ]
-    },
-    "public.bank_sync_trigger": {
-      "name": "bank_sync_trigger",
-      "schema": "public",
-      "values": [
-        "initial",
-        "scheduled",
-        "manual",
-        "webhook"
       ]
     },
     "public.billing_access": {
