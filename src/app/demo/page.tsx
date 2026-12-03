@@ -19,7 +19,7 @@ export const maxDuration = 300;
  */
 export default async function DemoPage() {
   const user = await getCurrentUser();
-  if (!user) redirect("/sign-up?demo");
+  if (!user) redirect("/sign-up?demo=1");
   if (isPlatformAdmin(user)) redirect("/platform");
 
   let copies = { ltd: null as Date | null | undefined, sole_trader: null as Date | null | undefined };
