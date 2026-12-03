@@ -38,10 +38,15 @@ export async function updateCompany(formData: FormData): Promise<ActionResult> {
     "settings:manage",
     async ({ companyId }): Promise<ActionResult> => {
       const { financialYearStartMonth: fyStart, ...rest } = parsed.data;
-      if (!canStoreUtr(rest.utr)) {
+      const current = await getOrCreateCompanySettings(companyId);
+      // The form comes back with the stored UTR, opened. Only a changed one is
+      // checked and sealed: an unchanged one stays as stored, so saving other
+      // settings never fails for want of a key, re-seals it, or wipes one that
+      // didn't open (its key is gone, so it reads as blank).
+      const utrChanged = (rest.utr ?? null) !== (current.utr ?? null);
+      if (utrChanged && !canStoreUtr(rest.utr)) {
         return { ok: false as const, error: UTR_NOT_CONFIGURED_ERROR, fieldErrors: { utr: UTR_NOT_CONFIGURED_ERROR } };
       }
-      const current = await getOrCreateCompanySettings(companyId);
       const patch = {
         name: rest.name,
         legalName: rest.legalName,
@@ -68,9 +73,7 @@ export async function updateCompany(formData: FormData): Promise<ActionResult> {
         companyNumber:
           current.entityType === "limited_company" ? rest.companyNumber : null,
         // A company's UTR for Corporation Tax, or a sole trader's for Self Assessment.
-        // Left alone when the form sends it blank and the stored one didn't
-        // open (its key is gone), so saving other settings never wipes it.
-        ...(rest.utr || current.utr ? { utr: sealUtr(rest.utr) } : {}),
+        ...(utrChanged ? { utr: sealUtr(rest.utr) } : {}),
         fixedAssetThresholdPence: rest.fixedAssetThresholdPence,
       };
       const db = getDb();

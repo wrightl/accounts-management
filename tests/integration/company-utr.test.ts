@@ -164,6 +164,20 @@ describe("saving business settings", () => {
     expect(await storedUtr()).toBe(lost);
   });
 
+  it("saves other settings with an unchanged plaintext UTR and no key, leaving it as stored", async () => {
+    await db.update(companies).set({ utr: UTR }).where(eq(companies.id, companyId));
+    setKeys(undefined);
+    expect((await updateCompany(settingsForm(UTR))).ok).toBe(true);
+    expect(await storedUtr()).toBe(UTR);
+  });
+
+  it("doesn't re-seal an unchanged UTR", async () => {
+    const sealed = sealUtr(UTR)!;
+    await db.update(companies).set({ utr: sealed }).where(eq(companies.id, companyId));
+    expect((await updateCompany(settingsForm(UTR))).ok).toBe(true);
+    expect(await storedUtr()).toBe(sealed);
+  });
+
   it("clears a UTR that opened when the form sends it blank", async () => {
     await db.update(companies).set({ utr: sealUtr(UTR) }).where(eq(companies.id, companyId));
     expect((await updateCompany(settingsForm(""))).ok).toBe(true);
