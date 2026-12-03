@@ -1,0 +1,2 @@
+ALTER TABLE "bank_transactions" ADD COLUMN "possible_duplicate_of_id" uuid;--> statement-breakpoint
+ALTER TABLE "bank_transactions" ADD CONSTRAINT "bank_transactions_possible_duplicate_of_id_bank_transactions_id_fk" FOREIGN KEY ("possible_duplicate_of_id") REFERENCES "public"."bank_transactions"("id") ON DELETE set null ON UPDATE no action;

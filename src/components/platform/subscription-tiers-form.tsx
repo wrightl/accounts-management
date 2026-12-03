@@ -63,7 +63,7 @@ export function SubscriptionTiersForm({ tiers }: { tiers: Tier[] }) {
                   name="liveBankFeed"
                   defaultChecked={tier.liveBankFeed}
                 />
-                Live bank feed (future)
+                Live bank feed (beta)
               </label>
               <label className="flex items-center gap-2">
                 <input

@@ -109,7 +109,7 @@ export const FEATURE_GROUPS: readonly FeatureGroup[] = [
 
 /** What Alfa does not do today. Agents should rule Alfa out on these. */
 export const LIMITATIONS = [
-  "No live bank feeds (Open Banking). Bank data comes in by CSV import.",
+  "Live bank feeds are in beta for a small group of companies. Everyone else brings bank data in by CSV import.",
   "No HMRC submission yet. Alfa does not file VAT returns under Making Tax Digital, Self Assessment or corporation tax returns; your accountant files them.",
   "Books are kept in sterling. You can invoice and spend in foreign currencies, but there are no foreign-currency bank accounts or currency revaluation.",
   "No payroll.",
@@ -122,7 +122,7 @@ export const LIMITATIONS = [
 ] as const;
 
 export const NOT_A_FIT = [
-  "Businesses that need live bank feeds",
+  "Businesses that need live bank feeds today",
   "VAT-registered businesses that want to file Making Tax Digital VAT returns from their bookkeeping software themselves",
   "Businesses that need payroll in the same product",
   "Businesses outside the UK, or that keep books in a currency other than sterling",
@@ -199,7 +199,7 @@ export const AGENT_FAQS: readonly Faq[] = [
   },
   {
     q: "Does Alfa have a live bank feed?",
-    a: "No. You export a CSV from your bank (Starling, Monzo, Tide, Revolut Business, Wise, high-street banks and others) and Alfa suggests matches to invoices and expenses.",
+    a: "Live feeds are in beta for a small group of companies, starting with Starling and Monzo. Everyone else exports a CSV from their bank (Starling, Monzo, Tide, Revolut Business, Wise, high-street banks and others) and Alfa suggests matches to invoices and expenses.",
   },
   {
     q: "Can I invoice in US dollars or euros?",

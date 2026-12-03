@@ -6,6 +6,7 @@ import {
   assistantDraftRequests,
   auditLog,
   bankAccounts,
+  bankConnections,
   bankSpendingCategories,
   clients,
   companies,
@@ -101,6 +102,8 @@ export async function wipeDemoCompanyData(tx: Tx, companyId: string): Promise<vo
     sendJobs,
     invoiceImportBatches,
     bankAccounts,
+    // Bank feeds a visitor connected; sync runs go with them by cascade.
+    bankConnections,
     invoices,
     recurringInvoices,
     orders,

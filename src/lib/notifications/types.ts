@@ -34,6 +34,8 @@ export const NOTIFICATION_EVENT_TYPES = [
   "billing.trial_ending",
   "billing.payment_failed",
   "hmrc.grant_expiring",
+  "bank_feed.consent_expiring",
+  "bank_feed.attention",
 ] as const;
 
 export type NotificationEventType = (typeof NOTIFICATION_EVENT_TYPES)[number];
@@ -224,6 +226,20 @@ export const NOTIFICATION_CATALOG: readonly NotificationEventDefinition[] = [
     description: "Alfa's access to HMRC runs out in 30 days, then 7, so an admin can connect again in time",
     defaultRoles: ["admin"],
     defaultChannels: { inApp: true, email: true, push: false },
+  },
+  {
+    type: "bank_feed.consent_expiring",
+    label: "Bank feed needs reconfirming",
+    description: "Your bank asks you to reconfirm Alfa's access every 90 days: a reminder 7 days and 1 day before",
+    defaultRoles: ["admin", "user"],
+    defaultChannels: { inApp: true, email: true, push: true },
+  },
+  {
+    type: "bank_feed.attention",
+    label: "Bank feed stopped",
+    description: "A bank feed can't fetch new transactions until someone signs in to the bank again",
+    defaultRoles: ["admin", "user"],
+    defaultChannels: { inApp: true, email: true, push: true },
   },
 ] as const;
 

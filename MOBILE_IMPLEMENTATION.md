@@ -15,7 +15,7 @@ Setup, running and the endpoint list are in [mobile/README.md](mobile/README.md)
 
 Android also has a home-screen widget with what clients owe and Safe to pay (iOS needs a WidgetKit extension; see mobile/README.md). It shows no figures while the app lock is on or after signing out.
 
-Bank reconciliation (including matching a payment or reimbursement to a bank row), reports, orders, recurring invoices, shareholders, settings and the team are deliberately left to the web. Notification links to those pages open the web app.
+Bank reconciliation (including matching a payment or reimbursement to a bank row), connecting live bank feeds, reports, orders, recurring invoices, shareholders, settings and the team are deliberately left to the web. Notification links to those pages open the web app. A bank feed sign-in started there survives the bank's app sending the person back in a new browser tab (`src/components/bank-feeds/plaid-link.ts`).
 
 ## Staying consistent with the portal
 

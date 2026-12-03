@@ -19,18 +19,25 @@ const devOrigin = appDevOrigin();
 const clerkCsp =
     'https://challenges.cloudflare.com https://*.protect.clerk.com';
 
+/**
+ * Plaid Link, for live bank feeds: its script and iframe come from Plaid's
+ * CDN, and Link calls Plaid's API from the page.
+ */
+const plaidScript = 'https://cdn.plaid.com';
+const plaidConnect = 'https://production.plaid.com https://sandbox.plaid.com';
+
 const cspDirectives = [
     "default-src 'self'",
     "base-uri 'self'",
     "frame-ancestors 'none'",
     "object-src 'none'",
     "form-action 'self'",
-    `script-src 'self' 'unsafe-inline' 'unsafe-eval' https://*.clerk.accounts.dev https://*.clerk.com https://va.vercel-scripts.com ${clerkCsp}${clerkHost ? ` https://${clerkHost}` : ''}`,
-    `connect-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://*.clerk.services https://*.protect.clerk.com:* https://api.resend.com https://*.blob.vercel-storage.com https://va.vercel-scripts.com https://vitals.vercel-insights.com${clerkHost ? ` https://${clerkHost}` : ''}`,
+    `script-src 'self' 'unsafe-inline' 'unsafe-eval' https://*.clerk.accounts.dev https://*.clerk.com https://va.vercel-scripts.com ${plaidScript} ${clerkCsp}${clerkHost ? ` https://${clerkHost}` : ''}`,
+    `connect-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://*.clerk.services https://*.protect.clerk.com:* https://api.resend.com https://*.blob.vercel-storage.com https://va.vercel-scripts.com https://vitals.vercel-insights.com ${plaidConnect}${clerkHost ? ` https://${clerkHost}` : ''}`,
     `img-src 'self' data: blob: https://*.clerk.com https://img.clerk.com https://*.blob.vercel-storage.com`,
     `style-src 'self' 'unsafe-inline'`,
     `font-src 'self' data:`,
-    `frame-src 'self' https://*.clerk.accounts.dev https://*.clerk.com ${clerkCsp}${clerkHost ? ` https://${clerkHost}` : ''}`,
+    `frame-src 'self' https://*.clerk.accounts.dev https://*.clerk.com ${plaidScript} ${clerkCsp}${clerkHost ? ` https://${clerkHost}` : ''}`,
     "worker-src 'self' blob:",
 ].join('; ');
 

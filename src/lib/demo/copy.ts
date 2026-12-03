@@ -1,4 +1,5 @@
 import "server-only";
+import { revokeAllBankConnections } from "@/lib/bank/feeds/connections";
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, isNotNull, lt } from "drizzle-orm";
 import { getDb } from "@/db";
@@ -169,6 +170,8 @@ export async function deleteDemoCopy(companyId: string, auditAction = "demo.copy
   // Only a prospect's copy, known by its expiry date rather than its owner, who
   // may have been deleted since. Never a real company, nor the demos we keep.
   if (!row || !isDemoCopy(row)) return false;
+  // Withdraw any bank feed a prospect connected before its rows are wiped.
+  await revokeAllBankConnections(companyId);
   // Clear its records in an order the restricting foreign keys allow (expenses
   // in a reimbursement can't go first), then delete the company itself.
   await getDb().transaction(async (tx) => {

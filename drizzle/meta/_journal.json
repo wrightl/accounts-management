@@ -838,8 +838,36 @@
     {
       "idx": 119,
       "version": "7",
-      "when": 1796323703694,
-      "tag": "0119_users_terms_acceptance",
+      "when": 1796290875354,
+      "tag": "0119_bank_feeds",
+      "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "7",
+      "when": 1796292126946,
+      "tag": "0120_bank_feed_duplicates",
+      "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "7",
+      "when": 1796294247883,
+      "tag": "0121_bank_feed_lifecycle",
+      "breakpoints": true
+    },
+    {
+      "idx": 122,
+      "version": "7",
+      "when": 1796320231820,
+      "tag": "0122_bank_feed_changes",
+      "breakpoints": true
+    },
+    {
+      "idx": 123,
+      "version": "7",
+      "when": 1796325352280,
+      "tag": "0123_users_terms_acceptance",
       "breakpoints": true
     }
   ]

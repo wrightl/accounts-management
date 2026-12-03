@@ -118,6 +118,7 @@ export default function PrivacyPage() {
                   "Account details: name, email address, profile photo, and the Google account details you sign in with.",
                   "Company details: company name, registration number, registered address, VAT number, financial year, bank account details shown on invoices, and logo.",
                   "Financial records you enter, import or forward: quotes, orders, invoices, credit notes, expenses, mileage, reimbursements, receipts, bank statement CSVs, dividends, director's loans and shareholder details.",
+                  "If you connect a live bank feed: the bank's name, your account names and the last four digits of each account number, the transactions on the accounts you link, and when your consent to the bank ends. Plaid holds the connection; we keep only an encrypted token for it, and you can disconnect at any time.",
                   "Contact details of your clients, team members and accountants you invite.",
                   "Questions you ask the AI bookkeeper.",
                   "If you connect your own AI assistant: which assistant it is, when it was connected and last used, and a record of each look-up or draft it makes. We don't receive your conversation with it.",

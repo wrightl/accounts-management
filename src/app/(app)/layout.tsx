@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { bankFeedsEnabled } from "@/lib/bank/feeds/config";
 import { DEMO_BLOCKED_PERMISSIONS } from "@/lib/demo/guard";
 import { hmrcConnectEnabled } from "@/lib/hmrc/config";
 import { redirect } from "next/navigation";
@@ -102,7 +103,10 @@ export default async function AppLayout({
   };
   const groups = filterNavGroups(NAV_GROUPS, navFilter);
   const hiddenGroups = hiddenNavGroups(NAV_GROUPS, navFilter);
-  const settingsPages = visibleSettingsPages(navFilter.permissionCheck, { hmrc: hmrcConnectEnabled() });
+  const settingsPages = visibleSettingsPages(navFilter.permissionCheck, {
+    hmrc: hmrcConnectEnabled(),
+    bankFeeds: bankFeedsEnabled(),
+  });
   const navCollapsed =
     (await cookies()).get(NAV_COLLAPSED_COOKIE)?.value === "1";
 
