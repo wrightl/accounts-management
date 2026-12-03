@@ -23,6 +23,8 @@ const FILTER_OPTIONS = [
   { value: "past_due", label: "Past due" },
   { value: "canceled", label: "Canceled / unpaid" },
   { value: "complimentary", label: "Complimentary" },
+  { value: "demo", label: "Our demo companies" },
+  { value: "demo_copies", label: "Prospects' demo copies" },
 ];
 
 export default async function PlatformCompaniesPage({
@@ -117,7 +119,18 @@ export default async function PlatformCompaniesPage({
                       {r.name}
                     </Link>
                     {r.isDemo ? (
-                      <StatusPill status="demo" label="Demo" tone="info" className="ml-2" />
+                      <StatusPill
+                        status="demo"
+                        label={r.demoExpiresAt ? "Demo copy" : "Demo"}
+                        tone="info"
+                        className="ml-2"
+                      />
+                    ) : null}
+                    {r.demoExpiresAt ? (
+                      <p className="mt-0.5 text-xs text-muted">
+                        {r.demoOwnerEmail ?? "Owner deleted"} · goes{" "}
+                        <DisplayDate value={r.demoExpiresAt} />
+                      </p>
                     ) : null}
                   </TD>
                   <TD className="font-mono text-xs text-muted">{r.slug}</TD>

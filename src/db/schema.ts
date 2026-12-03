@@ -326,14 +326,25 @@ export const companies = pgTable("companies", {
    * it. Null for the shared demos the demo script sets up.
    */
   demoOwnerUserId: uuid("demo_owner_user_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
-  /** When a prospect's demo copy is deleted by the daily cron; null keeps it. */
+  /**
+   * When a prospect's demo copy is deleted by the daily cron. Set on every
+   * prospect's copy, whoever owns it now; null for the demos we keep.
+   */
   demoExpiresAt: timestamp("demo_expires_at", { withTimezone: true }),
+  /**
+   * When a prospect's demo copy finished building. Until then it isn't handed
+   * out: a build cut off part way leaves a copy that is rebuilt, not opened.
+   */
+  demoReadyAt: timestamp("demo_ready_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [
   uniqueIndex("companies_stripe_connect_account_id_unique").on(t.stripeConnectAccountId),
   index("idx_companies_demo_expires").on(t.demoExpiresAt).where(sql`${t.demoExpiresAt} is not null`),
-  index("idx_companies_demo_owner").on(t.demoOwnerUserId).where(sql`${t.demoOwnerUserId} is not null`),
+  // One copy of each demo business per person, however many requests race to build it.
+  uniqueIndex("uniq_companies_demo_owner_entity")
+    .on(t.demoOwnerUserId, t.entityType)
+    .where(sql`${t.demoOwnerUserId} is not null`),
 ]);
 
 /** Invoice, quote and credit note designs a company made in the template designer. */

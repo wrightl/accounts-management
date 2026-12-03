@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { count, eq, inArray } from "drizzle-orm";
 import { createTestDb, type TestDatabase } from "@/db/pglite";
 import { setTestDb, type Database } from "@/db";
-import { companies, companyMemberships, invoices, users } from "@/db/schema";
+import { auditLog, companies, companyBilling, companyMemberships, invoices, users } from "@/db/schema";
 import { seedCompany } from "@/lib/test/seed-company";
 
 vi.mock("server-only", () => ({}));
@@ -50,7 +50,20 @@ vi.mock("@clerk/nextjs/server", () => ({
 }));
 vi.mock("@clerk/backend", () => ({ createClerkClient: vi.fn(() => clerkClient) }));
 
-const { createDemoCopy, expireDemoCopies, findDemoCopy, hasRealCompany, DEMO_COPY_DAYS } = await import("@/lib/demo/copy");
+const {
+  createDemoCopy,
+  expireDemoCopies,
+  extendDemoCopy,
+  findDemoCopy,
+  hasRealCompany,
+  DEMO_BUILD_STALE_MS,
+  DEMO_COPIES_PER_USER_PER_HOUR,
+  DEMO_COPY_CREATED_ACTION,
+  DEMO_COPY_DAYS,
+} = await import("@/lib/demo/copy");
+const { hitRateLimit } = await import("@/lib/rate-limit");
+const { getDemoFunnel } = await import("@/lib/platform/queries");
+const { ensureCompanyBilling } = await import("@/lib/billing/company-billing");
 const { createDemoCompany } = await import("@/lib/demo/create");
 const { DEMO_CHARACTER_DOMAIN } = await import("@/lib/demo/story");
 const { inviteUser } = await import("@/actions/users");
@@ -62,6 +75,8 @@ let bob: string;
 let aliceLtd: string;
 let bobLtd: string;
 let aliceSole: string;
+let carol: string;
+let realCompanyId: string;
 const now = new Date("2026-12-02T12:00:00Z");
 
 async function prospect(email: string, clerkUserId: string) {
@@ -142,6 +157,7 @@ describe("a prospect's demo copy", () => {
 
   it("doesn't stop them being invited to a real company", async () => {
     const real = await seedCompany(db, { name: "Real Customer Ltd" });
+    realCompanyId = real.id;
     const [admin] = await db
       .insert(users)
       .values({ companyId: real.id, clerkUserId: "user_clerk_real_admin", email: "real.admin@example.com", role: "admin" })
@@ -159,23 +175,126 @@ describe("a prospect's demo copy", () => {
   });
 });
 
+async function copiesOf(userId: string) {
+  return db
+    .select({ id: companies.id, readyAt: companies.demoReadyAt })
+    .from(companies)
+    .where(eq(companies.demoOwnerUserId, userId));
+}
+
+describe("building a demo copy safely", () => {
+  it("keeps to one copy of each business per person, even if two requests race", async () => {
+    await expect(
+      db.insert(companies).values({
+        entityType: "limited_company",
+        name: "Second copy",
+        legalName: "Second copy",
+        slug: "second-copy",
+        isDemo: true,
+        demoOwnerUserId: alice,
+        demoExpiresAt: now,
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("doesn't hand out a copy that's still being built, nor start a second", async () => {
+    carol = await prospect("carol@example.com", "user_clerk_carol");
+    await db.insert(companies).values({
+      entityType: "limited_company",
+      name: "Brightwater Advisory",
+      legalName: "Brightwater Advisory Ltd",
+      slug: "brightwater-copy-building",
+      isDemo: true,
+      demoOwnerUserId: carol,
+      demoExpiresAt: new Date(now.getTime() + DEMO_COPY_DAYS * 86_400_000),
+      createdAt: now,
+    });
+    expect(await findDemoCopy(carol, "ltd")).toBeNull();
+    const again = await createDemoCopy({ ownerUserId: carol, story: "ltd", now });
+    expect(again).toMatchObject({ ok: false, error: expect.stringMatching(/still being built/) });
+    expect(await copiesOf(carol)).toHaveLength(1);
+  });
+
+  it("rebuilds a copy whose build was cut off part way", async () => {
+    const [abandoned] = await copiesOf(carol);
+    await db
+      .update(companies)
+      .set({ createdAt: new Date(now.getTime() - DEMO_BUILD_STALE_MS - 1000) })
+      .where(eq(companies.id, abandoned!.id));
+    const rebuilt = await createDemoCopy({ ownerUserId: carol, story: "ltd", now });
+    expect(rebuilt).toMatchObject({ ok: true, created: true });
+    const left = await copiesOf(carol);
+    expect(left).toHaveLength(1);
+    expect(left[0]!.id).not.toBe(abandoned!.id);
+    expect(left[0]!.readyAt).not.toBeNull();
+    expect((await findDemoCopy(carol, "ltd"))?.companyId).toBe(left[0]!.id);
+  }, 300_000);
+
+  it("limits how many copies one person can start, before they use up everyone's", async () => {
+    const dave = await prospect("dave@example.com", "user_clerk_dave");
+    for (let i = 0; i < DEMO_COPIES_PER_USER_PER_HOUR; i++) {
+      await hitRateLimit(`demo-copy:user:${dave}`, { limit: DEMO_COPIES_PER_USER_PER_HOUR, windowSeconds: 3600 });
+    }
+    const refused = await createDemoCopy({ ownerUserId: dave, story: "ltd", now });
+    expect(refused).toMatchObject({ ok: false, error: expect.stringMatching(/several demos/) });
+    expect(await copiesOf(dave)).toEqual([]);
+  });
+
+  it("can be kept for longer, but only if it's a prospect's copy", async () => {
+    const [before] = await db.select().from(companies).where(eq(companies.id, aliceLtd));
+    const after = await extendDemoCopy(aliceLtd, 7, now);
+    expect(after!.getTime() - before!.demoExpiresAt!.getTime()).toBe(7 * 86_400_000);
+    expect(await extendDemoCopy(realCompanyId, 7, now)).toBeNull();
+  });
+});
+
+describe("the demo funnel", () => {
+  it("follows prospects from a demo copy to a business of their own, and paying", async () => {
+    const started = new Date(now.getTime() - 86_400_000);
+    await db.insert(auditLog).values(
+      [alice, bob, bob, carol].map((actorUserId) => ({
+        companyId: null,
+        actorUserId,
+        action: DEMO_COPY_CREATED_ACTION,
+        entityType: "company",
+        createdAt: started,
+      })),
+    );
+    // Bob became admin of a real company after his demo, and it pays.
+    await ensureCompanyBilling(realCompanyId);
+    await db.update(companyBilling).set({ status: "active" }).where(eq(companyBilling.companyId, realCompanyId));
+    expect(await getDemoFunnel(90, now)).toEqual({
+      started: 4,
+      prospects: 3,
+      ownBusiness: 1,
+      paying: 1,
+      liveCopies: 4,
+    });
+    // Older starts fall outside the window.
+    expect((await getDemoFunnel(90, new Date(now.getTime() + 120 * 86_400_000))).started).toBe(0);
+  });
+});
+
 describe("demo copies expiring", () => {
   it("are deleted after their fortnight, while the people keep their accounts", async () => {
     const shared = await createDemoCompany({
       adminEmail: "shared.admin@example.com",
       accountantEmail: "shared.accountant@example.com",
     });
-    // Even with a date set, the shared demo isn't a prospect's copy, so it stays.
-    await db.update(companies).set({ demoExpiresAt: now }).where(eq(companies.id, shared.companyId));
+    // A copy whose owner's account has since been deleted still goes.
+    await db.update(companies).set({ demoOwnerUserId: null }).where(eq(companies.id, bobLtd));
+    const carolCopy = (await copiesOf(carol))[0]!.id;
 
-    const later = new Date(now.getTime() + (DEMO_COPY_DAYS + 1) * 86_400_000);
+    // Past even Alice's extended copy.
+    const later = new Date(now.getTime() + (DEMO_COPY_DAYS + 8) * 86_400_000);
     const result = await expireDemoCopies(later);
-    expect(result).toEqual({ deleted: 3, failed: 0 });
+    expect(result).toEqual({ deleted: 4, failed: 0 });
 
+    // The shared demo has no expiry, so it stays.
     const left = await db
       .select({ id: companies.id })
       .from(companies)
-      .where(inArray(companies.id, [aliceLtd, bobLtd, aliceSole, shared.companyId]));
+      .where(inArray(companies.id, [aliceLtd, bobLtd, aliceSole, carolCopy, shared.companyId]));
     expect(left.map((c) => c.id)).toEqual([shared.companyId]);
 
     // Alice and Bob keep their accounts; Bob keeps his real company; Clerk isn't asked to delete anyone.

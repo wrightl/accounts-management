@@ -65,6 +65,7 @@ import {
 } from "@/lib/platform/schema";
 import { deleteCompanyById } from "@/lib/companies/delete";
 import { NotDemoCompanyError, resetDemoCompany } from "@/lib/demo/reset";
+import { deleteDemoCopy, extendDemoCopy, isDemoCopy } from "@/lib/demo/copy";
 
 async function inboundJobCompanyId(jobId: string): Promise<string | null> {
   const [job] = await getDb()
@@ -175,6 +176,22 @@ export async function deleteCompanyAsPlatform(
 
   return platformMutate(
     async () => {
+      const [target] = await getDb()
+        .select({ name: companies.name, isDemo: companies.isDemo, demoExpiresAt: companies.demoExpiresAt })
+        .from(companies)
+        .where(eq(companies.id, parsed.data.companyId))
+        .limit(1);
+      if (target && isDemoCopy(target)) {
+        // A prospect's demo copy: its owner keeps their account, as when it expires.
+        if (target.name.trim() !== parsed.data.confirmationName.trim()) {
+          const error = "Type the company name exactly to confirm deletion";
+          return { ok: false, error, fieldErrors: { confirmationName: error } };
+        }
+        if (!(await deleteDemoCopy(parsed.data.companyId, "platform.demo_copy.deleted"))) {
+          return { ok: false, error: "Couldn't delete the demo copy" };
+        }
+        return { ok: true, id: parsed.data.companyId };
+      }
       const result = await deleteCompanyById(
         parsed.data.companyId,
         parsed.data.confirmationName,
@@ -218,6 +235,32 @@ export async function resetDemoCompanyAsPlatform(companyId: string): Promise<Act
         companyId: null,
       },
       paths: [`/platform/companies/${parsed.data}`],
+    },
+  );
+}
+
+/** Keep a prospect's demo copy for longer, counted from today or its current expiry, whichever is later. */
+export async function extendDemoCopyAsPlatform(companyId: string, days: number): Promise<ActionResult> {
+  const parsed = z
+    .object({ companyId: z.string().uuid(), days: z.number().int().min(1).max(90) })
+    .safeParse({ companyId, days });
+  if (!parsed.success) return { ok: false, error: "Choose between 1 and 90 days" };
+
+  return platformMutate(
+    async () => {
+      const expiresAt = await extendDemoCopy(parsed.data.companyId, parsed.data.days);
+      if (!expiresAt) return { ok: false, error: "Only a prospect's demo copy has an expiry to extend" };
+      return { ok: true, id: parsed.data.companyId };
+    },
+    {
+      audit: {
+        action: "platform.demo_copy.extended",
+        entityType: "company",
+        entityId: parsed.data.companyId,
+        companyId: parsed.data.companyId,
+        meta: { days: parsed.data.days },
+      },
+      paths: [`/platform/companies/${parsed.data.companyId}`, "/platform/companies"],
     },
   );
 }

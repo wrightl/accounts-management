@@ -481,6 +481,9 @@ export const DEMO_FOREIGN_CLIENTS: ReadonlyArray<
   },
 ];
 
+/** Audit action for a prospect starting a demo copy, filed with no company so it outlives the copy. */
+export const DEMO_COPY_CREATED_ACTION = "demo.copy.created";
+
 /**
  * A demo's made-up people (the second person and the accountant) get an
  * address here: `.invalid` can never receive mail, and nobody can verify one
