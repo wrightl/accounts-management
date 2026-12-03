@@ -20,6 +20,8 @@ vi.mock("@/components/bank/bank-selection", () => ({
   SelectAllCheckbox: () => null,
 }));
 vi.mock("@/components/labels/row-note", () => ({ RowNote: () => null }));
+vi.mock("@/components/bank-feeds/possible-duplicate-badge", () => ({ PossibleDuplicateBadge: () => null }));
+vi.mock("@/components/bank-feeds/bank-change-badge", () => ({ BankChangeBadge: () => null }));
 vi.mock("@/components/queries/raise-query-button", () => ({
   RaiseQueryDialog: () => null,
 }));

@@ -1132,6 +1132,21 @@ export const auditLog = pgTable(
 
 // --- Phase 4: bank import & reconciliation ---
 
+export const bankAccountSourceEnum = pgEnum("bank_account_source", ["csv", "feed"]);
+
+/** Open Banking aggregators Alfa can take bank feeds from. */
+export const bankFeedProviderEnum = pgEnum("bank_feed_provider", ["plaid"]);
+
+export const bankConnectionStatusEnum = pgEnum("bank_connection_status", [
+  "active",
+  /** The bank wants the person to sign in again, or consent needs reconfirming. */
+  "reauth_required",
+  /** Syncs keep failing for another reason; see lastErrorCode. */
+  "error",
+  /** Disconnected by someone at the company, or removed at the bank. */
+  "revoked",
+]);
+
 export const bankAccounts = pgTable(
   "bank_accounts",
   {
@@ -1158,9 +1173,132 @@ export const bankAccounts = pgTable(
      */
     openingBalancePence: integer("opening_balance_pence"),
     openingBalanceDate: date("opening_balance_date"),
+    /** Where transactions come from: uploaded CSVs, or a live bank feed. */
+    source: bankAccountSourceEnum("source").notNull().default("csv"),
+    /** The live bank feed this account syncs from; null for CSV-only accounts. */
+    connectionId: uuid("connection_id").references(() => bankConnections.id, { onDelete: "set null" }),
+    /** The feed provider's id for this account, e.g. Plaid's account_id. */
+    externalAccountId: text("external_account_id"),
+    /** Last digits of the account number, as the feed provider gives them, to tell accounts apart. */
+    accountMask: text("account_mask"),
+    /**
+     * Feed transactions booked before this date are not imported. Set to the
+     * day after the last CSV row when an account with CSV history is linked,
+     * so the two sources don't overlap.
+     */
+    feedStartDate: date("feed_start_date"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (t) => [index("idx_bank_accounts_company").on(t.companyId)],
+  (t) => [
+    index("idx_bank_accounts_company").on(t.companyId),
+    uniqueIndex("uniq_bank_accounts_feed_account")
+      .on(t.connectionId, t.externalAccountId)
+      .where(sql`${t.connectionId} is not null`),
+    check(
+      "bank_accounts_feed_account_linked",
+      sql`(${t.connectionId} is null) or (${t.externalAccountId} is not null)`,
+    ),
+  ],
+);
+
+
+/**
+ * A company's consent, through an aggregator, to read one bank login. One
+ * connection can cover several bank_accounts (a current and a savings account,
+ * for example). Credentials are sealed with the secret box and never leave
+ * the server.
+ */
+export const bankConnections = pgTable(
+  "bank_connections",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    provider: bankFeedProviderEnum("provider").notNull(),
+    /** The provider's id for the connection, e.g. Plaid's item_id. Webhooks name it. */
+    externalId: text("external_id").notNull(),
+    /** The provider's id for the bank, e.g. Plaid's institution_id. */
+    institutionId: text("institution_id"),
+    institutionName: text("institution_name"),
+    status: bankConnectionStatusEnum("status").notNull().default("active"),
+    /** Sealed provider credentials (Plaid's access_token); null once revoked. */
+    credentialsSealed: text("credentials_sealed"),
+    /** Where the next incremental sync carries on from, e.g. Plaid's next_cursor. */
+    syncCursor: text("sync_cursor"),
+    /** When the bank's consent runs out and must be reconfirmed; null when it doesn't. */
+    consentExpiresAt: timestamp("consent_expires_at", { withTimezone: true }),
+    lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
+    lastErrorCode: text("last_error_code"),
+    lastErrorMessage: text("last_error_message"),
+    /** Syncs that have failed in a row; reset by a successful one. Drives backoff. */
+    consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+    /** Scheduled syncs wait until this time after failures; null to sync on the next run. */
+    nextSyncAfter: timestamp("next_sync_after", { withTimezone: true }),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedByUserId: uuid("revoked_by_user_id").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [
+    index("idx_bank_connections_company").on(t.companyId),
+    uniqueIndex("uniq_bank_connections_external").on(t.provider, t.externalId),
+    check(
+      "bank_connections_credentials_while_live",
+      sql`(${t.revokedAt} is null) = (${t.credentialsSealed} is not null)`,
+    ),
+  ],
+);
+
+export const bankSyncTriggerEnum = pgEnum("bank_sync_trigger", [
+  "initial",
+  "scheduled",
+  "manual",
+  "webhook",
+]);
+
+/** One sync of a bank connection, for support and the platform admin screens. */
+export const bankSyncRuns = pgTable(
+  "bank_sync_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    connectionId: uuid("connection_id")
+      .notNull()
+      .references(() => bankConnections.id, { onDelete: "cascade" }),
+    trigger: bankSyncTriggerEnum("trigger").notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true }).defaultNow().notNull(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    /** Booked transactions the provider returned. */
+    fetched: integer("fetched").notNull().default(0),
+    inserted: integer("inserted").notNull().default(0),
+    /** Already imported (same external id on the same account). */
+    skipped: integer("skipped").notNull().default(0),
+    skippedNonGbp: integer("skipped_non_gbp").notNull().default(0),
+    /** Booked before the account's feedStartDate. */
+    skippedBeforeStart: integer("skipped_before_start").notNull().default(0),
+    /** For accounts at the bank that aren't linked to an Alfa bank account. */
+    skippedUnlinked: integer("skipped_unlinked").notNull().default(0),
+    /** Transactions the provider withdrew. Rows Alfa has are kept and flagged for review. */
+    removed: integer("removed").notNull().default(0),
+    /** New rows flagged as looking like a CSV row already on the account. */
+    possibleDuplicates: integer("possible_duplicates").notNull().default(0),
+    /** Rows the bank changed after sending them, updated to match. */
+    updated: integer("updated").notNull().default(0),
+    /**
+     * Rows the bank changed that were already reconciled or in a locked
+     * period, and rows it withdrew: left as they were and flagged for review.
+     */
+    changedForReview: integer("changed_for_review").notNull().default(0),
+    errorCode: text("error_code"),
+    errorMessage: text("error_message"),
+  },
+  (t) => [
+    index("idx_bank_sync_runs_company").on(t.companyId),
+    index("idx_bank_sync_runs_connection").on(t.connectionId, t.startedAt),
+  ],
 );
 
 /** User-defined spending categories (reusable outside built-in Starling labels). */
@@ -1181,6 +1319,23 @@ export const bankSpendingCategories = pgTable(
     ),
   ],
 );
+
+/**
+ * What the bank did to a transaction after sending it, kept beside the row
+ * for review: changed it (with its new values) or withdrew it.
+ */
+export type BankRevision =
+  | {
+      withdrawn?: false;
+      bookedAt: string;
+      amountPence: number;
+      counterparty: string | null;
+      reference: string | null;
+      description: string | null;
+      /** When Alfa received the change (ISO timestamp). */
+      receivedAt: string;
+    }
+  | { withdrawn: true; receivedAt: string };
 
 export const bankTransactions = pgTable(
   "bank_transactions",
@@ -1211,7 +1366,23 @@ export const bankTransactions = pgTable(
     notes: text("notes"),
     /** The team chose to show this note to their accountant (screens and pack). */
     noteSharedWithAccountant: boolean("note_shared_with_accountant").notNull().default(false),
+    /**
+     * A bank feed row that looks like one already imported from a CSV (same
+     * account, date and amount, a similar counterparty). Shown for review,
+     * never dropped; cleared when someone says it isn't a duplicate.
+     */
+    possibleDuplicateOfId: uuid("possible_duplicate_of_id").references(
+      (): AnyPgColumn => bankTransactions.id,
+      { onDelete: "set null" },
+    ),
     raw: jsonb("raw"),
+    /**
+     * The bank's newer version of a feed row that was already reconciled or
+     * in a locked period, so wasn't changed, or a note that the bank withdrew
+     * the row. Shown for review; cleared when someone takes the bank's
+     * version (removing a withdrawn row) or keeps Alfa's.
+     */
+    bankRevision: jsonb("bank_revision").$type<BankRevision>(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
@@ -2693,6 +2864,8 @@ export const schema = {
   recordCounters,
   auditLog,
   bankAccounts,
+  bankConnections,
+  bankSyncRuns,
   bankSpendingCategories,
   labels,
   bankTransactionLabels,

@@ -5,7 +5,7 @@ export const LEGAL_JURISDICTION = "England and Wales";
 export const LEGAL_REGISTERED_OFFICE =
   "Apartment 8, Whiteley Wood House, 50 Woofindin Avenue, Sheffield, England, S11 7FG";
 export const LEGAL_CONTACT_EMAIL = "support@dotanddashconsulting.com";
-export const LEGAL_LAST_UPDATED = "3 November 2026";
+export const LEGAL_LAST_UPDATED = "3 December 2026";
 
 export type SubProcessor = {
   name: string;
@@ -44,6 +44,11 @@ export const SUB_PROCESSORS: SubProcessor[] = [
     name: "Stripe Payments Europe, Ltd. and Stripe, Inc.",
     purpose: "Subscription billing, and card payments on invoices if you connect your own Stripe account",
     location: "Ireland / USA",
+  },
+  {
+    name: "Plaid Financial Ltd. and Plaid Inc.",
+    purpose: "Live bank feeds: connecting to your bank, with your consent, and fetching your business account's transactions, if you turn feeds on",
+    location: "UK / USA",
   },
   {
     name: "Google (Firebase Cloud Messaging)",

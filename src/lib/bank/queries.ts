@@ -49,6 +49,22 @@ import {
 } from '@/db/schema';
 import { rowOfCompany } from '@/lib/tenant-scope';
 import { formatGBP } from '@/lib/money';
+import { formatIsoDateUk } from '@/lib/dates';
+import type { BankRevision } from '@/db/schema';
+
+/** What the bank did to a flagged row, for the badge on Transactions. */
+function describeBankRevision(revision: BankRevision): BankChange {
+    if (revision.withdrawn) return { label: 'Bank withdrew this transaction', withdrawn: true };
+    const who = revision.counterparty ?? revision.description;
+    const to = `${formatGBP(revision.amountPence)} on ${formatIsoDateUk(revision.bookedAt)}${who ? `, ${who}` : ''}`;
+    return { label: `Bank changed this to ${to}`, withdrawn: false };
+}
+
+/** A feed row the bank changed or withdrew, waiting for review; see applyFeedChanges. */
+export interface BankChange {
+    label: string;
+    withdrawn: boolean;
+}
 import { labelsForBankTransactions, type RowLabel } from '@/lib/labels/queries';
 import { payReimbursementRun } from '@/lib/reimbursements/pay';
 import type { ParsedBankRow, GenericCsvMapping } from '@/lib/bank/types';
@@ -158,7 +174,7 @@ export async function importBankRows(
     companyId: string,
     accountId: string,
     rows: ParsedBankRow[],
-): Promise<{ inserted: number; skipped: number; skippedNonGbp: number }> {
+): Promise<{ inserted: number; skipped: number; skippedNonGbp: number; insertedIds: string[] }> {
     const db = getDb();
     const [account] = await db
         .select({ id: bankAccounts.id })
@@ -177,6 +193,7 @@ export async function importBankRows(
     let inserted = 0;
     let skipped = 0;
     let skippedNonGbp = 0;
+    const insertedIds: string[] = [];
 
     for (const row of rows) {
         if (row.skipReason === 'non_gbp') {
@@ -189,7 +206,7 @@ export async function importBankRows(
             : null;
 
         try {
-            await db.insert(bankTransactions).values({
+            const [created] = await db.insert(bankTransactions).values({
                 bankAccountId: accountId,
                 externalId: row.externalId,
                 bookedAt: row.bookedAt,
@@ -200,7 +217,8 @@ export async function importBankRows(
                 spendingCategory,
                 tags: row.tags,
                 raw: row.raw,
-            });
+            }).returning({ id: bankTransactions.id });
+            insertedIds.push(created!.id);
             inserted++;
         } catch (err) {
             if (isUniqueViolation(err)) {
@@ -224,7 +242,7 @@ export async function importBankRows(
             throw err;
         }
     }
-    return { inserted, skipped, skippedNonGbp };
+    return { inserted, skipped, skippedNonGbp, insertedIds };
 }
 
 export type BankTransactionListItem = {
@@ -241,6 +259,10 @@ export type BankTransactionListItem = {
     tags: string[];
     notes: string | null;
     noteSharedWithAccountant: boolean;
+    /** A bank feed row that looks like a CSV row already imported; see flagPossibleDuplicates. */
+    possibleDuplicate: boolean;
+    /** A reconciled or locked feed row the bank changed, or any it withdrew. */
+    bankChange: BankChange | null;
     labels: RowLabel[];
     amountFormatted: string;
     matchId: string | null;
@@ -804,6 +826,8 @@ export async function listBankTransactions(
             tags: tx.tags ?? [],
             notes: tx.notes,
             noteSharedWithAccountant: tx.noteSharedWithAccountant,
+            possibleDuplicate: tx.possibleDuplicateOfId !== null,
+            bankChange: tx.bankRevision ? describeBankRevision(tx.bankRevision) : null,
             labels: labelsByTx.get(tx.id) ?? [],
             amountFormatted: formatGBP(tx.amountPence),
             matchId: match?.id ?? null,

@@ -889,7 +889,7 @@ export function HelpGuide({
           </p>
           <BulletList
             items={[
-              <>Live bank feed (CSV import only, no Open Banking yet).</>,
+              <>Live bank feeds for everyone (they are in beta for a small group of companies; everyone else imports a CSV).</>,
               <>
                 Making Tax Digital or submitting VAT returns to HMRC (export for
                 your accountant only).

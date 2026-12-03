@@ -78,6 +78,14 @@ const serverSchema = z.object({
      */
     HMRC_VENDOR_PUBLIC_IP: z.union([z.ipv4(), z.ipv6()]).optional(),
 
+    // Live bank feeds through Plaid (Open Banking). Hidden until the
+    // credentials and SECRET_BOX_KEY are set and BANK_FEEDS_ENABLED is "true".
+    PLAID_CLIENT_ID: z.string().optional(),
+    PLAID_SECRET: z.string().optional(),
+    /** Which Plaid environment to talk to. Sandbox until production access is granted. */
+    PLAID_ENV: z.enum(['sandbox', 'production']).default('sandbox'),
+    BANK_FEEDS_ENABLED: z.enum(['true', 'false']).optional(),
+
     // Encryption for secrets kept in the database (see src/lib/crypto/secret-box.ts).
     // base64 of 32 random bytes: openssl rand -base64 32
     SECRET_BOX_KEY: z.string().optional(),

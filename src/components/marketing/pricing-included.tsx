@@ -43,7 +43,7 @@ const INCLUDED = [
   },
   {
     title: "Bank CSV matching",
-    body: "Export from Starling, Monzo, Tide, Revolut Business, Wise, or high-street banks. Import and match payments — no live Open Banking required.",
+    body: "Export from Starling, Monzo, Tide, Revolut Business, Wise, or high-street banks. Import and match payments. Live bank feeds are in beta.",
   },
   {
     title: "Accountant pack",

@@ -102,6 +102,8 @@ export interface SettingsPage extends NavItem {
     hideWithPermission?: Permission;
     /** Only shown once the server is set up to connect to HMRC. */
     requiresHmrc?: true;
+    /** Only shown once the server is set up for live bank feeds. */
+    requiresBankFeeds?: true;
 }
 
 /** Destinations on the Settings hub, filtered by permission like the sidebar. */
@@ -182,6 +184,15 @@ export const SETTINGS_PAGES: SettingsPage[] = [
         requiresHmrc: true,
     },
     {
+        href: '/settings/bank-feeds',
+        label: 'Bank feeds',
+        description: 'Connect your bank so transactions arrive each day without CSV uploads.',
+        icon: 'bank',
+        permission: 'accounts:write',
+        section: 'business',
+        requiresBankFeeds: true,
+    },
+    {
         href: '/settings/reminders',
         label: 'Payment reminders',
         description: 'Automatic reminders for unpaid invoices.',
@@ -226,13 +237,14 @@ export const SETTINGS_PAGES: SettingsPage[] = [
 /** Settings hub destinations this person should see. */
 export function visibleSettingsPages(
     permissionCheck: (permission: Permission) => boolean,
-    available: { hmrc?: boolean } = {},
+    available: { hmrc?: boolean; bankFeeds?: boolean } = {},
 ): SettingsPage[] {
     return SETTINGS_PAGES.filter(
         (page) =>
             permissionCheck(page.permission) &&
             !(page.hideWithPermission && permissionCheck(page.hideWithPermission)) &&
-            !(page.requiresHmrc && !available.hmrc),
+            !(page.requiresHmrc && !available.hmrc) &&
+            !(page.requiresBankFeeds && !available.bankFeeds),
     );
 }
 

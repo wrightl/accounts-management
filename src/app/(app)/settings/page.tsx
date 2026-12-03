@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { bankFeedsEnabled } from "@/lib/bank/feeds/config";
 import { hmrcConnectEnabled } from "@/lib/hmrc/config";
 import { ChevronRight } from "lucide-react";
 import { guardTenantPage } from "@/lib/auth";
@@ -20,6 +21,7 @@ export default async function SettingsHubPage() {
   const session = await guardTenantPage("workspace:read");
   const pages = visibleSettingsPages((permission) => can(session.role, permission), {
     hmrc: hmrcConnectEnabled(),
+    bankFeeds: bankFeedsEnabled(),
   });
   // Once hidden, the history checklist comes back from here.
   const onboarding = can(session.role, "accounts:write")

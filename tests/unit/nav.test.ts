@@ -246,4 +246,10 @@ describe("visibleSettingsPages", () => {
       expect(hrefs(role)).not.toContain("/users");
     }
   });
+
+  it("shows Bank feeds only once the server is set up for them", () => {
+    expect(hrefs("admin")).not.toContain("/settings/bank-feeds");
+    const withFeeds = visibleSettingsPages(forRole("admin"), { bankFeeds: true }).map((p) => p.href);
+    expect(withFeeds).toContain("/settings/bank-feeds");
+  });
 });

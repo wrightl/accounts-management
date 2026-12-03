@@ -7,7 +7,7 @@ const DIFFERENT = [
   "An AI bookkeeper that only suggests — you accept every category and match",
   "Accountant as a first-class role — multi-company read-only and a one-click pack",
   "Display and focus controls — motion, text size, contrast, readable font, quieter notifications",
-  "Honest scope: sterling books (invoice and spend in other currencies), bank CSV matching, VAT export (not HMRC filing), no live bank feeds",
+  "Honest scope: sterling books (invoice and spend in other currencies), bank CSV matching, VAT export (not HMRC filing), live bank feeds in beta only",
 ] as const;
 
 export function DifferentiatorSection() {
@@ -45,7 +45,7 @@ const FOR = [
 ] as const;
 
 const NOT_FOR = [
-  "Businesses that need live Open Banking feeds",
+  "Businesses that need live bank feeds today",
   "Teams filing VAT / MTD inside the app today",
   "Anyone looking for full year-end filing and tax submission software",
 ] as const;

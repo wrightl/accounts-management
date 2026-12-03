@@ -22,6 +22,7 @@ export async function runDailyCron() {
   let vatObligations: Record<string, unknown> = { skipped: "no database" };
   let incomeTax: Record<string, unknown> = { skipped: "no database" };
   let demoCopies: Record<string, unknown> = { skipped: "no database" };
+  let bankFeeds: Record<string, unknown> = { skipped: "no database" };
 
   if (process.env.DATABASE_URL) {
     const queued = await enqueueOverdueReminders();
@@ -41,6 +42,10 @@ export async function runDailyCron() {
     const { syncAllItsa, syncAllVatObligations } = await import("@/lib/hmrc/vat-obligations-cron");
     vatObligations = await syncAllVatObligations();
     incomeTax = await syncAllItsa();
+    // Before the notification scanners, so a consent that lapsed today is
+    // reported as stopped rather than as about to expire.
+    const { syncAllBankFeeds } = await import("@/lib/bank/feeds/scheduled");
+    bankFeeds = { ...(await syncAllBankFeeds()) };
     const { runNotificationScanners } = await import("@/lib/notifications");
     notifications = await runNotificationScanners();
     const { sendWeeklyCloseDigests } = await import("@/lib/close/digest");
@@ -60,5 +65,6 @@ export async function runDailyCron() {
     vatObligations,
     incomeTax,
     demoCopies,
+    bankFeeds,
   };
 }

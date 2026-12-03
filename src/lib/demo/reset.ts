@@ -1,4 +1,5 @@
 import "server-only";
+import { revokeAllBankConnections } from "@/lib/bank/feeds/connections";
 import { asc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { companies, companyMemberships, users } from "@/db/schema";
@@ -131,6 +132,8 @@ export async function resetDemoCompany(options: {
   const profile = demoProfileFor(company.entityType);
   const people = await findDemoPeople(companyId, profile);
   const books = generateDemoBooks({ companyId, today, people, profile });
+  // A visitor may have connected a real bank: withdraw it before the wipe.
+  await revokeAllBankConnections(companyId);
   const oldPaths = await collectBlobPaths(companyId);
   const files = await storeFiles(companyId, books, profile);
   const newPaths = [files.logoPath, ...files.receipts.map((r) => r.blobPath)];

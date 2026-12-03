@@ -13,6 +13,7 @@ import { bankAccounts, companies, users } from "@/db/schema";
 import { parseIsoDate } from "@/lib/dates";
 import { poundsToPence } from "@/lib/money";
 import { getBankFeedAdapter } from "@/lib/bank/adapters";
+import { ingestBankRows } from "@/lib/bank/ingest";
 import { setBankAccountCards } from "@/lib/bank/company-cards";
 import { parseCsvTable } from "@/lib/bank/csv";
 import { parseGenericCsvMapping, isGenericCsvMapping } from "@/lib/bank/generic-csv";
@@ -52,7 +53,6 @@ import {
   listLinkableReceiptsForInvoice,
   findReimbursementBankMatches,
   getOrCreateBankAccount,
-  importBankRows,
   listBankTransactions,
   ReconciliationError,
   saveBankAccountCsvMapping,
@@ -314,10 +314,9 @@ export async function importBankCsv(formData: FormData): Promise<
         accountProvider,
         accountProvider === resolved.provider ? resolved.bankName : null,
       );
-      const { inserted, skipped, skippedNonGbp } = await importBankRows(
+      const { inserted, skipped, skippedNonGbp, suggestions } = await ingestBankRows(
         companyId,
-        account.id,
-        rows,
+        [{ accountId: account.id, rows }],
       );
 
       if (
@@ -328,7 +327,6 @@ export async function importBankCsv(formData: FormData): Promise<
         await saveBankAccountCsvMapping(companyId, account.id, mapping);
       }
 
-      const suggestions = await suggestMatches(companyId);
       const matchedColumns =
         isPresetBankProviderId(importProvider)
           ? getMatchedColumnLabels(importProvider, rawHeaders)
