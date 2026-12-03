@@ -8,6 +8,7 @@ import { requireUser, safeCurrentUser } from "@/lib/auth";
 import { isPlatformAdmin } from "@/lib/platform";
 import { ensureLocalUser, findLocalUser, listUserMemberships } from "@/lib/users";
 import { can } from "@/lib/roles";
+import { requireCurrentTerms } from "@/lib/terms";
 import { countOverdueInvoices } from "@/lib/invoices/queries";
 import { getCompanySettings } from "@/lib/settings/queries";
 import { getPlatformSettings } from "@/lib/platform-settings";
@@ -51,6 +52,8 @@ export default async function AppLayout({
       localUserId = local.id;
       uiPrefsRaw = local.uiPrefs;
     }
+    // Invited users, demo copies and existing users all come in here, so it is where they agree.
+    requireCurrentTerms(user, local, "/dashboard");
   }
 
   if (!user.companyId) {

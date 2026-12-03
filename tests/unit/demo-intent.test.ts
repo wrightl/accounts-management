@@ -36,10 +36,14 @@ vi.mock("@/lib/auth", () => ({
   requireActionPermission: vi.fn(),
 }));
 vi.mock("@/lib/platform", () => ({ isPlatformAdmin: () => false }));
-vi.mock("@/lib/users", () => ({
-  ensureLocalUser: vi.fn().mockResolvedValue("local-1"),
-  findLocalUser: vi.fn(),
-}));
+vi.mock("@/lib/users", async () => {
+  const { LEGAL_TERMS_VERSION } = await import("@/lib/legal");
+  return {
+    ensureLocalUser: vi.fn().mockResolvedValue("local-1"),
+    // Has agreed to the current terms, so the gate lets them through.
+    findLocalUser: vi.fn().mockResolvedValue({ termsAcceptedVersion: LEGAL_TERMS_VERSION }),
+  };
+});
 vi.mock("@/lib/demo/copy", () => ({
   DEMO_COPY_CREATED_ACTION: "demo_copy.created",
   createDemoCopy: mocks.createDemoCopy,

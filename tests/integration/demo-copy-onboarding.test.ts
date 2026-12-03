@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, type TestDatabase } from "@/db/pglite";
 import { setTestDb, type Database } from "@/db";
 import { companies, companyMemberships, users } from "@/db/schema";
+import { LEGAL_TERMS_VERSION } from "@/lib/legal";
 import { seedCompany } from "@/lib/test/seed-company";
 
 vi.mock("server-only", () => ({}));
@@ -53,6 +54,8 @@ beforeEach(async () => {
       name: "Pat Prospect",
       role: "admin",
       companyId: demo!.id,
+      termsAcceptedVersion: LEGAL_TERMS_VERSION,
+      termsAcceptedAt: new Date(),
     })
     .returning();
   prospectId = prospect!.id;
