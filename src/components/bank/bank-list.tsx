@@ -21,6 +21,7 @@ import {
     SelectAllCheckbox,
 } from '@/components/bank/bank-selection';
 import { RowNote } from '@/components/labels/row-note';
+import { PossibleDuplicateBadge } from '@/components/bank-feeds/possible-duplicate-badge';
 import type { RowLabel } from '@/lib/labels/queries';
 import { cn } from '@/lib/utils';
 import { FriendlyDay } from "@/components/date-format-provider";
@@ -208,6 +209,9 @@ export function BankTransactionTable({
                         <TD>
                             {r.counterparty ?? r.description ?? '—'}
                             <TagsLine tags={r.tags} />
+                            {r.possibleDuplicate ? (
+                                <PossibleDuplicateBadge rowId={r.id} canWrite={canWrite} />
+                            ) : null}
                             <RowLabels
                                 kind="bank"
                                 rowId={r.id}
@@ -289,6 +293,9 @@ function BankTransactionCard({
                         />
                     </div>
                     <TagsLine tags={row.tags} />
+                    {row.possibleDuplicate ? (
+                        <PossibleDuplicateBadge rowId={row.id} canWrite={canWrite} />
+                    ) : null}
                     <RowLabels
                         kind="bank"
                         rowId={row.id}

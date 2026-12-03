@@ -6,6 +6,7 @@ import { writeAudit } from "@/lib/audit";
 import { needsReseal, open, seal } from "@/lib/crypto/secret-box";
 import { ingestBankRows, type IngestBatch } from "@/lib/bank/ingest";
 import { getBankConnection } from "@/lib/bank/feeds/connections";
+import { flagPossibleDuplicates } from "@/lib/bank/feeds/duplicates";
 import { BankFeedError, type BankFeedProvider, type FeedTransaction } from "@/lib/bank/feeds/types";
 
 type SyncTrigger = (typeof bankSyncRuns.$inferInsert)["trigger"];
@@ -24,7 +25,12 @@ export interface SyncCounts {
 }
 
 export type SyncResult =
-  | ({ ok: true; runId: string } & SyncCounts)
+  | ({
+      ok: true;
+      runId: string;
+      /** New rows that look like a CSV row already on the account. */
+      possibleDuplicates: number;
+    } & SyncCounts)
   | { ok: false; runId: string | null; reason: "revoked" | "reauth" | "retry" | "gone" | "fatal"; message: string };
 
 interface Collected {
@@ -137,6 +143,10 @@ export async function syncBankConnection(input: {
     counts.inserted = ingested.inserted;
     counts.skipped = ingested.skipped;
     counts.skippedNonGbp = ingested.skippedNonGbp;
+    let possibleDuplicates = 0;
+    for (const account of ingested.accounts) {
+      possibleDuplicates += await flagPossibleDuplicates(companyId, account.accountId, account.insertedIds);
+    }
 
     // The cursor moves only once every row is in, so a failure above means
     // the next sync fetches the same changes again (dedupe makes that safe).
@@ -159,9 +169,9 @@ export async function syncBankConnection(input: {
       action: "bank.feed_sync",
       entityType: "bank_connection",
       entityId: connection.id,
-      meta: { trigger: input.trigger, ...counts, suggested: ingested.suggestions.length },
+      meta: { trigger: input.trigger, ...counts, possibleDuplicates, suggested: ingested.suggestions.length },
     });
-    return { ok: true, runId, ...counts };
+    return { ok: true, runId, ...counts, possibleDuplicates };
   } catch (err) {
     const feedError = err instanceof BankFeedError ? err : null;
     const message = err instanceof Error ? err.message : String(err);

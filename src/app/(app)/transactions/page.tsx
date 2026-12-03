@@ -31,6 +31,8 @@ import { getDateFormat } from "@/lib/date-format.server";
 import { listLabels } from "@/lib/labels/queries";
 import { recordQueriesFor } from "@/lib/queries/queries";
 import { PageHeader } from "@/components/ui/page-header";
+import { BankFeedsStatus } from "@/components/bank-feeds/bank-feeds-status";
+import { bankFeedsAccess, bankFeedsStatusLine } from "@/lib/bank/feeds/connect";
 
 export default async function TransactionsPage({
   searchParams,
@@ -113,6 +115,10 @@ export default async function TransactionsPage({
     queries: queries.get(r.id),
   }));
 
+  // Only people who can connect a feed are pointed at one.
+  const feedsAvailable = canWrite && !inPack && (await bankFeedsAccess(companyId)) === "available";
+  const feedStatus = feedsAvailable ? await bankFeedsStatusLine(companyId) : null;
+
   const customCategoryNames = customCategories.map((c) => c.name);
   // Ticking rows for bulk labels and explanations; table view only.
   const selectable = canWrite && !inPack && params.view === "table";
@@ -142,6 +148,14 @@ export default async function TransactionsPage({
           />
         }
       />
+
+      {feedsAvailable ? (
+        <BankFeedsStatus
+          connected={feedStatus?.connected ?? 0}
+          needsAttention={feedStatus?.needsAttention ?? false}
+          lastSyncedAt={feedStatus?.lastSyncedAt?.toISOString() ?? null}
+        />
+      ) : null}
 
       <TransactionsSummaryStrip summary={summary} />
 

@@ -13,6 +13,8 @@ export interface IngestAccountResult {
   inserted: number;
   skipped: number;
   skippedNonGbp: number;
+  /** Ids of the rows this ingest added. */
+  insertedIds: string[];
 }
 
 export interface IngestResult {
@@ -38,7 +40,7 @@ export async function ingestBankRows(
   const accounts: IngestAccountResult[] = [];
   for (const batch of batches) {
     if (batch.rows.length === 0) {
-      accounts.push({ accountId: batch.accountId, inserted: 0, skipped: 0, skippedNonGbp: 0 });
+      accounts.push({ accountId: batch.accountId, inserted: 0, skipped: 0, skippedNonGbp: 0, insertedIds: [] });
       continue;
     }
     const counts = await importBankRows(companyId, batch.accountId, batch.rows);

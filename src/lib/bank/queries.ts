@@ -158,7 +158,7 @@ export async function importBankRows(
     companyId: string,
     accountId: string,
     rows: ParsedBankRow[],
-): Promise<{ inserted: number; skipped: number; skippedNonGbp: number }> {
+): Promise<{ inserted: number; skipped: number; skippedNonGbp: number; insertedIds: string[] }> {
     const db = getDb();
     const [account] = await db
         .select({ id: bankAccounts.id })
@@ -177,6 +177,7 @@ export async function importBankRows(
     let inserted = 0;
     let skipped = 0;
     let skippedNonGbp = 0;
+    const insertedIds: string[] = [];
 
     for (const row of rows) {
         if (row.skipReason === 'non_gbp') {
@@ -189,7 +190,7 @@ export async function importBankRows(
             : null;
 
         try {
-            await db.insert(bankTransactions).values({
+            const [created] = await db.insert(bankTransactions).values({
                 bankAccountId: accountId,
                 externalId: row.externalId,
                 bookedAt: row.bookedAt,
@@ -200,7 +201,8 @@ export async function importBankRows(
                 spendingCategory,
                 tags: row.tags,
                 raw: row.raw,
-            });
+            }).returning({ id: bankTransactions.id });
+            insertedIds.push(created!.id);
             inserted++;
         } catch (err) {
             if (isUniqueViolation(err)) {
@@ -224,7 +226,7 @@ export async function importBankRows(
             throw err;
         }
     }
-    return { inserted, skipped, skippedNonGbp };
+    return { inserted, skipped, skippedNonGbp, insertedIds };
 }
 
 export type BankTransactionListItem = {
@@ -241,6 +243,8 @@ export type BankTransactionListItem = {
     tags: string[];
     notes: string | null;
     noteSharedWithAccountant: boolean;
+    /** A bank feed row that looks like a CSV row already imported; see flagPossibleDuplicates. */
+    possibleDuplicate: boolean;
     labels: RowLabel[];
     amountFormatted: string;
     matchId: string | null;
@@ -804,6 +808,7 @@ export async function listBankTransactions(
             tags: tx.tags ?? [],
             notes: tx.notes,
             noteSharedWithAccountant: tx.noteSharedWithAccountant,
+            possibleDuplicate: tx.possibleDuplicateOfId !== null,
             labels: labelsByTx.get(tx.id) ?? [],
             amountFormatted: formatGBP(tx.amountPence),
             matchId: match?.id ?? null,

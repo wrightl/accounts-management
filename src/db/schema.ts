@@ -1336,6 +1336,15 @@ export const bankTransactions = pgTable(
     notes: text("notes"),
     /** The team chose to show this note to their accountant (screens and pack). */
     noteSharedWithAccountant: boolean("note_shared_with_accountant").notNull().default(false),
+    /**
+     * A bank feed row that looks like one already imported from a CSV (same
+     * account, date and amount, a similar counterparty). Shown for review,
+     * never dropped; cleared when someone says it isn't a duplicate.
+     */
+    possibleDuplicateOfId: uuid("possible_duplicate_of_id").references(
+      (): AnyPgColumn => bankTransactions.id,
+      { onDelete: "set null" },
+    ),
     raw: jsonb("raw"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
