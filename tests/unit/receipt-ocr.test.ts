@@ -128,6 +128,77 @@ describe("extractReceiptFromBytes", () => {
     expect(result.amountPounds).toBe("5.20");
     expect(result.category).toBe("Meals");
   });
+
+  const PDF = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0, 0, 0, 0]);
+
+  it("gives the model the PDF's text layer alongside the file", async () => {
+    mockServerEnv.mockReturnValue({ AI_GATEWAY_API_KEY: "test-key" });
+    mockExtractPdfText.mockResolvedValueOnce(MICROSOFT_INVOICE_TEXT);
+    mockGenerateText.mockResolvedValueOnce({
+      output: {
+        merchant: "Microsoft Limited",
+        description: "Microsoft subscription",
+        amountPounds: "70.07",
+        spentAt: "2026-07-09",
+        category: "Software",
+      },
+    });
+    const result = await extractReceiptFromBytes(PDF, "application/pdf", "ai_gateway");
+    const prompt = mockGenerateText.mock.calls[0][0].messages[0].content[0].text;
+    expect(prompt).toContain("GBP 70.07");
+    expect(result.amountPounds).toBe("70.07");
+    expect(mockExtractPdfText).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to local OCR when the gateway call fails", async () => {
+    mockServerEnv.mockReturnValue({ AI_GATEWAY_API_KEY: "test-key" });
+    mockExtractPdfText.mockResolvedValueOnce(MICROSOFT_INVOICE_TEXT);
+    mockGenerateText.mockRejectedValueOnce(new Error("model does not support PDF input"));
+    const result = await extractReceiptFromBytes(PDF, "application/pdf", "ai_gateway");
+    expect(result.description).toBe("Microsoft Limited");
+    expect(result.amountPounds).toBe("70.07");
+    expect(result.spentAt).toBe("2026-07-09");
+  });
+
+  it("fills gaps in the model's answer from local OCR", async () => {
+    mockServerEnv.mockReturnValue({ AI_GATEWAY_API_KEY: "test-key" });
+    mockExtractPdfText.mockResolvedValueOnce(MICROSOFT_INVOICE_TEXT);
+    mockGenerateText.mockResolvedValueOnce({
+      output: { merchant: "Microsoft", category: "Software" },
+    });
+    const result = await extractReceiptFromBytes(PDF, "application/pdf", "ai_gateway");
+    expect(result.merchant).toBe("Microsoft");
+    expect(result.category).toBe("Software");
+    expect(result.amountPounds).toBe("70.07");
+    expect(result.spentAt).toBe("2026-07-09");
+    expect(result.confidence).toBe("high");
+  });
+
+  it("surfaces the gateway error when local OCR reads nothing either", async () => {
+    mockServerEnv.mockReturnValue({ AI_GATEWAY_API_KEY: "test-key" });
+    mockExtractPdfText.mockResolvedValue("");
+    mockRenderPdfFirstPagePng.mockRejectedValueOnce(new Error("render failed"));
+    mockGenerateText.mockRejectedValueOnce(new Error("gateway down"));
+    await expect(
+      extractReceiptFromBytes(PDF, "application/pdf", "ai_gateway"),
+    ).rejects.toThrow("gateway down");
+  });
+
+  it("does not fall back once the caller has aborted", async () => {
+    mockServerEnv.mockReturnValue({ AI_GATEWAY_API_KEY: "test-key" });
+    const controller = new AbortController();
+    mockGenerateText.mockImplementationOnce(async () => {
+      controller.abort();
+      throw new Error("aborted");
+    });
+    const png = Buffer.from([0xff, 0xd8, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    await expect(
+      extractReceiptFromBytes(png, "image/jpeg", "ai_gateway", undefined, {
+        abortSignal: controller.signal,
+      }),
+    ).rejects.toThrow("aborted");
+    expect(mockCreateWorker).not.toHaveBeenCalled();
+  });
 });
 
 describe("createSharedImageOcr", () => {
