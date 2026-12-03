@@ -22,6 +22,13 @@ vi.mock("@/components/signup/plan-picker", () => ({
     <button onClick={onConfirmed}>Pick a plan</button>
   ),
 }));
+const demoCookie = vi.hoisted(() => ({ value: undefined as string | undefined }));
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    get: (name: string) =>
+      name === "alfa_demo_intent" && demoCookie.value ? { name, value: demoCookie.value } : undefined,
+  }),
+}));
 vi.mock("@/lib/billing/catalog", () => ({
   getStripeCatalog: vi.fn().mockResolvedValue(null),
 }));
@@ -46,6 +53,18 @@ describe("SignUpPage", () => {
     expect(signUp).toHaveBeenCalledWith(expect.objectContaining({ forceRedirectUrl: "/demo" }));
     // Clerk's later steps lose `?demo`, so onboarding relies on this cookie.
     expect(rememberDemoIntent).toHaveBeenCalled();
+  });
+
+  it("keeps Clerk's later steps, which lose ?demo, on the demo sign-up instead of the plan picker", async () => {
+    signUp.mockClear();
+    demoCookie.value = "1";
+    try {
+      render(await SignUpPage({ searchParams: Promise.resolve({}) }));
+      expect(screen.queryByText("Pick a plan")).toBeNull();
+      expect(signUp).toHaveBeenCalledWith(expect.objectContaining({ forceRedirectUrl: "/demo" }));
+    } finally {
+      demoCookie.value = undefined;
+    }
   });
 
   it("leaves self-serve sign-ups on the provider's onboarding default", async () => {

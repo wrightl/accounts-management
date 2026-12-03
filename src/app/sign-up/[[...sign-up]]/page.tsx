@@ -1,7 +1,9 @@
+import { cookies } from "next/headers";
 import { AuthFrame } from "@/components/brand/auth-frame";
 import { RememberDemoIntent } from "@/components/demo/remember-demo-intent";
 import { ClerkSignUp, SignUpWithPlan } from "@/components/signup/sign-up-with-plan";
 import { getStripeCatalog } from "@/lib/billing/catalog";
+import { DEMO_INTENT_COOKIE } from "@/lib/demo/intent";
 import { parseSignupPlanQuery } from "@/lib/signup-plan";
 
 export default async function SignUpPage({
@@ -19,8 +21,9 @@ export default async function SignUpPage({
     );
   }
   // Exploring the demo comes before choosing a plan: straight back to the demo picker.
-  // The cookie covers the steps that lose `?demo`; onboarding reads it.
-  if (params.demo !== undefined) {
+  // Clerk's later steps (email code, Google callback) render here without `?demo`,
+  // so the cookie set on the first step keeps them off the plan picker too.
+  if (params.demo !== undefined || (await cookies()).get(DEMO_INTENT_COOKIE)) {
     return (
       <AuthFrame>
         <RememberDemoIntent />

@@ -9,6 +9,7 @@ vi.mock("@/components/signup/sign-up-with-plan", () => ({
   SignUpWithPlan: () => null,
 }));
 vi.mock("@/lib/billing/catalog", () => ({ getStripeCatalog }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
 vi.mock("@/components/demo/remember-demo-intent", () => ({ RememberDemoIntent: () => null }));
 
 import SignUpPage from "@/app/sign-up/[[...sign-up]]/page";
