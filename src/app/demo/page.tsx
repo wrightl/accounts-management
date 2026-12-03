@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { Logo } from "@/components/brand/logo";
+import { chooseOwnBusiness } from "@/actions/demo-intent";
 import { DemoPicker } from "@/components/demo/demo-picker";
 import { hasDatabaseClient } from "@/db";
 import { DEMO_COPY_DAYS, findDemoCopy, hasRealCompany } from "@/lib/demo/copy";
@@ -38,9 +39,18 @@ export default async function DemoPage() {
     <main className="flex min-h-screen flex-col bg-canvas">
       <header className="flex items-center justify-between border-b border-border bg-surface px-6 py-4">
         <Logo size={36} />
-        <Link href={ownCompany ? "/dashboard" : "/onboarding"} className="text-sm underline underline-offset-2">
-          {ownCompany ? "Back to your business" : "Set up your own business instead"}
-        </Link>
+        {ownCompany ? (
+          <Link href="/dashboard" className="text-sm underline underline-offset-2">
+            Back to your business
+          </Link>
+        ) : (
+          // A form, not a link: it forgets they came for the demo, or onboarding sends them straight back here.
+          <form action={chooseOwnBusiness}>
+            <button type="submit" className="text-sm underline underline-offset-2">
+              Set up your own business instead
+            </button>
+          </form>
+        )}
       </header>
       <div className="mx-auto w-full max-w-4xl flex-1 px-6 py-12">
         <h1 className="font-display text-3xl font-semibold">Explore Alfa with a demo business</h1>

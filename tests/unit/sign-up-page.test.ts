@@ -9,6 +9,7 @@ vi.mock("@/components/signup/sign-up-with-plan", () => ({
   SignUpWithPlan: () => null,
 }));
 vi.mock("@/lib/billing/catalog", () => ({ getStripeCatalog }));
+vi.mock("@/components/demo/remember-demo-intent", () => ({ RememberDemoIntent: () => null }));
 
 import SignUpPage from "@/app/sign-up/[[...sign-up]]/page";
 import { AuthFrame } from "@/components/brand/auth-frame";
