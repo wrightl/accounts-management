@@ -17,8 +17,8 @@ export async function acceptTerms(formData: FormData): Promise<ActionResult> {
     return { ok: false, error: TERMS_NOT_TICKED_ERROR, fieldErrors: { agree: TERMS_NOT_TICKED_ERROR } };
   }
   const localUserId = await ensureLocalUser(authz.user);
-  await recordTermsAcceptance(authz.user.userId);
-  // The user row holds only the latest agreement; the audit log keeps every one.
+  // The user row holds only the latest agreement; the audit log keeps every one. The audit row
+  // goes first: if either write fails, the user row still says "not agreed" and they try again.
   await writeAudit({
     companyId: null,
     actorUserId: localUserId,
@@ -27,5 +27,6 @@ export async function acceptTerms(formData: FormData): Promise<ActionResult> {
     entityId: localUserId,
     meta: { version: LEGAL_TERMS_VERSION },
   });
+  await recordTermsAcceptance(authz.user.userId);
   redirect(safeNextPath(formData.get("next")));
 }
