@@ -49,6 +49,14 @@ import {
 } from '@/db/schema';
 import { rowOfCompany } from '@/lib/tenant-scope';
 import { formatGBP } from '@/lib/money';
+import { formatIsoDateUk } from '@/lib/dates';
+import type { BankRevision } from '@/db/schema';
+
+/** "£1.25 on 4 Nov 2026 to Adobe", for a row the bank changed. */
+function describeBankRevision(revision: BankRevision): string {
+    const who = revision.counterparty ?? revision.description;
+    return `${formatGBP(revision.amountPence)} on ${formatIsoDateUk(revision.bookedAt)}${who ? `, ${who}` : ''}`;
+}
 import { labelsForBankTransactions, type RowLabel } from '@/lib/labels/queries';
 import { payReimbursementRun } from '@/lib/reimbursements/pay';
 import type { ParsedBankRow, GenericCsvMapping } from '@/lib/bank/types';
@@ -245,6 +253,11 @@ export type BankTransactionListItem = {
     noteSharedWithAccountant: boolean;
     /** A bank feed row that looks like a CSV row already imported; see flagPossibleDuplicates. */
     possibleDuplicate: boolean;
+    /**
+     * What the bank changed a reconciled or locked feed row to, in words,
+     * waiting for review; see applyFeedChanges.
+     */
+    bankChange: string | null;
     labels: RowLabel[];
     amountFormatted: string;
     matchId: string | null;
@@ -809,6 +822,7 @@ export async function listBankTransactions(
             notes: tx.notes,
             noteSharedWithAccountant: tx.noteSharedWithAccountant,
             possibleDuplicate: tx.possibleDuplicateOfId !== null,
+            bankChange: tx.bankRevision ? describeBankRevision(tx.bankRevision) : null,
             labels: labelsByTx.get(tx.id) ?? [],
             amountFormatted: formatGBP(tx.amountPence),
             matchId: match?.id ?? null,

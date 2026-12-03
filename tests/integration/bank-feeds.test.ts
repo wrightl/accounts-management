@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, type TestDatabase } from "@/db/pglite";
 import { setTestDb, type Database } from "@/db";
-import { auditLog, bankAccounts, bankConnections, bankSyncRuns, bankTransactions, users } from "@/db/schema";
+import { auditLog, bankAccounts, bankConnections, bankSyncRuns, bankTransactions, companies, reconciliationMatches, users } from "@/db/schema";
 import { resetServerEnvCache } from "@/env";
 import { seedCompany } from "@/lib/test/seed-company";
 import {
@@ -24,6 +24,7 @@ const { saveBankConnection, linkFeedAccount, revokeBankConnection, getBankConnec
   await import("@/lib/bank/feeds/connections");
 const { syncBankConnection } = await import("@/lib/bank/feeds/sync");
 const { ingestBankRows } = await import("@/lib/bank/ingest");
+const { acceptBankRevision, keepAlfaVersion } = await import("@/lib/bank/feeds/changes");
 
 function tx(id: string, account: string, bookedAt: string, amountPence: number, extra: Partial<FeedTransaction> = {}): FeedTransaction {
   return {
@@ -370,5 +371,91 @@ describe("syncBankConnection", () => {
     provider.pages.set("", { added: [tx("t1", "acc_current", "2026-11-03", -100)], modified: [], removedIds: [], nextCursor: "c1", hasMore: false });
     await syncBankConnection({ companyId, connectionId: connection.id, trigger: "initial", provider });
     expect(await txFor(theirs!.id)).toHaveLength(0);
+  });
+
+  describe("transactions the bank changes", () => {
+    async function syncChange(change: FeedTransaction) {
+      const { connection, account } = await connectAndLinkCurrent();
+      provider.pages.set("", { added: [tx("t1", "acc_current", "2026-11-03", -100)], modified: [], removedIds: [], nextCursor: "c1", hasMore: false });
+      provider.pages.set("c1", { added: [], modified: [change], removedIds: [], nextCursor: "c2", hasMore: false });
+      await syncBankConnection({ companyId, connectionId: connection.id, trigger: "initial", provider });
+      const [row] = await txFor(account.id);
+      return {
+        row: row!,
+        account,
+        changed: () => syncBankConnection({ companyId, connectionId: connection.id, trigger: "scheduled", provider }),
+      };
+    }
+
+    it("updates a row nobody has reconciled and keeps its category", async () => {
+      const { row, account, changed } = await syncChange(tx("t1", "acc_current", "2026-11-04", -125, {}));
+      await db.update(bankTransactions).set({ spendingCategory: "Software" }).where(eq(bankTransactions.id, row.id));
+      await db.insert(reconciliationMatches).values({ bankTransactionId: row.id, matchType: "other_income", confirmed: false });
+
+      const result = await changed();
+      expect(result).toMatchObject({ ok: true, inserted: 0, updated: 1, changedForReview: 0, skipped: 0 });
+      const [after] = await txFor(account.id);
+      expect(after).toMatchObject({ id: row.id, bookedAt: "2026-11-04", amountPence: -125, spendingCategory: "Software", bankRevision: null });
+      // The suggestion made against the old amount is worked out again.
+      expect(await db.select().from(reconciliationMatches).where(eq(reconciliationMatches.bankTransactionId, row.id))).toHaveLength(0);
+
+      const [run] = await db.select().from(bankSyncRuns).where(eq(bankSyncRuns.trigger, "scheduled"));
+      expect(run).toMatchObject({ updated: 1, changedForReview: 0 });
+    });
+
+    it("leaves a reconciled row alone and flags the bank's version for review", async () => {
+      const { row, account, changed } = await syncChange(tx("t1", "acc_current", "2026-11-03", -125));
+      await db.insert(reconciliationMatches).values({ bankTransactionId: row.id, matchType: "other_income", confirmed: true });
+
+      expect(await changed()).toMatchObject({ ok: true, updated: 0, changedForReview: 1 });
+      const [after] = await txFor(account.id);
+      expect(after!.amountPence).toBe(-100);
+      expect(after!.bankRevision).toMatchObject({ amountPence: -125, bookedAt: "2026-11-03" });
+
+      expect(await acceptBankRevision(companyId, row.id)).toMatchObject({ ok: false });
+      expect(await acceptBankRevision(otherCompanyId, row.id)).toEqual({ ok: false, error: "Transaction not found" });
+      expect(await keepAlfaVersion(otherCompanyId, row.id)).toBe(false);
+
+      await db.delete(reconciliationMatches).where(eq(reconciliationMatches.bankTransactionId, row.id));
+      expect(await acceptBankRevision(companyId, row.id)).toEqual({ ok: true });
+      const [taken] = await txFor(account.id);
+      expect(taken).toMatchObject({ amountPence: -125, bankRevision: null });
+    });
+
+    it("leaves a row in the locked period alone until someone keeps Alfa's version", async () => {
+      const { row, account, changed } = await syncChange(tx("t1", "acc_current", "2026-11-03", -125));
+      await db.update(companies).set({ booksLockedThrough: "2026-11-30" }).where(eq(companies.id, companyId));
+
+      expect(await changed()).toMatchObject({ ok: true, updated: 0, changedForReview: 1 });
+      expect((await txFor(account.id))[0]!.amountPence).toBe(-100);
+      expect(await acceptBankRevision(companyId, row.id)).toMatchObject({ ok: false });
+      expect(await keepAlfaVersion(companyId, row.id)).toBe(true);
+      expect((await txFor(account.id))[0]).toMatchObject({ amountPence: -100, bankRevision: null });
+    });
+
+    it("imports a row sent and then changed in the same sync once, as changed", async () => {
+      const { connection, account } = await connectAndLinkCurrent();
+      provider.pages.set("", {
+        added: [tx("t1", "acc_current", "2026-11-03", -100)],
+        modified: [tx("t1", "acc_current", "2026-11-03", -150)],
+        removedIds: [],
+        nextCursor: "c1",
+        hasMore: false,
+      });
+      expect(await syncBankConnection({ companyId, connectionId: connection.id, trigger: "initial", provider })).toMatchObject({
+        ok: true,
+        inserted: 1,
+      });
+      expect((await txFor(account.id)).map((t) => t.amountPence)).toEqual([-150]);
+    });
+
+    it("imports a change to a row Alfa never had", async () => {
+      const { account, changed } = await syncChange(tx("t2", "acc_current", "2026-11-05", -300));
+      expect(await changed()).toMatchObject({ ok: true, inserted: 1, updated: 0, skipped: 0 });
+      expect((await txFor(account.id)).map((t) => [t.externalId, t.amountPence])).toEqual([
+        ["t1", -100],
+        ["t2", -300],
+      ]);
+    });
   });
 });

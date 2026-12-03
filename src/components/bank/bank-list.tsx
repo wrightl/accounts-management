@@ -22,6 +22,7 @@ import {
 } from '@/components/bank/bank-selection';
 import { RowNote } from '@/components/labels/row-note';
 import { PossibleDuplicateBadge } from '@/components/bank-feeds/possible-duplicate-badge';
+import { BankChangeBadge } from '@/components/bank-feeds/bank-change-badge';
 import type { RowLabel } from '@/lib/labels/queries';
 import { cn } from '@/lib/utils';
 import { FriendlyDay } from "@/components/date-format-provider";
@@ -212,6 +213,9 @@ export function BankTransactionTable({
                             {r.possibleDuplicate ? (
                                 <PossibleDuplicateBadge rowId={r.id} canWrite={canWrite} />
                             ) : null}
+                            {r.bankChange ? (
+                                <BankChangeBadge rowId={r.id} change={r.bankChange} canWrite={canWrite} />
+                            ) : null}
                             <RowLabels
                                 kind="bank"
                                 rowId={r.id}
@@ -295,6 +299,9 @@ function BankTransactionCard({
                     <TagsLine tags={row.tags} />
                     {row.possibleDuplicate ? (
                         <PossibleDuplicateBadge rowId={row.id} canWrite={canWrite} />
+                    ) : null}
+                    {row.bankChange ? (
+                        <BankChangeBadge rowId={row.id} change={row.bankChange} canWrite={canWrite} />
                     ) : null}
                     <RowLabels
                         kind="bank"

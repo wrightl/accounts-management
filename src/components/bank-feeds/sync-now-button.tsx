@@ -22,7 +22,10 @@ export function SyncNowButton({ connectionId, disabled = false }: { connectionId
       }
       const found = result.inserted === 0 ? "No new transactions." : `${result.inserted} new ${result.inserted === 1 ? "transaction" : "transactions"}.`;
       const dupes = result.possibleDuplicates ? ` ${result.possibleDuplicates} may be duplicates; check them below.` : "";
-      setMessage({ tone: "ok", text: found + dupes });
+      const changed = result.changedForReview
+        ? ` ${result.changedForReview} changed by the bank ${result.changedForReview === 1 ? "needs" : "need"} checking below.`
+        : "";
+      setMessage({ tone: "ok", text: found + dupes + changed });
       router.refresh();
     });
   }

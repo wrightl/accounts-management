@@ -79,6 +79,42 @@ describe("Plaid webhook verification", () => {
 });
 
 describe("mapPlaidWebhook", () => {
+  it("fetches a cached key again after an hour and rejects it once Plaid has rotated it", async () => {
+    const { kid, provider, fetchImpl } = setup();
+    const live = await fetchImpl();
+    const liveKey = (await live.json()).key;
+    fetchImpl.mockClear();
+    fetchImpl
+      .mockImplementationOnce(async () => new Response(JSON.stringify({ key: liveKey }), { status: 200 }))
+      .mockImplementationOnce(
+        async () => new Response(JSON.stringify({ key: { ...liveKey, expired_at: 1_790_000_000 } }), { status: 200 }),
+      );
+
+    await provider.parseWebhook(BODY, headers(signWebhook(BODY, { kid })), NOW);
+    const later = new Date(NOW.getTime() + 30 * 60 * 1000);
+    await provider.parseWebhook(BODY, headers(signWebhook(BODY, { kid, iat: Math.floor(later.getTime() / 1000) })), later);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    const afterRotation = new Date(NOW.getTime() + 61 * 60 * 1000);
+    const err = await provider
+      .parseWebhook(BODY, headers(signWebhook(BODY, { kid, iat: Math.floor(afterRotation.getTime() / 1000) })), afterRotation)
+      .catch((e) => e);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(err).toBeInstanceOf(BankFeedError);
+    expect(err.message).toContain("expired");
+  });
+
+  it("doesn't keep keys Plaid doesn't know", async () => {
+    const { kid, provider, fetchImpl } = setup();
+    fetchImpl.mockImplementation(async () => new Response(JSON.stringify({ error_code: "INVALID_FIELD" }), { status: 400 }));
+    const jwt = signWebhook(BODY, { kid });
+    for (let i = 0; i < 2; i++) {
+      const err = await provider.parseWebhook(BODY, headers(jwt), NOW).catch((e) => e);
+      expect(err).toBeInstanceOf(BankFeedError);
+    }
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
   it("turns Plaid's webhooks into what Alfa does next", () => {
     expect(mapPlaidWebhook({ webhook_type: "ITEM", webhook_code: "ERROR", item_id: "i", error: { error_code: "ITEM_LOGIN_REQUIRED" } }).kind).toBe("reauth");
     expect(mapPlaidWebhook({ webhook_type: "ITEM", webhook_code: "ERROR", item_id: "i", error: { error_code: "INSTITUTION_DOWN" } }).kind).toBe("ignored");

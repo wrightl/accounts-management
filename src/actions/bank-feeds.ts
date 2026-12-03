@@ -13,6 +13,7 @@ import {
   syncCompanyBankFeedsNow,
   type LinkChoice,
 } from "@/lib/bank/feeds/connect";
+import { acceptBankRevision, keepAlfaVersion } from "@/lib/bank/feeds/changes";
 import { clearPossibleDuplicate } from "@/lib/bank/feeds/duplicates";
 import { syncBankConnection } from "@/lib/bank/feeds/sync";
 import { BankFeedError } from "@/lib/bank/feeds/types";
@@ -158,7 +159,7 @@ export async function linkBankFeedAccountsAction(connectionId: string, rawChoice
 /** Fetch new transactions for one connection now. */
 export async function syncBankFeedNowAction(
   connectionId: string,
-): Promise<{ ok: true; inserted: number; possibleDuplicates: number } | { ok: false; error: string }> {
+): Promise<{ ok: true; inserted: number; possibleDuplicates: number; changedForReview: number } | { ok: false; error: string }> {
   return mutateWide(
     "accounts:write",
     async ({ companyId, localUserId }) => {
@@ -175,7 +176,7 @@ export async function syncBankFeedNowAction(
 
 /** "Sync now" on Transactions: every connection the company has. */
 export async function syncAllBankFeedsNowAction(): Promise<
-  { ok: true; inserted: number; possibleDuplicates: number } | { ok: false; error: string }
+  { ok: true; inserted: number; possibleDuplicates: number; changedForReview: number } | { ok: false; error: string }
 > {
   return mutateWide(
     "accounts:write",
@@ -183,7 +184,12 @@ export async function syncAllBankFeedsNowAction(): Promise<
       try {
         const result = await syncCompanyBankFeedsNow({ companyId, userId: localUserId });
         if (result.errors.length && result.inserted === 0) return { ok: false as const, error: result.errors[0]! };
-        return { ok: true as const, inserted: result.inserted, possibleDuplicates: result.possibleDuplicates };
+        return {
+          ok: true as const,
+          inserted: result.inserted,
+          possibleDuplicates: result.possibleDuplicates,
+          changedForReview: result.changedForReview,
+        };
       } catch (err) {
         return failure(err);
       }
@@ -219,6 +225,33 @@ export async function notADuplicateAction(bankTransactionId: string): Promise<Ac
     {
       paths: ["/transactions"],
       audit: { action: "bank.not_duplicate", entityType: "bank_transaction", entityId: bankTransactionId },
+    },
+  );
+}
+
+/** Take the bank's changed version of a flagged feed row. */
+export async function takeBankVersionAction(bankTransactionId: string): Promise<ActionResult> {
+  return mutate(
+    "accounts:write",
+    async ({ companyId }) => acceptBankRevision(companyId, bankTransactionId),
+    {
+      paths: ["/transactions"],
+      audit: { action: "bank.feed_change_taken", entityType: "bank_transaction", entityId: bankTransactionId },
+    },
+  );
+}
+
+/** Keep Alfa's version of a feed row the bank changed, and stop flagging it. */
+export async function keepAlfaVersionAction(bankTransactionId: string): Promise<ActionResult> {
+  return mutate(
+    "accounts:write",
+    async ({ companyId }) => {
+      const done = await keepAlfaVersion(companyId, bankTransactionId);
+      return done ? { ok: true } : { ok: false, error: "Transaction not found" };
+    },
+    {
+      paths: ["/transactions"],
+      audit: { action: "bank.feed_change_kept", entityType: "bank_transaction", entityId: bankTransactionId },
     },
   );
 }

@@ -6,6 +6,7 @@ import { writeAudit } from "@/lib/audit";
 import { needsReseal, open, seal } from "@/lib/crypto/secret-box";
 import { ingestBankRows, type IngestBatch } from "@/lib/bank/ingest";
 import { getBankConnection } from "@/lib/bank/feeds/connections";
+import { applyFeedChanges } from "@/lib/bank/feeds/changes";
 import { flagPossibleDuplicates } from "@/lib/bank/feeds/duplicates";
 import { notifyBankFeedAttention } from "@/lib/bank/feeds/notify";
 import { logPlatformEvent } from "@/lib/platform-log";
@@ -35,6 +36,10 @@ export interface SyncCounts {
   skippedBeforeStart: number;
   skippedUnlinked: number;
   removed: number;
+  /** Rows the bank changed, updated to match. */
+  updated: number;
+  /** Rows the bank changed that were reconciled or locked, flagged for review. */
+  changedForReview: number;
 }
 
 export type SyncResult =
@@ -47,7 +52,9 @@ export type SyncResult =
   | { ok: false; runId: string | null; reason: "revoked" | "reauth" | "retry" | "gone" | "fatal"; message: string };
 
 interface Collected {
-  transactions: FeedTransaction[];
+  added: FeedTransaction[];
+  /** Changed since they were sent, in the order the bank sent the changes. */
+  modified: FeedTransaction[];
   removed: number;
   cursor: string;
 }
@@ -64,17 +71,19 @@ async function collectChanges(
 ): Promise<Collected> {
   for (let attempt = 0; ; attempt++) {
     try {
-      const transactions: FeedTransaction[] = [];
+      const added: FeedTransaction[] = [];
+      const modified: FeedTransaction[] = [];
       let removed = 0;
       let cursor = startCursor;
       for (;;) {
         const page = await provider.syncTransactions(credentials, cursor);
-        transactions.push(...page.added, ...page.modified);
+        added.push(...page.added);
+        modified.push(...page.modified);
         removed += page.removedIds.length;
         cursor = page.nextCursor;
         if (!page.hasMore) break;
       }
-      return { transactions, removed, cursor: cursor ?? "" };
+      return { added, modified, removed, cursor: cursor ?? "" };
     } catch (err) {
       if (err instanceof BankFeedError && err.kind === "restart" && attempt < MAX_RESTARTS) continue;
       throw err;
@@ -86,8 +95,10 @@ async function collectChanges(
  * Bring a connection's linked accounts up to date. Booked transactions are
  * imported through the same ingest as CSV uploads; pending ones wait until
  * they book. Rows before an account's feedStartDate and rows for accounts
- * nobody has linked are counted, not imported. Withdrawn transactions are
- * counted too but kept, since they may already be reconciled.
+ * nobody has linked are counted, not imported. Transactions the bank changed
+ * are updated unless reconciled or locked, then flagged instead (see
+ * applyFeedChanges). Withdrawn transactions are counted too but kept, since
+ * they may already be reconciled.
  *
  * Provider failures are recorded on the connection and the run and returned,
  * not thrown, so one bad connection doesn't stop a batch of syncs.
@@ -133,28 +144,49 @@ export async function syncBankConnection(input: {
       skippedBeforeStart: 0,
       skippedUnlinked: 0,
       removed: collected.removed,
+      updated: 0,
+      changedForReview: 0,
     };
+    /** Rows to import, and rows the bank changed, by Alfa bank account. */
     const batches = new Map<string, IngestBatch>();
-    for (const tx of collected.transactions) {
-      if (tx.pending) continue;
+    const changes = new Map<string, IngestBatch>();
+    const sort = (tx: FeedTransaction, into: Map<string, IngestBatch>) => {
+      if (tx.pending) return;
       counts.fetched++;
       const account = byExternalId.get(tx.externalAccountId);
       if (!account) {
         counts.skippedUnlinked++;
-        continue;
+        return;
       }
       if (account.feedStartDate && tx.row.bookedAt < account.feedStartDate) {
         counts.skippedBeforeStart++;
-        continue;
+        return;
       }
-      const batch = batches.get(account.id) ?? { accountId: account.id, rows: [] };
+      const batch = into.get(account.id) ?? { accountId: account.id, rows: [] };
       batch.rows.push(tx.row);
-      batches.set(account.id, batch);
+      into.set(account.id, batch);
+    };
+    for (const tx of collected.added) sort(tx, batches);
+    for (const tx of collected.modified) sort(tx, changes);
+
+    // Changes first, so a row sent as new and then changed in the same sync
+    // is imported once, as changed.
+    for (const change of changes.values()) {
+      const applied = await applyFeedChanges(companyId, change.accountId, change.rows);
+      counts.updated += applied.updated;
+      counts.changedForReview += applied.changedForReview;
+      counts.skipped += applied.unchanged;
+      if (applied.missing.length === 0) continue;
+      const batch = batches.get(change.accountId) ?? { accountId: change.accountId, rows: [] };
+      // The changed version replaces any earlier copy of the same row in this sync.
+      const missingIds = new Set(applied.missing.map((r) => r.externalId));
+      batch.rows = [...batch.rows.filter((r) => !missingIds.has(r.externalId)), ...applied.missing];
+      batches.set(change.accountId, batch);
     }
 
     const ingested = await ingestBankRows(companyId, [...batches.values()]);
     counts.inserted = ingested.inserted;
-    counts.skipped = ingested.skipped;
+    counts.skipped += ingested.skipped;
     counts.skippedNonGbp = ingested.skippedNonGbp;
     let possibleDuplicates = 0;
     for (const account of ingested.accounts) {

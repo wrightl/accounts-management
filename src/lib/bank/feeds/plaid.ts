@@ -317,13 +317,26 @@ export class PlaidProvider implements BankFeedProvider {
     await this.call("/item/remove", { access_token: accessToken });
   }
 
-  private async verificationKey(keyId: string): Promise<JsonWebKey & { expired_at?: number | null }> {
+  /**
+   * Plaid's key for `keyId`, kept for an hour so a rotation (which sets
+   * `expired_at`) is seen soon after. Unknown ids aren't kept, and the cache
+   * is capped, since whoever sends a webhook chooses the id.
+   */
+  private async verificationKey(keyId: string, now: Date): Promise<PlaidVerificationKey> {
     const cached = verificationKeys.get(keyId);
-    if (cached) return cached;
-    const res = await this.call<{ key: JsonWebKey & { expired_at?: number | null } }>("/webhook_verification_key/get", {
-      key_id: keyId,
-    });
-    verificationKeys.set(keyId, res.key);
+    if (cached && now.getTime() - cached.fetchedAt < VERIFICATION_KEY_TTL_MS && !cached.key.expired_at) {
+      return cached.key;
+    }
+    verificationKeys.delete(keyId);
+    const res = await this.call<{ key: PlaidVerificationKey }>("/webhook_verification_key/get", { key_id: keyId });
+    if (!res.key.expired_at) {
+      if (verificationKeys.size >= MAX_VERIFICATION_KEYS) {
+        // Maps keep insertion order, so this drops the oldest.
+        const oldest = verificationKeys.keys().next().value;
+        if (oldest !== undefined) verificationKeys.delete(oldest);
+      }
+      verificationKeys.set(keyId, { key: res.key, fetchedAt: now.getTime() });
+    }
     return res.key;
   }
 
@@ -351,7 +364,7 @@ export class PlaidProvider implements BankFeedProvider {
     }
     if (header.alg !== "ES256" || !header.kid) throw reject("unexpected algorithm");
 
-    const jwk = await this.verificationKey(header.kid);
+    const jwk = await this.verificationKey(header.kid, now);
     if (jwk.expired_at) throw reject("key has expired");
     const { expired_at: _expired, ...publicJwk } = jwk;
     const valid = verify(
@@ -380,8 +393,13 @@ export class PlaidProvider implements BankFeedProvider {
   }
 }
 
-/** Plaid's verification keys by id. Keys rotate rarely, so they're kept for the life of the process. */
-const verificationKeys = new Map<string, JsonWebKey & { expired_at?: number | null }>();
+type PlaidVerificationKey = JsonWebKey & { expired_at?: number | null };
+
+/** Plaid's current verification keys by id, with when each was fetched. */
+const verificationKeys = new Map<string, { key: PlaidVerificationKey; fetchedAt: number }>();
+const VERIFICATION_KEY_TTL_MS = 60 * 60 * 1000;
+/** Plaid has only a few live keys at once; this is plenty. */
+const MAX_VERIFICATION_KEYS = 20;
 
 /** Plaid's guidance: reject webhooks signed more than five minutes ago. */
 const WEBHOOK_MAX_AGE_S = 5 * 60;

@@ -354,7 +354,7 @@ export async function syncBankFeedNow(input: {
   userId: string;
   connectionId: string;
   provider?: BankFeedProvider;
-}): Promise<{ inserted: number; possibleDuplicates: number }> {
+}): Promise<{ inserted: number; possibleDuplicates: number; changedForReview: number }> {
   await requireAccess(input.companyId);
   const { connection } = await liveConnection(input.companyId, input.connectionId);
   if (connection.status === "reauth_required") {
@@ -381,7 +381,7 @@ export async function syncBankFeedNow(input: {
           : "Alfa couldn't update from your bank. Contact support if this keeps happening.",
     );
   }
-  return { inserted: result.inserted, possibleDuplicates: result.possibleDuplicates };
+  return { inserted: result.inserted, possibleDuplicates: result.possibleDuplicates, changedForReview: result.changedForReview };
 }
 
 /** "Sync now" on Transactions: every connection that can sync, each within its own limit. */
@@ -389,7 +389,7 @@ export async function syncCompanyBankFeedsNow(input: {
   companyId: string;
   userId: string;
   provider?: BankFeedProvider;
-}): Promise<{ inserted: number; possibleDuplicates: number; errors: string[] }> {
+}): Promise<{ inserted: number; possibleDuplicates: number; changedForReview: number; errors: string[] }> {
   await requireAccess(input.companyId);
   const live = await getDb()
     .select({ id: bankConnections.id })
@@ -401,12 +401,13 @@ export async function syncCompanyBankFeedsNow(input: {
         inArray(bankConnections.status, ["active", "error"]),
       ),
     );
-  const total = { inserted: 0, possibleDuplicates: 0, errors: [] as string[] };
+  const total = { inserted: 0, possibleDuplicates: 0, changedForReview: 0, errors: [] as string[] };
   for (const { id } of live) {
     try {
       const result = await syncBankFeedNow({ ...input, connectionId: id });
       total.inserted += result.inserted;
       total.possibleDuplicates += result.possibleDuplicates;
+      total.changedForReview += result.changedForReview;
     } catch (err) {
       if (!(err instanceof BankConnectionError)) throw err;
       total.errors.push(err.message);

@@ -855,6 +855,13 @@
       "when": 1796294247883,
       "tag": "0121_bank_feed_lifecycle",
       "breakpoints": true
+    },
+    {
+      "idx": 122,
+      "version": "7",
+      "when": 1796320231820,
+      "tag": "0122_bank_feed_changes",
+      "breakpoints": true
     }
   ]
 }

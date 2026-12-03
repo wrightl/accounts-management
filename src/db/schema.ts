@@ -1285,6 +1285,13 @@ export const bankSyncRuns = pgTable(
     removed: integer("removed").notNull().default(0),
     /** New rows flagged as looking like a CSV row already on the account. */
     possibleDuplicates: integer("possible_duplicates").notNull().default(0),
+    /** Rows the bank changed after sending them, updated to match. */
+    updated: integer("updated").notNull().default(0),
+    /**
+     * Rows the bank changed that were already reconciled or in a locked
+     * period, so were left as they were and flagged for review.
+     */
+    changedForReview: integer("changed_for_review").notNull().default(0),
     errorCode: text("error_code"),
     errorMessage: text("error_message"),
   },
@@ -1312,6 +1319,17 @@ export const bankSpendingCategories = pgTable(
     ),
   ],
 );
+
+/** What the bank changed a transaction to, kept beside the row for review. */
+export interface BankRevision {
+  bookedAt: string;
+  amountPence: number;
+  counterparty: string | null;
+  reference: string | null;
+  description: string | null;
+  /** When Alfa received the change (ISO timestamp). */
+  receivedAt: string;
+}
 
 export const bankTransactions = pgTable(
   "bank_transactions",
@@ -1352,6 +1370,12 @@ export const bankTransactions = pgTable(
       { onDelete: "set null" },
     ),
     raw: jsonb("raw"),
+    /**
+     * The bank's newer version of a feed row that was already reconciled or
+     * in a locked period, so wasn't changed. Shown for review; cleared when
+     * someone takes the bank's version or keeps Alfa's.
+     */
+    bankRevision: jsonb("bank_revision").$type<BankRevision>(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
