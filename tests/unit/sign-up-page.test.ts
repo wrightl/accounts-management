@@ -25,6 +25,7 @@ beforeEach(() => {
 describe("sign-up page", () => {
   it("shows the plain sign-up form for an invitation ticket", async () => {
     const page = (await SignUpPage({
+      params: Promise.resolve({}),
       searchParams: Promise.resolve({ __clerk_ticket: "tkt_1", plan: "pro" }),
     })) as Frame;
 
@@ -34,7 +35,7 @@ describe("sign-up page", () => {
   });
 
   it("shows the plan picker without a ticket", async () => {
-    const page = (await SignUpPage({ searchParams: Promise.resolve({}) })) as Frame;
+    const page = (await SignUpPage({ params: Promise.resolve({}), searchParams: Promise.resolve({}) })) as Frame;
 
     expect(page.props.children.type).toBe(SignUpWithPlan);
     expect(getStripeCatalog).toHaveBeenCalled();

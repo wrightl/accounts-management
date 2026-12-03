@@ -7,8 +7,10 @@ import { DEMO_INTENT_COOKIE } from "@/lib/demo/intent";
 import { parseSignupPlanQuery } from "@/lib/signup-plan";
 
 export default async function SignUpPage({
+  params: routeParams,
   searchParams,
 }: {
+  params: Promise<{ "sign-up"?: string[] }>;
   searchParams: Promise<{ plan?: string; __clerk_ticket?: string; demo?: string }>;
 }) {
   const params = await searchParams;
@@ -21,10 +23,12 @@ export default async function SignUpPage({
     );
   }
   // Exploring the demo comes before choosing a plan: straight back to the demo picker.
-  // Clerk's later steps (email code, Google callback) render here with neither `?demo`
-  // nor `?plan`, so the cookie set on the first step keeps them off the plan picker too.
-  // An explicit `?plan` wins: someone who left the demo for a pricing link gets that plan.
-  const demoLaterStep = params.plan === undefined && (await cookies()).get(DEMO_INTENT_COOKIE);
+  // Clerk's later steps (/sign-up/verify-email-address, /sign-up/sso-callback, ...) lose
+  // `?demo`, so the cookie set on the first step keeps them off the plan picker too.
+  // Only those steps: plain /sign-up, from a pricing link or the home page, is a fresh
+  // start, so an abandoned demo sign-up doesn't hide the plan picker.
+  const clerkLaterStep = ((await routeParams)["sign-up"]?.length ?? 0) > 0;
+  const demoLaterStep = clerkLaterStep && (await cookies()).get(DEMO_INTENT_COOKIE);
   if (params.demo !== undefined || demoLaterStep) {
     return (
       <AuthFrame>
