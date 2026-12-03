@@ -2,6 +2,7 @@
 
 import { cookies } from "next/headers";
 import type { ActionResult } from "@/actions/result";
+import { DEMO_INTENT_COOKIE } from "@/lib/demo/intent";
 import {
   SIGNUP_PLAN_COOKIE,
   SIGNUP_PLAN_COOKIE_MAX_AGE,
@@ -26,6 +27,9 @@ export async function saveSignupPlanChoice(
   }
 
   await writeSignupPlanCookie(parsed.data);
+  // Choosing a plan means setting up their own business: forget an earlier,
+  // abandoned demo sign-up, or onboarding would send them to the demo picker.
+  (await cookies()).delete(DEMO_INTENT_COOKIE);
   return { ok: true, id: parsed.data.plan };
 }
 
