@@ -84,6 +84,8 @@ export async function handleBankFeedWebhook(input: {
         .update(bankConnections)
         .set({ status: "active", lastErrorCode: null, lastErrorMessage: null, consecutiveFailures: 0, nextSyncAfter: null })
         .where(where);
+      // The connection is healthy again whatever the plan; only sync if it includes feeds.
+      if (!(await getEntitlements(companyId)).liveBankFeed) return { action: "updated", connectionId: connection.id };
       return { action: "sync", connectionId: connection.id };
     }
   }

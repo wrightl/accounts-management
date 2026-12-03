@@ -308,6 +308,17 @@ describe("webhooks", () => {
     });
     expect(await conn(c.id)).toMatchObject({ status: "active", lastErrorCode: null });
   });
+
+  it("records a repair without syncing when the plan no longer includes feeds", async () => {
+    const c = await connection("item_downgraded");
+    await handleBankFeedWebhook({ companyId, provider, event: event("reauth", "item_downgraded") });
+    entitled.set(companyId, false);
+    expect(await handleBankFeedWebhook({ companyId, provider, event: event("repaired", "item_downgraded") })).toEqual({
+      action: "updated",
+      connectionId: c.id,
+    });
+    expect(await conn(c.id)).toMatchObject({ status: "active", lastErrorCode: null });
+  });
 });
 
 describe("sync now", () => {
