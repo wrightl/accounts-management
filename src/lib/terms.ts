@@ -5,6 +5,9 @@ import { LEGAL_TERMS_VERSION } from "@/lib/legal";
 /** Where the terms gate sends people once they have agreed, unless told otherwise. */
 export const DEFAULT_TERMS_NEXT = "/onboarding";
 
+/** Audit action written each time someone agrees, so earlier agreements are kept after a version bump. */
+export const TERMS_ACCEPTED_ACTION = "terms.accepted";
+
 export const TERMS_NOT_TICKED_ERROR =
   "Tick the box to agree to the Terms of Service and Privacy Notice before you continue.";
 

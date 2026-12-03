@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDatabase } from "@/db/pglite";
 import { setTestDb, type Database } from "@/db";
-import { users } from "@/db/schema";
+import { auditLog, users } from "@/db/schema";
 import { LEGAL_TERMS_VERSION } from "@/lib/legal";
 
 vi.mock("server-only", () => ({}));
@@ -64,6 +64,7 @@ describe("acceptTerms", () => {
     const row = await newbie();
     expect(row.termsAcceptedVersion).toBeNull();
     expect(row.termsAcceptedAt).toBeNull();
+    expect(await db.select().from(auditLog)).toHaveLength(0);
   });
 
   it("records the version and time, then carries on to a safe next page", async () => {
@@ -74,6 +75,16 @@ describe("acceptTerms", () => {
     const row = await newbie();
     expect(row.termsAcceptedVersion).toBe(LEGAL_TERMS_VERSION);
     expect(row.termsAcceptedAt).toBeInstanceOf(Date);
+    const audits = await db.select().from(auditLog).where(eq(auditLog.action, "terms.accepted"));
+    expect(audits).toEqual([
+      expect.objectContaining({
+        companyId: null,
+        actorUserId: row.id,
+        entityType: "user",
+        entityId: row.id,
+        meta: { version: LEGAL_TERMS_VERSION },
+      }),
+    ]);
   });
 });
 
