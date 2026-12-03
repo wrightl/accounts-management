@@ -834,6 +834,13 @@
       "when": 1796246873362,
       "tag": "0118_demo_copy_ready",
       "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "7",
+      "when": 1796323703694,
+      "tag": "0119_users_terms_acceptance",
+      "breakpoints": true
     }
   ]
 }

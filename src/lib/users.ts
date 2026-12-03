@@ -4,6 +4,7 @@ import { getDb } from "@/db";
 import { companies, companyMemberships, users } from "@/db/schema";
 import { DEFAULT_ROLE, isRole, isTenantRole, PLATFORM_ADMIN_ROLE, type Role, type TenantRole } from "@/lib/roles";
 import { isPlatformAdminEmail, resolvePlatformAdmin } from "@/lib/bootstrap";
+import { LEGAL_TERMS_VERSION } from "@/lib/legal";
 import { type ListPaging, type Paged, fetchPage } from "@/lib/list-paging";
 
 export class PlatformAdminCompanyError extends Error {
@@ -22,6 +23,8 @@ export interface LocalUser {
   companyId: string | null;
   expenseInboundSlug: string | null;
   uiPrefs: Record<string, unknown>;
+  termsAcceptedVersion: string | null;
+  termsAcceptedAt: Date | null;
 }
 
 export interface Identity {
@@ -51,6 +54,8 @@ function mapUserRow(row: typeof users.$inferSelect): LocalUser {
     companyId: row.companyId ?? null,
     expenseInboundSlug: row.expenseInboundSlug ?? null,
     uiPrefs: (row.uiPrefs as Record<string, unknown> | null) ?? {},
+    termsAcceptedVersion: row.termsAcceptedVersion ?? null,
+    termsAcceptedAt: row.termsAcceptedAt ?? null,
   };
 }
 
@@ -94,6 +99,15 @@ export async function findLocalUser(clerkUserId: string): Promise<LocalUser | nu
   const row = existing[0];
   if (!row) return null;
   return mapUserRow(row);
+}
+
+/** Record that the signed-in person agreed to the current Terms and Privacy Notice. */
+export async function recordTermsAcceptance(clerkUserId: string): Promise<void> {
+  const db = getDb();
+  await db
+    .update(users)
+    .set({ termsAcceptedVersion: LEGAL_TERMS_VERSION, termsAcceptedAt: new Date() })
+    .where(eq(users.clerkUserId, clerkUserId));
 }
 
 /** Look up the local users row without inserting. Safe on read paths. */
@@ -273,6 +287,8 @@ function companyUsersQuery(companyId: string) {
       companyId: companyMemberships.companyId,
       expenseInboundSlug: users.expenseInboundSlug,
       uiPrefs: users.uiPrefs,
+      termsAcceptedVersion: users.termsAcceptedVersion,
+      termsAcceptedAt: users.termsAcceptedAt,
     })
     .from(companyMemberships)
     .innerJoin(users, eq(users.id, companyMemberships.userId))
@@ -290,6 +306,8 @@ function toLocalUser(row: Awaited<ReturnType<typeof companyUsersQuery>>[number])
     companyId: row.companyId,
     expenseInboundSlug: row.expenseInboundSlug ?? null,
     uiPrefs: (row.uiPrefs as Record<string, unknown> | null) ?? {},
+    termsAcceptedVersion: row.termsAcceptedVersion ?? null,
+    termsAcceptedAt: row.termsAcceptedAt ?? null,
   };
 }
 

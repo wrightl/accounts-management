@@ -7,7 +7,8 @@ import { DemoPicker } from "@/components/demo/demo-picker";
 import { hasDatabaseClient } from "@/db";
 import { DEMO_COPY_DAYS, findDemoCopy, hasRealCompany } from "@/lib/demo/copy";
 import { isPlatformAdmin } from "@/lib/platform";
-import { ensureLocalUser } from "@/lib/users";
+import { ensureLocalUser, findLocalUser } from "@/lib/users";
+import { requireCurrentTerms } from "@/lib/terms";
 
 export const dynamic = "force-dynamic";
 /** Building a demo writes three years of books and their receipts. */
@@ -26,6 +27,7 @@ export default async function DemoPage() {
   let ownCompany = false;
   if (hasDatabaseClient()) {
     const localUserId = await ensureLocalUser(user);
+    requireCurrentTerms(user, await findLocalUser(user.userId), "/demo");
     const [ltd, soleTrader, real] = await Promise.all([
       findDemoCopy(localUserId, "ltd"),
       findDemoCopy(localUserId, "sole_trader"),

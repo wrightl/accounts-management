@@ -11,6 +11,7 @@ import { storeCompanyLogo } from "@/lib/company-logo";
 import { uniquifyCompanySlug } from "@/lib/expenses/inbound-mailbox";
 import { isPlatformAdmin } from "@/lib/platform";
 import { ensureLocalUser, assignUserCompany, findLocalUser } from "@/lib/users";
+import { TERMS_NOT_ACCEPTED_ERROR, hasAcceptedCurrentTerms } from "@/lib/terms";
 import {
   onboardingRawFromFormData,
   parseOnboardingInput,
@@ -65,6 +66,10 @@ export async function completeOnboarding(
   // A demo copy doesn't count: its owner still sets up their own business.
   if (session.companyId && (await hasRealCompany(localUserId))) {
     redirect("/dashboard");
+  }
+  // The page sends them to /accept-terms first; this stops the action being called around it.
+  if (!hasAcceptedCurrentTerms(local)) {
+    return { ok: false, error: TERMS_NOT_ACCEPTED_ERROR };
   }
 
   const planChoice = await readSignupPlanChoice();

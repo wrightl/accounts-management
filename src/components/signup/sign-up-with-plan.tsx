@@ -23,15 +23,15 @@ export function ClerkSignUp({
       </p>
       <SignUp forceRedirectUrl={forceRedirectUrl} />
       <p className="mt-4 text-center text-xs text-white/70">
-        By creating an account you agree to our{" "}
+        You&apos;ll be asked to agree to our{" "}
         <Link href="/terms" className="underline hover:text-white">
           Terms of Service
         </Link>{" "}
         and{" "}
         <Link href="/privacy" className="underline hover:text-white">
           Privacy Notice
-        </Link>
-        .
+        </Link>{" "}
+        before you start.
       </p>
     </div>
   );

@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { isPlatformAdmin } from "@/lib/platform";
 import { ensureLocalUser, findLocalUser } from "@/lib/users";
+import { requireCurrentTerms } from "@/lib/terms";
 import { hasDatabaseClient } from "@/db";
 import { OnboardingForm } from "@/components/onboarding/onboarding-form";
 import { Logo } from "@/components/brand/logo";
@@ -18,9 +19,11 @@ import {
 
 export default async function OnboardingPage() {
   let user = await requireUser();
+  let terms: Awaited<ReturnType<typeof findLocalUser>> = null;
   if (hasDatabaseClient()) {
     await ensureLocalUser(user);
     const local = await findLocalUser(user.userId);
+    terms = local;
     if (local) {
       user = {
         ...user,
@@ -34,6 +37,9 @@ export default async function OnboardingPage() {
 
   if (isPlatformAdmin(user)) {
     redirect("/platform");
+  }
+  if (hasDatabaseClient()) {
+    requireCurrentTerms(user, terms, "/onboarding");
   }
   // Someone exploring only a demo copy still sets up their own business here.
   if (user.companyId && (!user.localUserId || (await hasRealCompany(user.localUserId)))) {

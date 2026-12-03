@@ -452,6 +452,10 @@ export const users = pgTable(
       .$type<Record<string, unknown>>()
       .notNull()
       .default(sql`'{}'::jsonb`),
+    /** `LEGAL_TERMS_VERSION` the person last agreed to on /accept-terms. Null until they do. */
+    termsAcceptedVersion: text("terms_accepted_version"),
+    /** When they agreed to `termsAcceptedVersion`. */
+    termsAcceptedAt: timestamp("terms_accepted_at", { withTimezone: true }),
     /** Set when an admin invites this user; used for invite-accepted notifications. */
     invitedByUserId: uuid("invited_by_user_id").references((): AnyPgColumn => users.id, {
       onDelete: "set null",

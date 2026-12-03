@@ -10,7 +10,8 @@ import { DEMO_COPY_CREATED_ACTION, createDemoCopy, openDemoCopy } from "@/lib/de
 import { isPlatformAdmin } from "@/lib/platform";
 import { DEMO_INTENT_COOKIE } from "@/lib/demo/intent";
 import { NotDemoCompanyError, resetDemoCompany } from "@/lib/demo/reset";
-import { ensureLocalUser } from "@/lib/users";
+import { ensureLocalUser, findLocalUser } from "@/lib/users";
+import { TERMS_NOT_ACCEPTED_ERROR, hasAcceptedCurrentTerms } from "@/lib/terms";
 import { setOwnName } from "@/lib/users/own-name";
 import { parseProfileUpdateInput } from "@/lib/users/schema";
 import { hitRateLimit } from "@/lib/rate-limit";
@@ -74,6 +75,10 @@ export async function startDemoCopy(story: string, name?: string): Promise<Actio
     return { ok: false, error: "Enter your name.", fieldErrors: { name: "Enter your name." } };
   }
   const localUserId = await ensureLocalUser(authz.user);
+  // The demo page sends them to /accept-terms first; this stops the action being called around it.
+  if (!hasAcceptedCurrentTerms(await findLocalUser(authz.user.userId))) {
+    return { ok: false, error: TERMS_NOT_ACCEPTED_ERROR };
+  }
   if (givenName) {
     const saved = await setOwnName(localUserId, givenName);
     if (!saved.ok) return saved;
