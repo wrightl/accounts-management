@@ -373,6 +373,58 @@ describe("syncBankConnection", () => {
     expect(await txFor(theirs!.id)).toHaveLength(0);
   });
 
+  it("fetches nothing until an account is linked, then brings its whole history", async () => {
+    const connection = await connect();
+    provider.pages.set("", { added: [tx("t1", "acc_current", "2026-11-03", -100)], modified: [], removedIds: [], nextCursor: "c1", hasMore: false });
+
+    expect(await syncBankConnection({ companyId, connectionId: connection.id, trigger: "webhook", provider })).toMatchObject({
+      ok: true,
+      fetched: 0,
+    });
+    expect(provider.calls).toHaveLength(0);
+    expect((await getBankConnection(companyId, connection.id))!.syncCursor).toBeNull();
+
+    const account = await linkFeedAccount({
+      companyId,
+      connectionId: connection.id,
+      account: DETAILS.accounts[0]!,
+      target: { create: { provider: "starling" } },
+      feedStartDate: null,
+      actorUserId: userId,
+    });
+    await syncBankConnection({ companyId, connectionId: connection.id, trigger: "initial", provider });
+    expect((await txFor(account.id)).map((t) => t.externalId)).toEqual(["t1"]);
+  });
+
+  it("starts again from the beginning when another account is linked, even mid-sync", async () => {
+    const { connection } = await connectAndLinkCurrent();
+    provider.pages.set("", { added: [tx("s1", "acc_savings", "2026-11-03", 500)], modified: [], removedIds: [], nextCursor: "c1", hasMore: false });
+    await syncBankConnection({ companyId, connectionId: connection.id, trigger: "initial", provider });
+    expect((await getBankConnection(companyId, connection.id))!.syncCursor).toBe("c1");
+
+    // Someone links the savings account while a sync is fetching.
+    const fetch = provider.syncTransactions.bind(provider);
+    provider.syncTransactions = async (credentials, cursor) => {
+      const page = await fetch(credentials, cursor);
+      await linkFeedAccount({
+        companyId,
+        connectionId: connection.id,
+        account: DETAILS.accounts[1]!,
+        target: { create: { provider: "starling" } },
+        feedStartDate: null,
+        actorUserId: userId,
+      });
+      provider.syncTransactions = fetch;
+      return page;
+    };
+    await syncBankConnection({ companyId, connectionId: connection.id, trigger: "scheduled", provider });
+    expect((await getBankConnection(companyId, connection.id))!.syncCursor).toBeNull();
+
+    await syncBankConnection({ companyId, connectionId: connection.id, trigger: "scheduled", provider });
+    const [savings] = await db.select().from(bankAccounts).where(eq(bankAccounts.externalAccountId, "acc_savings"));
+    expect((await txFor(savings!.id)).map((t) => t.externalId)).toEqual(["s1"]);
+  });
+
   describe("transactions the bank changes", () => {
     async function syncChange(change: FeedTransaction) {
       const { connection, account } = await connectAndLinkCurrent();
@@ -447,6 +499,30 @@ describe("syncBankConnection", () => {
         inserted: 1,
       });
       expect((await txFor(account.id)).map((t) => t.amountPence)).toEqual([-150]);
+    });
+
+    it("flags a row the bank withdrew, and removes it only when someone says so", async () => {
+      const { connection, account } = await connectAndLinkCurrent();
+      provider.pages.set("", { added: [tx("t1", "acc_current", "2026-11-03", -100)], modified: [], removedIds: [], nextCursor: "c1", hasMore: false });
+      provider.pages.set("c1", { added: [], modified: [], removedIds: ["t1", "never_had"], nextCursor: "c2", hasMore: false });
+      await syncBankConnection({ companyId, connectionId: connection.id, trigger: "initial", provider });
+      const [row] = await txFor(account.id);
+
+      expect(await syncBankConnection({ companyId, connectionId: connection.id, trigger: "scheduled", provider })).toMatchObject({
+        ok: true,
+        removed: 2,
+        changedForReview: 1,
+      });
+      expect((await txFor(account.id))[0]!.bankRevision).toMatchObject({ withdrawn: true });
+
+      await db.insert(reconciliationMatches).values({ bankTransactionId: row!.id, matchType: "other_income", confirmed: true });
+      expect(await acceptBankRevision(companyId, row!.id)).toMatchObject({ ok: false });
+      expect(await acceptBankRevision(otherCompanyId, row!.id)).toEqual({ ok: false, error: "Transaction not found" });
+      expect(await txFor(account.id)).toHaveLength(1);
+
+      await db.delete(reconciliationMatches).where(eq(reconciliationMatches.bankTransactionId, row!.id));
+      expect(await acceptBankRevision(companyId, row!.id)).toEqual({ ok: true });
+      expect(await txFor(account.id)).toHaveLength(0);
     });
 
     it("imports a change to a row Alfa never had", async () => {

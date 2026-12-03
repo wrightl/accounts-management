@@ -1,12 +1,12 @@
 import "server-only";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { getDb } from "@/db";
 import { bankAccounts, bankConnections, bankSyncRuns } from "@/db/schema";
 import { writeAudit } from "@/lib/audit";
 import { needsReseal, open, seal } from "@/lib/crypto/secret-box";
 import { ingestBankRows, type IngestBatch } from "@/lib/bank/ingest";
 import { getBankConnection } from "@/lib/bank/feeds/connections";
-import { applyFeedChanges } from "@/lib/bank/feeds/changes";
+import { applyFeedChanges, flagWithdrawn } from "@/lib/bank/feeds/changes";
 import { flagPossibleDuplicates } from "@/lib/bank/feeds/duplicates";
 import { notifyBankFeedAttention } from "@/lib/bank/feeds/notify";
 import { logPlatformEvent } from "@/lib/platform-log";
@@ -55,7 +55,8 @@ interface Collected {
   added: FeedTransaction[];
   /** Changed since they were sent, in the order the bank sent the changes. */
   modified: FeedTransaction[];
-  removed: number;
+  /** Provider ids of transactions the bank withdrew. */
+  removedIds: string[];
   cursor: string;
 }
 
@@ -73,17 +74,17 @@ async function collectChanges(
     try {
       const added: FeedTransaction[] = [];
       const modified: FeedTransaction[] = [];
-      let removed = 0;
+      const removedIds: string[] = [];
       let cursor = startCursor;
       for (;;) {
         const page = await provider.syncTransactions(credentials, cursor);
         added.push(...page.added);
         modified.push(...page.modified);
-        removed += page.removedIds.length;
+        removedIds.push(...page.removedIds);
         cursor = page.nextCursor;
         if (!page.hasMore) break;
       }
-      return { added, modified, removed, cursor: cursor ?? "" };
+      return { added, modified, removedIds, cursor: cursor ?? "" };
     } catch (err) {
       if (err instanceof BankFeedError && err.kind === "restart" && attempt < MAX_RESTARTS) continue;
       throw err;
@@ -97,8 +98,9 @@ async function collectChanges(
  * they book. Rows before an account's feedStartDate and rows for accounts
  * nobody has linked are counted, not imported. Transactions the bank changed
  * are updated unless reconciled or locked, then flagged instead (see
- * applyFeedChanges). Withdrawn transactions are counted too but kept, since
- * they may already be reconciled.
+ * applyFeedChanges). Withdrawn transactions are kept and flagged for review,
+ * since they may already be reconciled. With no accounts linked yet, nothing
+ * is fetched.
  *
  * Provider failures are recorded on the connection and the run and returned,
  * not thrown, so one bad connection doesn't stop a batch of syncs.
@@ -127,14 +129,32 @@ export async function syncBankConnection(input: {
   const runWhere = and(eq(bankSyncRuns.id, runId), eq(bankSyncRuns.companyId, companyId));
 
   try {
-    const credentials = open(connection.credentialsSealed);
-    const collected = await collectChanges(input.provider, credentials, connection.syncCursor);
-
     const accounts = await db
       .select({ id: bankAccounts.id, externalAccountId: bankAccounts.externalAccountId, feedStartDate: bankAccounts.feedStartDate })
       .from(bankAccounts)
       .where(and(eq(bankAccounts.connectionId, connection.id), eq(bankAccounts.companyId, companyId)));
+    if (accounts.length === 0) {
+      // Nothing linked yet, for example while someone is still choosing
+      // accounts. Fetching now would move the cursor past history nobody
+      // could import, so leave everything for the first sync after linking.
+      const none: SyncCounts = {
+        fetched: 0,
+        inserted: 0,
+        skipped: 0,
+        skippedNonGbp: 0,
+        skippedBeforeStart: 0,
+        skippedUnlinked: 0,
+        removed: 0,
+        updated: 0,
+        changedForReview: 0,
+      };
+      await db.update(bankSyncRuns).set({ finishedAt: new Date() }).where(runWhere);
+      return { ok: true, runId, ...none, possibleDuplicates: 0 };
+    }
     const byExternalId = new Map(accounts.map((a) => [a.externalAccountId, a]));
+
+    const credentials = open(connection.credentialsSealed);
+    const collected = await collectChanges(input.provider, credentials, connection.syncCursor);
 
     const counts: SyncCounts = {
       fetched: 0,
@@ -143,7 +163,7 @@ export async function syncBankConnection(input: {
       skippedNonGbp: 0,
       skippedBeforeStart: 0,
       skippedUnlinked: 0,
-      removed: collected.removed,
+      removed: collected.removedIds.length,
       updated: 0,
       changedForReview: 0,
     };
@@ -184,6 +204,12 @@ export async function syncBankConnection(input: {
       batches.set(change.accountId, batch);
     }
 
+    counts.changedForReview += await flagWithdrawn(
+      companyId,
+      accounts.map((a) => a.id),
+      collected.removedIds,
+    );
+
     const ingested = await ingestBankRows(companyId, [...batches.values()]);
     counts.inserted = ingested.inserted;
     counts.skipped += ingested.skipped;
@@ -195,10 +221,22 @@ export async function syncBankConnection(input: {
 
     // The cursor moves only once every row is in, so a failure above means
     // the next sync fetches the same changes again (dedupe makes that safe).
+    // It also moves only if nobody reset it meanwhile: linking an account
+    // starts the feed again from the beginning, and that must win.
+    await db
+      .update(bankConnections)
+      .set({ syncCursor: collected.cursor })
+      .where(
+        and(
+          connectionWhere,
+          connection.syncCursor === null
+            ? isNull(bankConnections.syncCursor)
+            : eq(bankConnections.syncCursor, connection.syncCursor),
+        ),
+      );
     await db
       .update(bankConnections)
       .set({
-        syncCursor: collected.cursor,
         lastSyncedAt: new Date(),
         status: "active",
         lastErrorCode: null,

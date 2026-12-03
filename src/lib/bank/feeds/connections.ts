@@ -162,6 +162,14 @@ export async function linkFeedAccount(input: {
   }
   if (!linked) throw new BankConnectionError("Bank account not found");
 
+  // Start the feed again from the beginning, so the next sync brings this
+  // account's history even if earlier syncs passed it by while it was
+  // unlinked. Rows already imported are skipped by dedupe.
+  await db
+    .update(bankConnections)
+    .set({ syncCursor: null })
+    .where(and(eq(bankConnections.id, connection.id), eq(bankConnections.companyId, input.companyId)));
+
   await writeAudit({
     companyId: input.companyId,
     actorUserId: input.actorUserId,

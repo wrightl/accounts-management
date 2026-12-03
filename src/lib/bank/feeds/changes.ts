@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { bankTransactions, reconciliationMatches, type BankRevision } from "@/db/schema";
 import { isDateLocked } from "@/lib/period-lock";
@@ -124,8 +124,36 @@ export async function applyFeedChanges(
 }
 
 /**
- * Take the bank's version of a flagged row. Refused while the row is
- * reconciled or either date is in the locked period.
+ * Flag rows the bank withdrew, among the given Alfa accounts. They're never
+ * removed here: a withdrawn row may be reconciled or already in the
+ * accounts, so someone decides. Returns how many rows were flagged.
+ */
+export async function flagWithdrawn(
+  companyId: string,
+  bankAccountIds: string[],
+  externalIds: string[],
+  now: Date = new Date(),
+): Promise<number> {
+  if (bankAccountIds.length === 0 || externalIds.length === 0) return 0;
+  const revision: BankRevision = { withdrawn: true, receivedAt: now.toISOString() };
+  const flagged = await getDb()
+    .update(bankTransactions)
+    .set({ bankRevision: revision })
+    .where(
+      and(
+        inArray(bankTransactions.bankAccountId, bankAccountIds),
+        inArray(bankTransactions.externalId, externalIds),
+        bankTransactionOfCompany(bankTransactions.id, companyId),
+      ),
+    )
+    .returning({ id: bankTransactions.id });
+  return flagged.length;
+}
+
+/**
+ * Take the bank's version of a flagged row: its new values, or for a row the
+ * bank withdrew, removing it. Refused while the row is reconciled or a date
+ * it touches is in the locked period.
  */
 export async function acceptBankRevision(
   companyId: string,
@@ -143,8 +171,19 @@ export async function acceptBankRevision(
   if (!revision) return { ok: true };
 
   const lockedThrough = await getBooksLockedThrough(companyId);
-  if (isDateLocked(row.bookedAt, lockedThrough) || isDateLocked(revision.bookedAt, lockedThrough)) {
+  const newDate = revision.withdrawn ? null : revision.bookedAt;
+  if (isDateLocked(row.bookedAt, lockedThrough) || isDateLocked(newDate, lockedThrough)) {
     return { ok: false, error: "This is in the locked period. Move the lock date first, or keep Alfa's version." };
+  }
+  if (revision.withdrawn) {
+    const removed = await db
+      .delete(bankTransactions)
+      .where(and(scope, sql`not ${confirmedMatch}`))
+      .returning({ id: bankTransactions.id });
+    if (removed.length === 0) {
+      return { ok: false, error: "This is reconciled. Undo the match first, then remove it." };
+    }
+    return { ok: true };
   }
   const updated = await db
     .update(bankTransactions)

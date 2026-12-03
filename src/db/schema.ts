@@ -1281,7 +1281,7 @@ export const bankSyncRuns = pgTable(
     skippedBeforeStart: integer("skipped_before_start").notNull().default(0),
     /** For accounts at the bank that aren't linked to an Alfa bank account. */
     skippedUnlinked: integer("skipped_unlinked").notNull().default(0),
-    /** Transactions the provider withdrew; kept in Alfa and only counted. */
+    /** Transactions the provider withdrew. Rows Alfa has are kept and flagged for review. */
     removed: integer("removed").notNull().default(0),
     /** New rows flagged as looking like a CSV row already on the account. */
     possibleDuplicates: integer("possible_duplicates").notNull().default(0),
@@ -1289,7 +1289,7 @@ export const bankSyncRuns = pgTable(
     updated: integer("updated").notNull().default(0),
     /**
      * Rows the bank changed that were already reconciled or in a locked
-     * period, so were left as they were and flagged for review.
+     * period, and rows it withdrew: left as they were and flagged for review.
      */
     changedForReview: integer("changed_for_review").notNull().default(0),
     errorCode: text("error_code"),
@@ -1320,16 +1320,22 @@ export const bankSpendingCategories = pgTable(
   ],
 );
 
-/** What the bank changed a transaction to, kept beside the row for review. */
-export interface BankRevision {
-  bookedAt: string;
-  amountPence: number;
-  counterparty: string | null;
-  reference: string | null;
-  description: string | null;
-  /** When Alfa received the change (ISO timestamp). */
-  receivedAt: string;
-}
+/**
+ * What the bank did to a transaction after sending it, kept beside the row
+ * for review: changed it (with its new values) or withdrew it.
+ */
+export type BankRevision =
+  | {
+      withdrawn?: false;
+      bookedAt: string;
+      amountPence: number;
+      counterparty: string | null;
+      reference: string | null;
+      description: string | null;
+      /** When Alfa received the change (ISO timestamp). */
+      receivedAt: string;
+    }
+  | { withdrawn: true; receivedAt: string };
 
 export const bankTransactions = pgTable(
   "bank_transactions",
@@ -1372,8 +1378,9 @@ export const bankTransactions = pgTable(
     raw: jsonb("raw"),
     /**
      * The bank's newer version of a feed row that was already reconciled or
-     * in a locked period, so wasn't changed. Shown for review; cleared when
-     * someone takes the bank's version or keeps Alfa's.
+     * in a locked period, so wasn't changed, or a note that the bank withdrew
+     * the row. Shown for review; cleared when someone takes the bank's
+     * version (removing a withdrawn row) or keeps Alfa's.
      */
     bankRevision: jsonb("bank_revision").$type<BankRevision>(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),

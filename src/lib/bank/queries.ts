@@ -52,10 +52,18 @@ import { formatGBP } from '@/lib/money';
 import { formatIsoDateUk } from '@/lib/dates';
 import type { BankRevision } from '@/db/schema';
 
-/** "£1.25 on 4 Nov 2026 to Adobe", for a row the bank changed. */
-function describeBankRevision(revision: BankRevision): string {
+/** What the bank did to a flagged row, for the badge on Transactions. */
+function describeBankRevision(revision: BankRevision): BankChange {
+    if (revision.withdrawn) return { label: 'Bank withdrew this transaction', withdrawn: true };
     const who = revision.counterparty ?? revision.description;
-    return `${formatGBP(revision.amountPence)} on ${formatIsoDateUk(revision.bookedAt)}${who ? `, ${who}` : ''}`;
+    const to = `${formatGBP(revision.amountPence)} on ${formatIsoDateUk(revision.bookedAt)}${who ? `, ${who}` : ''}`;
+    return { label: `Bank changed this to ${to}`, withdrawn: false };
+}
+
+/** A feed row the bank changed or withdrew, waiting for review; see applyFeedChanges. */
+export interface BankChange {
+    label: string;
+    withdrawn: boolean;
 }
 import { labelsForBankTransactions, type RowLabel } from '@/lib/labels/queries';
 import { payReimbursementRun } from '@/lib/reimbursements/pay';
@@ -253,11 +261,8 @@ export type BankTransactionListItem = {
     noteSharedWithAccountant: boolean;
     /** A bank feed row that looks like a CSV row already imported; see flagPossibleDuplicates. */
     possibleDuplicate: boolean;
-    /**
-     * What the bank changed a reconciled or locked feed row to, in words,
-     * waiting for review; see applyFeedChanges.
-     */
-    bankChange: string | null;
+    /** A reconciled or locked feed row the bank changed, or any it withdrew. */
+    bankChange: BankChange | null;
     labels: RowLabel[];
     amountFormatted: string;
     matchId: string | null;
