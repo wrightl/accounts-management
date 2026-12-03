@@ -230,3 +230,36 @@ export async function revokeBankConnection(input: {
     entityId: connection.id,
   });
 }
+
+/**
+ * Withdraw every live connection at the provider before a company's data is
+ * deleted (company deletion, demo resets), so no consent outlives the
+ * company. Best effort: a failure is logged and never blocks the deletion.
+ */
+export async function revokeAllBankConnections(companyId: string, provider?: BankFeedProvider): Promise<number> {
+  const live = await getDb()
+    .select({ id: bankConnections.id })
+    .from(bankConnections)
+    .where(and(eq(bankConnections.companyId, companyId), isNull(bankConnections.revokedAt)));
+  if (live.length === 0) return 0;
+
+  let revoked = 0;
+  try {
+    const { bankFeedProvider } = await import("@/lib/bank/feeds/config");
+    const client = provider ?? bankFeedProvider();
+    for (const { id } of live) {
+      await revokeBankConnection({ companyId, connectionId: id, actorUserId: null, provider: client });
+      revoked++;
+    }
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        level: "error",
+        msg: "bank_feed_revoke_all_failed",
+        companyId,
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
+  }
+  return revoked;
+}

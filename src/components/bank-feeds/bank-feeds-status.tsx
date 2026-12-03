@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { DisplayDate } from "@/components/date-format-provider";
 import { Callout } from "@/components/ui/callout";
+import { SyncNowButton } from "@/components/bank-feeds/sync-now-button";
 
 /** A line on Transactions about the company's bank feeds, or an offer to connect one. */
 export function BankFeedsStatus({
@@ -28,7 +29,8 @@ export function BankFeedsStatus({
   }
 
   return (
-    <p className="mb-4 text-sm text-muted">
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
+      <p>
       {connected ? (
         <>
           {lastSyncedAt ? (
@@ -43,6 +45,8 @@ export function BankFeedsStatus({
       ) : (
         <>Stop downloading CSV statements: {manage} and new transactions arrive each day.</>
       )}
-    </p>
+      </p>
+      {connected ? <SyncNowButton /> : null}
+    </div>
   );
 }

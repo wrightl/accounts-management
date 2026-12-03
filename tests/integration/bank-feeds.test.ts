@@ -14,6 +14,8 @@ import {
 } from "@/lib/bank/feeds/types";
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/email", () => ({ sendEmail: vi.fn(async () => ({ id: "email_1" })) }));
+vi.mock("@/lib/notifications/push", () => ({ sendPushToUser: vi.fn(async () => undefined) }));
 
 const KEY = Buffer.alloc(32, 9).toString("base64");
 let savedKey: string | undefined;
@@ -78,6 +80,9 @@ class FakeProvider implements BankFeedProvider {
       throw page;
     }
     return page;
+  }
+  async parseWebhook(): Promise<never> {
+    throw new Error("not used");
   }
   async disconnect(credentials: string) {
     this.disconnected.push(credentials);

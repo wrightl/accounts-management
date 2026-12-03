@@ -9,6 +9,8 @@ import type { BankFeedProvider, ConnectionDetails, FeedSyncPage, StartConnection
 import type { ParsedBankRow } from "@/lib/bank/types";
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/email", () => ({ sendEmail: vi.fn(async () => ({ id: "email_1" })) }));
+vi.mock("@/lib/notifications/push", () => ({ sendPushToUser: vi.fn(async () => undefined) }));
 
 const entitled = { value: true };
 vi.mock("@/lib/billing/entitlements", async (importOriginal) => {
@@ -64,6 +66,9 @@ class FakeProvider implements BankFeedProvider {
   }
   async syncTransactions() {
     return this.page;
+  }
+  async parseWebhook(): Promise<never> {
+    throw new Error("not used");
   }
   async disconnect() {}
 }
@@ -156,6 +161,7 @@ describe("connecting", () => {
     expect(provider.started[0]).toEqual({
       clientUserId: userId,
       redirectUri: "https://alfa.example/settings/bank-feeds/oauth",
+      webhookUrl: `https://alfa.example/api/bank-feeds/webhook?company=${companyId}`,
       credentials: undefined,
     });
   });

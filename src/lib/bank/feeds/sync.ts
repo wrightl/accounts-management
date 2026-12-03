@@ -7,12 +7,25 @@ import { needsReseal, open, seal } from "@/lib/crypto/secret-box";
 import { ingestBankRows, type IngestBatch } from "@/lib/bank/ingest";
 import { getBankConnection } from "@/lib/bank/feeds/connections";
 import { flagPossibleDuplicates } from "@/lib/bank/feeds/duplicates";
+import { notifyBankFeedAttention } from "@/lib/bank/feeds/notify";
+import { logPlatformEvent } from "@/lib/platform-log";
 import { BankFeedError, type BankFeedProvider, type FeedTransaction } from "@/lib/bank/feeds/types";
 
 type SyncTrigger = (typeof bankSyncRuns.$inferInsert)["trigger"];
 
 /** Times to start a sync again when the bank's data changes mid-way through. */
 const MAX_RESTARTS = 3;
+
+/** Temporary failures in a row before a connection counts as broken. */
+export const FAILURES_BEFORE_ERROR = 5;
+
+const HOUR_MS = 60 * 60 * 1000;
+
+/** How long scheduled syncs wait after `failures` failures in a row: 1, 2, 4, 8 hours, then a day. */
+export function backoffAfter(failures: number, now: Date = new Date()): Date {
+  const hours = Math.min(24, 2 ** Math.max(0, failures - 1));
+  return new Date(now.getTime() + hours * HOUR_MS);
+}
 
 export interface SyncCounts {
   fetched: number;
@@ -158,10 +171,12 @@ export async function syncBankConnection(input: {
         status: "active",
         lastErrorCode: null,
         lastErrorMessage: null,
+        consecutiveFailures: 0,
+        nextSyncAfter: null,
         ...(needsReseal(connection.credentialsSealed) ? { credentialsSealed: seal(credentials) } : {}),
       })
       .where(connectionWhere);
-    await db.update(bankSyncRuns).set({ ...counts, finishedAt: new Date() }).where(runWhere);
+    await db.update(bankSyncRuns).set({ ...counts, possibleDuplicates, finishedAt: new Date() }).where(runWhere);
 
     await writeAudit({
       companyId,
@@ -180,15 +195,60 @@ export async function syncBankConnection(input: {
       .set({ finishedAt: new Date(), errorCode: feedError?.code ?? null, errorMessage: message })
       .where(runWhere);
 
-    if (!feedError) throw err;
-
-    const kind = feedError.kind === "restart" ? "retry" : feedError.kind;
-    // A temporary failure leaves the status alone; the next sync tries again.
-    const status = kind === "reauth" ? "reauth_required" : kind === "retry" ? undefined : "error";
+    const kind = !feedError ? "fatal" : feedError.kind === "restart" ? "retry" : feedError.kind;
+    const failures = connection.consecutiveFailures + 1;
+    // Signing in again is the person's job, so it doesn't count towards "broken";
+    // temporary failures do once they've gone on long enough.
+    const status =
+      kind === "reauth"
+        ? "reauth_required"
+        : kind === "retry" && failures < FAILURES_BEFORE_ERROR
+          ? connection.status
+          : "error";
     await db
       .update(bankConnections)
-      .set({ ...(status ? { status } : {}), lastErrorCode: feedError.code, lastErrorMessage: message })
+      .set({
+        status,
+        lastErrorCode: feedError?.code ?? null,
+        lastErrorMessage: message,
+        consecutiveFailures: kind === "reauth" ? connection.consecutiveFailures : failures,
+        nextSyncAfter: kind === "reauth" ? null : backoffAfter(failures),
+      })
       .where(connectionWhere);
+
+    if (status !== connection.status) {
+      await reportStatusChange({ companyId, connectionId: connection.id, institutionName: connection.institutionName, status, code: feedError?.code ?? null, message });
+    }
+
+    if (!feedError) throw err;
     return { ok: false, runId, reason: kind, message };
+  }
+}
+
+/** Tell people (and Alfa's platform admins, for errors) when a feed stops working. */
+async function reportStatusChange(input: {
+  companyId: string;
+  connectionId: string;
+  institutionName: string | null;
+  status: "active" | "reauth_required" | "error" | "revoked";
+  code: string | null;
+  message: string;
+}): Promise<void> {
+  if (input.status === "error") {
+    await logPlatformEvent({
+      level: "error",
+      source: "bank_feed_sync",
+      message: `Bank feed stopped: ${input.message}`,
+      companyId: input.companyId,
+      meta: { connectionId: input.connectionId, code: input.code, institution: input.institutionName },
+    });
+  }
+  if (input.status === "reauth_required" || input.status === "error") {
+    await notifyBankFeedAttention({
+      companyId: input.companyId,
+      connectionId: input.connectionId,
+      institutionName: input.institutionName,
+      reason: input.status === "error" ? "error" : "reauth",
+    });
   }
 }

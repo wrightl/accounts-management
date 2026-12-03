@@ -13,7 +13,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export default async function BankFeedsSettingsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ feed?: string }>;
+  searchParams: Promise<{ feed?: string; reconfirm?: string }>;
 }) {
   const { companyId } = await guardTenantPage("accounts:write");
   const access = await bankFeedsAccess(companyId);
@@ -52,6 +52,7 @@ export default async function BankFeedsSettingsPage({
       : null,
     lastSyncedAt: c.lastSyncedAt?.toISOString() ?? null,
     lastErrorMessage: c.lastErrorMessage,
+    lastErrorCode: c.lastErrorCode,
     syncing: syncInProgress(c.latestRun, now),
     lastInserted: c.latestRun?.finishedAt && !c.latestRun.errorMessage ? c.latestRun.inserted : null,
     accounts: c.accounts,
@@ -64,6 +65,7 @@ export default async function BankFeedsSettingsPage({
         connections={connections}
         environment={serverEnv().PLAID_ENV}
         reconfirmed={sp.feed === "reconfirmed"}
+        highlightId={connections.some((c) => c.id === sp.reconfirm) ? sp.reconfirm! : null}
       />
     </div>
   );

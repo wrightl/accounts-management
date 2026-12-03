@@ -8,6 +8,9 @@ import { getEntitlements } from "@/lib/billing/entitlements";
 import { open } from "@/lib/crypto/secret-box";
 import { parseProviderFromLegacyName } from "@/lib/bank/providers";
 import { bankFeedProvider, bankFeedsEnabled } from "@/lib/bank/feeds/config";
+import { bankFeedsWebhookUrl } from "@/lib/bank/feeds/webhook";
+import { syncBankConnection } from "@/lib/bank/feeds/sync";
+import { hitRateLimit } from "@/lib/rate-limit";
 import {
   BankConnectionError,
   defaultFeedStartDate,
@@ -65,6 +68,7 @@ export async function startBankFeedLink(input: {
   const started = await provider.startConnection({
     clientUserId: input.userId,
     redirectUri: bankFeedsRedirectUri(),
+    webhookUrl: bankFeedsWebhookUrl(input.companyId),
     credentials,
   });
   return { linkToken: started.linkToken, expiresAt: started.expiresAt };
@@ -245,6 +249,7 @@ export interface ConnectionSummary {
   consentExpiresAt: Date | null;
   lastSyncedAt: Date | null;
   lastErrorMessage: string | null;
+  lastErrorCode: string | null;
   createdAt: Date;
   accounts: { id: string; name: string; mask: string | null; feedStartDate: string | null }[];
   latestRun: {
@@ -295,6 +300,7 @@ export async function listBankConnections(companyId: string): Promise<Connection
       consentExpiresAt: c.consentExpiresAt,
       lastSyncedAt: c.lastSyncedAt,
       lastErrorMessage: c.lastErrorMessage,
+      lastErrorCode: c.lastErrorCode,
       createdAt: c.createdAt,
       accounts: accounts.filter((a) => a.connectionId === c.id),
       latestRun: run
@@ -333,4 +339,78 @@ export async function bankFeedsStatusLine(
     needsAttention: rows.some((r) => r.status !== "active"),
     lastSyncedAt: synced.length ? new Date(Math.min(...synced.map((d) => d.getTime()))) : null,
   };
+}
+
+/** Manual syncs allowed per connection per hour. Plaid refreshes from the bank a few times a day anyway. */
+export const SYNC_NOW_LIMIT = { limit: 4, windowSeconds: 60 * 60 };
+
+/**
+ * Fetch what Plaid has now for one connection, when someone asks. Limited
+ * per connection, and refused while the bank is waiting for them to sign in
+ * again, since the sync would only fail.
+ */
+export async function syncBankFeedNow(input: {
+  companyId: string;
+  userId: string;
+  connectionId: string;
+  provider?: BankFeedProvider;
+}): Promise<{ inserted: number; possibleDuplicates: number }> {
+  await requireAccess(input.companyId);
+  const { connection } = await liveConnection(input.companyId, input.connectionId);
+  if (connection.status === "reauth_required") {
+    throw new BankConnectionError("Sign in to your bank again before syncing.");
+  }
+  const limited = await hitRateLimit(`bank-feed-sync-now:${connection.id}`, SYNC_NOW_LIMIT);
+  if (!limited.allowed) {
+    const minutes = Math.ceil(limited.retryAfterSeconds / 60);
+    throw new BankConnectionError(`You've synced this bank a few times already. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`);
+  }
+  const result = await syncBankConnection({
+    companyId: input.companyId,
+    connectionId: connection.id,
+    trigger: "manual",
+    provider: input.provider ?? bankFeedProvider(),
+    actorUserId: input.userId,
+  });
+  if (!result.ok) {
+    throw new BankConnectionError(
+      result.reason === "reauth"
+        ? "Your bank needs you to sign in again."
+        : result.reason === "retry"
+          ? "Your bank or Plaid didn't answer. Try again in a few minutes."
+          : "Alfa couldn't update from your bank. Contact support if this keeps happening.",
+    );
+  }
+  return { inserted: result.inserted, possibleDuplicates: result.possibleDuplicates };
+}
+
+/** "Sync now" on Transactions: every connection that can sync, each within its own limit. */
+export async function syncCompanyBankFeedsNow(input: {
+  companyId: string;
+  userId: string;
+  provider?: BankFeedProvider;
+}): Promise<{ inserted: number; possibleDuplicates: number; errors: string[] }> {
+  await requireAccess(input.companyId);
+  const live = await getDb()
+    .select({ id: bankConnections.id })
+    .from(bankConnections)
+    .where(
+      and(
+        eq(bankConnections.companyId, input.companyId),
+        isNull(bankConnections.revokedAt),
+        inArray(bankConnections.status, ["active", "error"]),
+      ),
+    );
+  const total = { inserted: 0, possibleDuplicates: 0, errors: [] as string[] };
+  for (const { id } of live) {
+    try {
+      const result = await syncBankFeedNow({ ...input, connectionId: id });
+      total.inserted += result.inserted;
+      total.possibleDuplicates += result.possibleDuplicates;
+    } catch (err) {
+      if (!(err instanceof BankConnectionError)) throw err;
+      total.errors.push(err.message);
+    }
+  }
+  return total;
 }

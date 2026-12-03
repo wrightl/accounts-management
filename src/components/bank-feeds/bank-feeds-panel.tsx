@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import { disconnectBankFeedAction } from "@/actions/bank-feeds";
+import { SyncNowButton } from "@/components/bank-feeds/sync-now-button";
 import { useBankConnect } from "@/components/bank-feeds/use-bank-connect";
 import { DisplayDate } from "@/components/date-format-provider";
 import { useAlert } from "@/components/ui/alert-dialog";
@@ -22,6 +23,8 @@ export interface BankFeedConnectionView {
   consentDaysLeft: number | null;
   lastSyncedAt: string | null;
   lastErrorMessage: string | null;
+  /** CONSENT_EXPIRED when the 90-day consent ran out, else the provider's code. */
+  lastErrorCode: string | null;
   syncing: boolean;
   /** Rows the most recent sync added; null before the first one finishes. */
   lastInserted: number | null;
@@ -33,7 +36,7 @@ const RECONFIRM_DAYS = 14;
 /** How often to check on a first import while it runs. */
 const POLL_MS = 4000;
 
-function ConnectionCard({ connection }: { connection: BankFeedConnectionView }) {
+function ConnectionCard({ connection, highlighted }: { connection: BankFeedConnectionView; highlighted: boolean }) {
   const router = useRouter();
   const { confirm } = useAlert();
   const { connect, pending: connecting, error: connectError } = useBankConnect();
@@ -64,7 +67,10 @@ function ConnectionCard({ connection }: { connection: BankFeedConnectionView }) 
   }
 
   return (
-    <Card className="space-y-4">
+    <Card
+      id={`connection-${connection.id}`}
+      className={highlighted ? "space-y-4 scroll-mt-24 ring-2 ring-brand" : "space-y-4 scroll-mt-24"}
+    >
       <div>
         <h2 className="font-display text-lg font-semibold">{name}</h2>
         <div className="mt-1 space-y-1 text-sm text-muted">
@@ -96,7 +102,9 @@ function ConnectionCard({ connection }: { connection: BankFeedConnectionView }) 
 
       {connection.status === "reauth_required" ? (
         <Callout tone="warning">
-          {name} needs you to sign in again before Alfa can fetch new transactions.
+          {connection.lastErrorCode === "CONSENT_EXPIRED"
+            ? `Alfa's 90-day access to ${name} has run out, so no new transactions are arriving. Reconfirm to start them again. Nothing already imported is lost.`
+            : `${name} needs you to sign in again before Alfa can fetch new transactions. Nothing already imported is lost.`}
         </Callout>
       ) : connection.status === "error" ? (
         <Callout tone="danger">
@@ -134,8 +142,15 @@ function ConnectionCard({ connection }: { connection: BankFeedConnectionView }) 
         {needsReconfirm ? (
           <Button type="button" disabled={busy} onClick={() => connect(connection.id)}>
             <Landmark className="h-4 w-4" />
-            {connecting ? "Opening…" : connection.status === "reauth_required" ? "Sign in again" : "Reconfirm access"}
+            {connecting
+              ? "Opening…"
+              : connection.status === "reauth_required" && connection.lastErrorCode !== "CONSENT_EXPIRED"
+                ? "Sign in again"
+                : "Reconfirm access"}
           </Button>
+        ) : null}
+        {connection.status !== "reauth_required" && connection.accounts.length > 0 ? (
+          <SyncNowButton connectionId={connection.id} disabled={busy || connection.syncing} />
         ) : null}
         <Link href={`/settings/bank-feeds/${connection.id}`} className={buttonClasses("ghost")}>
           Choose accounts
@@ -153,14 +168,22 @@ export function BankFeedsPanel({
   connections,
   environment,
   reconfirmed,
+  highlightId,
 }: {
   connections: BankFeedConnectionView[];
   environment: "sandbox" | "production";
   reconfirmed: boolean;
+  /** A connection a reminder linked to, to bring into view. */
+  highlightId: string | null;
 }) {
   const router = useRouter();
   const { connect, pending, error } = useBankConnect();
   const syncing = connections.some((c) => c.syncing);
+
+  // Bring the connection a reminder linked to into view.
+  useEffect(() => {
+    if (highlightId) document.getElementById(`connection-${highlightId}`)?.scrollIntoView({ block: "start" });
+  }, [highlightId]);
 
   // Refresh while a first import runs, so progress shows without a reload.
   useEffect(() => {
@@ -180,7 +203,7 @@ export function BankFeedsPanel({
       ) : null}
 
       {connections.map((c) => (
-        <ConnectionCard key={c.id} connection={c} />
+        <ConnectionCard key={c.id} connection={c} highlighted={c.id === highlightId} />
       ))}
 
       <Card className="space-y-3">

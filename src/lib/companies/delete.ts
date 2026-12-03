@@ -1,4 +1,5 @@
 import "server-only";
+import { revokeAllBankConnections } from "@/lib/bank/feeds/connections";
 import { eq } from "drizzle-orm";
 import { clerkClient } from "@clerk/nextjs/server";
 import { getDb } from "@/db";
@@ -191,6 +192,8 @@ export async function deleteCompanyById(
 
   const blobPaths = await collectBlobPaths(companyId);
   await cancelStripeForCompany(companyId);
+  // Withdraw bank feed consents at Plaid; the rows go with the company.
+  await revokeAllBankConnections(companyId);
   await purgeBlobs(blobPaths);
 
   const members = await listUsers(companyId);

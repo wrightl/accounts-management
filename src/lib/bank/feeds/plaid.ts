@@ -1,3 +1,4 @@
+import { createHash, createPublicKey, timingSafeEqual, verify, type JsonWebKey } from "node:crypto";
 import type { ParsedBankRow } from "@/lib/bank/types";
 import {
   BankFeedError,
@@ -9,6 +10,7 @@ import {
   type FeedAccount,
   type FeedSyncPage,
   type FeedTransaction,
+  type FeedWebhookEvent,
   type StartConnectionInput,
 } from "@/lib/bank/feeds/types";
 
@@ -313,5 +315,114 @@ export class PlaidProvider implements BankFeedProvider {
 
   async disconnect(accessToken: string): Promise<void> {
     await this.call("/item/remove", { access_token: accessToken });
+  }
+
+  private async verificationKey(keyId: string): Promise<JsonWebKey & { expired_at?: number | null }> {
+    const cached = verificationKeys.get(keyId);
+    if (cached) return cached;
+    const res = await this.call<{ key: JsonWebKey & { expired_at?: number | null } }>("/webhook_verification_key/get", {
+      key_id: keyId,
+    });
+    verificationKeys.set(keyId, res.key);
+    return res.key;
+  }
+
+  /**
+   * Plaid signs each webhook with an ES256 JWT in the Plaid-Verification
+   * header, carrying a SHA-256 of the body. Check the signature against
+   * Plaid's published key, that it's recent, and that the body matches.
+   * https://plaid.com/docs/api/webhooks/webhook-verification/
+   */
+  async parseWebhook(rawBody: string, headers: Headers, now: Date = new Date()): Promise<FeedWebhookEvent> {
+    const jwt = headers.get("plaid-verification");
+    const reject = (why: string) => new BankFeedError(`Plaid webhook rejected: ${why}`, "fatal", "WEBHOOK_UNVERIFIED");
+    if (!jwt) throw reject("no Plaid-Verification header");
+    const parts = jwt.split(".");
+    if (parts.length !== 3) throw reject("malformed token");
+    const [headerPart, payloadPart, signaturePart] = parts as [string, string, string];
+
+    let header: { alg?: string; kid?: string };
+    let payload: { iat?: number; request_body_sha256?: string };
+    try {
+      header = JSON.parse(Buffer.from(headerPart, "base64url").toString("utf8"));
+      payload = JSON.parse(Buffer.from(payloadPart, "base64url").toString("utf8"));
+    } catch {
+      throw reject("malformed token");
+    }
+    if (header.alg !== "ES256" || !header.kid) throw reject("unexpected algorithm");
+
+    const jwk = await this.verificationKey(header.kid);
+    if (jwk.expired_at) throw reject("key has expired");
+    const { expired_at: _expired, ...publicJwk } = jwk;
+    const valid = verify(
+      "sha256",
+      Buffer.from(`${headerPart}.${payloadPart}`),
+      { key: createPublicKey({ key: publicJwk, format: "jwk" }), dsaEncoding: "ieee-p1363" },
+      Buffer.from(signaturePart, "base64url"),
+    );
+    if (!valid) throw reject("bad signature");
+    if (typeof payload.iat !== "number" || Math.abs(now.getTime() / 1000 - payload.iat) > WEBHOOK_MAX_AGE_S) {
+      throw reject("token too old");
+    }
+    const bodyHash = createHash("sha256").update(rawBody, "utf8").digest("hex");
+    const claimed = Buffer.from(payload.request_body_sha256 ?? "", "utf8");
+    if (claimed.length !== bodyHash.length || !timingSafeEqual(claimed, Buffer.from(bodyHash, "utf8"))) {
+      throw reject("body doesn't match");
+    }
+
+    let body: PlaidWebhookBody;
+    try {
+      body = JSON.parse(rawBody) as PlaidWebhookBody;
+    } catch {
+      throw reject("body isn't JSON");
+    }
+    return mapPlaidWebhook(body);
+  }
+}
+
+/** Plaid's verification keys by id. Keys rotate rarely, so they're kept for the life of the process. */
+const verificationKeys = new Map<string, JsonWebKey & { expired_at?: number | null }>();
+
+/** Plaid's guidance: reject webhooks signed more than five minutes ago. */
+const WEBHOOK_MAX_AGE_S = 5 * 60;
+
+export interface PlaidWebhookBody {
+  webhook_type?: string;
+  webhook_code?: string;
+  item_id?: string;
+  error?: { error_code?: string; error_type?: string } | null;
+  consent_expiration_time?: string | null;
+}
+
+/** What a verified Plaid webhook means for the connection it names. */
+export function mapPlaidWebhook(body: PlaidWebhookBody): FeedWebhookEvent {
+  const code = `${body.webhook_type ?? "?"}.${body.webhook_code ?? "?"}`;
+  const externalId = body.item_id ?? null;
+  const event = (kind: FeedWebhookEvent["kind"], extra: Partial<FeedWebhookEvent> = {}): FeedWebhookEvent => ({
+    externalId,
+    kind,
+    code,
+    ...extra,
+  });
+
+  if (body.webhook_type === "TRANSACTIONS") {
+    return event(body.webhook_code === "SYNC_UPDATES_AVAILABLE" ? "sync_available" : "ignored");
+  }
+  if (body.webhook_type !== "ITEM") return event("ignored");
+  switch (body.webhook_code) {
+    case "ERROR":
+      return event(plaidErrorKind(body.error?.error_code, body.error?.error_type) === "reauth" ? "reauth" : "ignored");
+    case "USER_PERMISSION_REVOKED":
+    case "USER_ACCOUNT_REVOKED":
+      return event("reauth");
+    case "PENDING_EXPIRATION":
+    case "PENDING_DISCONNECT": {
+      const at = body.consent_expiration_time ? new Date(body.consent_expiration_time) : null;
+      return event("consent_expiring", { consentExpiresAt: at && !Number.isNaN(at.getTime()) ? at : null });
+    }
+    case "LOGIN_REPAIRED":
+      return event("repaired");
+    default:
+      return event("ignored");
   }
 }

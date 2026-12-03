@@ -9,6 +9,8 @@ import {
   linkBankFeedAccounts,
   reconfirmBankConnection,
   startBankFeedLink,
+  syncBankFeedNow,
+  syncCompanyBankFeedsNow,
   type LinkChoice,
 } from "@/lib/bank/feeds/connect";
 import { clearPossibleDuplicate } from "@/lib/bank/feeds/duplicates";
@@ -145,6 +147,43 @@ export async function linkBankFeedAccountsAction(connectionId: string, rawChoice
         await linkBankFeedAccounts({ companyId, userId: localUserId, connectionId, choices });
         syncInBackground(companyId, connectionId, localUserId);
         return { ok: true as const, id: connectionId };
+      } catch (err) {
+        return failure(err);
+      }
+    },
+    { paths: PATHS },
+  );
+}
+
+/** Fetch new transactions for one connection now. */
+export async function syncBankFeedNowAction(
+  connectionId: string,
+): Promise<{ ok: true; inserted: number; possibleDuplicates: number } | { ok: false; error: string }> {
+  return mutateWide(
+    "accounts:write",
+    async ({ companyId, localUserId }) => {
+      try {
+        const result = await syncBankFeedNow({ companyId, userId: localUserId, connectionId });
+        return { ok: true as const, ...result };
+      } catch (err) {
+        return failure(err);
+      }
+    },
+    { paths: PATHS },
+  );
+}
+
+/** "Sync now" on Transactions: every connection the company has. */
+export async function syncAllBankFeedsNowAction(): Promise<
+  { ok: true; inserted: number; possibleDuplicates: number } | { ok: false; error: string }
+> {
+  return mutateWide(
+    "accounts:write",
+    async ({ companyId, localUserId }) => {
+      try {
+        const result = await syncCompanyBankFeedsNow({ companyId, userId: localUserId });
+        if (result.errors.length && result.inserted === 0) return { ok: false as const, error: result.errors[0]! };
+        return { ok: true as const, inserted: result.inserted, possibleDuplicates: result.possibleDuplicates };
       } catch (err) {
         return failure(err);
       }

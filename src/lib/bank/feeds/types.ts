@@ -76,6 +76,26 @@ export interface FeedSyncPage {
   hasMore: boolean;
 }
 
+/** What a provider webhook means for Alfa, once its signature has been checked. */
+export interface FeedWebhookEvent {
+  /** The provider's id for the connection it's about, e.g. Plaid's item_id. */
+  externalId: string | null;
+  kind:
+    /** New or changed transactions are ready: sync this connection. */
+    | "sync_available"
+    /** The person must sign in again or reconfirm before syncs work. */
+    | "reauth"
+    /** Consent runs out soon; consentExpiresAt says when, if known. */
+    | "consent_expiring"
+    /** The login works again after a reauth. */
+    | "repaired"
+    /** Nothing Alfa acts on. */
+    | "ignored";
+  /** The provider's own name for the event, for logs. */
+  code: string;
+  consentExpiresAt?: Date | null;
+}
+
 export interface BankFeedProvider {
   readonly id: BankFeedProviderId;
   startConnection(input: StartConnectionInput): Promise<ConnectStart>;
@@ -86,6 +106,11 @@ export interface BankFeedProvider {
   syncTransactions(credentials: string, cursor: string | null): Promise<FeedSyncPage>;
   /** Withdraw consent at the provider so no more data can be read. */
   disconnect(credentials: string): Promise<void>;
+  /**
+   * Check a webhook really came from the provider and say what it means.
+   * Throws a BankFeedError (kind "fatal") when it can't be verified.
+   */
+  parseWebhook(rawBody: string, headers: Headers): Promise<FeedWebhookEvent>;
 }
 
 /**

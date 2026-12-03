@@ -1231,6 +1231,10 @@ export const bankConnections = pgTable(
     lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
     lastErrorCode: text("last_error_code"),
     lastErrorMessage: text("last_error_message"),
+    /** Syncs that have failed in a row; reset by a successful one. Drives backoff. */
+    consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+    /** Scheduled syncs wait until this time after failures; null to sync on the next run. */
+    nextSyncAfter: timestamp("next_sync_after", { withTimezone: true }),
     createdByUserId: uuid("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
@@ -1279,6 +1283,8 @@ export const bankSyncRuns = pgTable(
     skippedUnlinked: integer("skipped_unlinked").notNull().default(0),
     /** Transactions the provider withdrew; kept in Alfa and only counted. */
     removed: integer("removed").notNull().default(0),
+    /** New rows flagged as looking like a CSV row already on the account. */
+    possibleDuplicates: integer("possible_duplicates").notNull().default(0),
     errorCode: text("error_code"),
     errorMessage: text("error_message"),
   },

@@ -9,6 +9,7 @@ import {
 } from "@/db/schema";
 import { scanUpcomingDeadlines } from "@/lib/deadlines/notify";
 import { scanHmrcGrantsExpiring } from "@/lib/hmrc/notify";
+import { scanBankConsentExpiring } from "@/lib/bank/feeds/notify";
 import { notify } from "./create";
 import { formatNotifyDate, todayKey } from "./queries";
 
@@ -23,7 +24,7 @@ function addDaysIso(days: number, from = new Date()): string {
 /**
  * Daily notification scanners: quote expiry windows, expired quotes,
  * overdue invoices, recurring invoices due in 3 days, filing deadlines, and
- * HMRC access about to run out.
+ * HMRC access and bank feed consent about to run out.
  */
 export async function runNotificationScanners(): Promise<{
   quoteExpiring3d: number;
@@ -33,6 +34,7 @@ export async function runNotificationScanners(): Promise<{
   recurringDue3d: number;
   deadlineUpcoming: number;
   hmrcGrantExpiring: number;
+  bankConsentExpiring: number;
 }> {
   const [
     quoteExpiring3d,
@@ -42,6 +44,7 @@ export async function runNotificationScanners(): Promise<{
     recurringDue3d,
     deadlineUpcoming,
     hmrcGrantExpiring,
+    bankConsentExpiring,
   ] = await Promise.all([
     scanQuoteExpiring(3, "quote.expiring.3d"),
     scanQuoteExpiring(1, "quote.expiring.1d"),
@@ -50,6 +53,7 @@ export async function runNotificationScanners(): Promise<{
     scanRecurringDueIn3Days(),
     scanUpcomingDeadlines(),
     scanHmrcGrantsExpiring(),
+    scanBankConsentExpiring(),
   ]);
 
   return {
@@ -60,6 +64,7 @@ export async function runNotificationScanners(): Promise<{
     recurringDue3d,
     deadlineUpcoming,
     hmrcGrantExpiring,
+    bankConsentExpiring,
   };
 }
 
