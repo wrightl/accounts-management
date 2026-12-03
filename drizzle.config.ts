@@ -6,9 +6,14 @@ import { postgresConnectionString } from "./src/db/connection-string";
 config({ path: ".env.local" });
 config({ path: ".env" });
 
-// Migrations should use a direct (non-pooled) Neon connection when available.
+// Migrations need the owner role (DATABASE_URL_MIGRATE, see docs/SECURITY.md)
+// and a direct (non-pooled) Neon connection. Same order as
+// scripts/migrate-on-build.mjs.
 const rawUrl =
-  process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL ?? "";
+  process.env.DATABASE_URL_MIGRATE ||
+  process.env.DATABASE_URL_UNPOOLED ||
+  process.env.DATABASE_URL ||
+  "";
 const url = rawUrl ? postgresConnectionString(rawUrl) : "";
 
 export default defineConfig({
