@@ -23,6 +23,18 @@ vi.mock("@clerk/nextjs/server", () => ({
   })),
 }));
 
+const auditFailure = vi.hoisted(() => ({ fail: false }));
+vi.mock("@/lib/audit", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/audit")>();
+  return {
+    ...actual,
+    writeAudit: async (...args: Parameters<typeof actual.writeAudit>) => {
+      if (auditFailure.fail) throw new Error("audit down");
+      return actual.writeAudit(...args);
+    },
+  };
+});
+
 const { acceptTerms } = await import("@/actions/legal");
 const { completeOnboarding } = await import("@/actions/onboarding");
 const { startDemoCopy } = await import("@/actions/demo");
@@ -85,6 +97,22 @@ describe("acceptTerms", () => {
         meta: { version: LEGAL_TERMS_VERSION },
       }),
     ]);
+  });
+});
+
+describe("acceptTerms when the audit write fails", () => {
+  afterEach(() => {
+    auditFailure.fail = false;
+  });
+
+  it("leaves the person at the gate so they can try again", async () => {
+    auditFailure.fail = true;
+    const form = new FormData();
+    form.set("agree", "on");
+    await expect(acceptTerms(form)).rejects.toThrow("audit down");
+    const row = await newbie();
+    expect(row.termsAcceptedVersion).toBeNull();
+    expect(row.termsAcceptedAt).toBeNull();
   });
 });
 
