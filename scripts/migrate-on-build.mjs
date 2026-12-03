@@ -98,7 +98,9 @@ try {
 
 const tsx = join(dirname(fileURLToPath(import.meta.url)), "../node_modules/.bin/tsx");
 console.log("Running install-time data migrations");
-const dataResult = spawnSync(tsx, ["scripts/data-migrate.ts"], {
+// Data migrations may use server modules such as the secret box, which
+// import "server-only"; the stub makes that a no-op outside Next.
+const dataResult = spawnSync(tsx, ["--require", "./scripts/stub-server-only.cjs", "scripts/data-migrate.ts"], {
   stdio: "inherit",
   env: process.env,
 });

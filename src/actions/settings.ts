@@ -12,6 +12,7 @@ import { mutate } from "@/lib/mutate";
 import { financialYearEndMonth } from "@/lib/dates";
 import { getOrCreateCompanySettings } from "@/lib/settings/queries";
 import { storeCompanyLogo } from "@/lib/company-logo";
+import { canStoreUtr, sealUtr, UTR_NOT_CONFIGURED_ERROR } from "@/lib/company-utr";
 import { ensureLocalUser } from "@/lib/users";
 import {
   companySettingsRawFromFormData,
@@ -37,6 +38,9 @@ export async function updateCompany(formData: FormData): Promise<ActionResult> {
     "settings:manage",
     async ({ companyId }): Promise<ActionResult> => {
       const { financialYearStartMonth: fyStart, ...rest } = parsed.data;
+      if (!canStoreUtr(rest.utr)) {
+        return { ok: false as const, error: UTR_NOT_CONFIGURED_ERROR, fieldErrors: { utr: UTR_NOT_CONFIGURED_ERROR } };
+      }
       const current = await getOrCreateCompanySettings(companyId);
       const patch = {
         name: rest.name,
@@ -64,7 +68,7 @@ export async function updateCompany(formData: FormData): Promise<ActionResult> {
         companyNumber:
           current.entityType === "limited_company" ? rest.companyNumber : null,
         // A company's UTR for Corporation Tax, or a sole trader's for Self Assessment.
-        utr: rest.utr,
+        utr: sealUtr(rest.utr),
         fixedAssetThresholdPence: rest.fixedAssetThresholdPence,
       };
       const db = getDb();
