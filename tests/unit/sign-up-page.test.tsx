@@ -12,6 +12,8 @@ vi.mock("@clerk/nextjs", () => ({
   },
 }));
 vi.mock("@/actions/signup-plan", () => ({ saveSignupPlanChoice: vi.fn() }));
+const rememberDemoIntent = vi.hoisted(() => vi.fn());
+vi.mock("@/actions/demo-intent", () => ({ rememberDemoIntent }));
 vi.mock("@/components/brand/auth-frame", () => ({
   AuthFrame: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
@@ -35,6 +37,15 @@ describe("SignUpPage", () => {
     expect(signUp).toHaveBeenCalledWith(
       expect.objectContaining({ forceRedirectUrl: "/dashboard" }),
     );
+  });
+
+  it("sends demo sign-ups back to the demo picker and remembers they came for it", async () => {
+    signUp.mockClear();
+    render(await SignUpPage({ searchParams: Promise.resolve({ demo: "" }) }));
+    expect(screen.getByText("Clerk sign-up")).toBeTruthy();
+    expect(signUp).toHaveBeenCalledWith(expect.objectContaining({ forceRedirectUrl: "/demo" }));
+    // Clerk's later steps lose `?demo`, so onboarding relies on this cookie.
+    expect(rememberDemoIntent).toHaveBeenCalled();
   });
 
   it("leaves self-serve sign-ups on the provider's onboarding default", async () => {

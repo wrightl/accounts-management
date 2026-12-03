@@ -1,4 +1,5 @@
 import { AuthFrame } from "@/components/brand/auth-frame";
+import { RememberDemoIntent } from "@/components/demo/remember-demo-intent";
 import { ClerkSignUp, SignUpWithPlan } from "@/components/signup/sign-up-with-plan";
 import { getStripeCatalog } from "@/lib/billing/catalog";
 import { parseSignupPlanQuery } from "@/lib/signup-plan";
@@ -18,9 +19,11 @@ export default async function SignUpPage({
     );
   }
   // Exploring the demo comes before choosing a plan: straight back to the demo picker.
+  // The cookie covers the steps that lose `?demo`; onboarding reads it.
   if (params.demo !== undefined) {
     return (
       <AuthFrame>
+        <RememberDemoIntent />
         <ClerkSignUp forceRedirectUrl="/demo" prompt="Create an account to explore a demo business of your own." />
       </AuthFrame>
     );

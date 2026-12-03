@@ -135,11 +135,13 @@ async function runLocalOcr(
   bytes: Buffer,
   contentType: string,
   ocrImage: ImageOcr,
+  /** PDF text layer already read by the caller, so it isn't read twice. */
+  pdfText?: string,
 ): Promise<ReceiptExtraction> {
   let text = "";
 
   if (isPdfContent(bytes, contentType)) {
-    text = await extractPdfTextWithFallback(bytes, ocrImage);
+    text = pdfText?.trim() ? pdfText : await extractPdfTextWithFallback(bytes, ocrImage);
   } else {
     try {
       text = await ocrImage(bytes);
@@ -159,18 +161,25 @@ async function runLocalOcr(
   return parseReceiptText(text);
 }
 
+/** Text layers longer than this are cut before going in the prompt. */
+const PDF_TEXT_PROMPT_MAX = 12_000;
+
+/** The PDF's text layer, or "" when it has none or can't be read. */
+async function readPdfTextLayer(bytes: Buffer): Promise<string> {
+  try {
+    return (await extractPdfText(bytes)).trim();
+  } catch {
+    return "";
+  }
+}
+
 async function runAiGatewayOcr(
   bytes: Buffer,
   contentType: string,
   model: string,
   abortSignal?: AbortSignal,
+  pdfText?: string,
 ): Promise<ReceiptExtraction> {
-  if (!aiGatewayConfigured()) {
-    throw new Error(
-      "AI Gateway is not configured. Add AI_GATEWAY_API_KEY or switch to Local OCR in Platform settings.",
-    );
-  }
-
   const schema = z.object({
     merchant: z.string().nullable(),
     description: z.string().nullable(),
@@ -187,6 +196,12 @@ async function runAiGatewayOcr(
     mediaType === "application/pdf"
       ? { type: "file" as const, data: bytes, mediaType }
       : { type: "image" as const, image: bytes, mediaType };
+
+  // Some models read PDFs poorly (or only as page images); the text layer
+  // gives them the exact characters, as Local OCR would see them.
+  const textLayer = pdfText?.trim()
+    ? `\n\nText extracted from the PDF's text layer (may be out of order or incomplete; trust the document where they disagree):\n"""\n${pdfText.slice(0, PDF_TEXT_PROMPT_MAX)}\n"""`
+    : "";
 
   const { output } = await generateText({
     model,
@@ -207,7 +222,7 @@ async function runAiGatewayOcr(
 - currency: ISO 4217 currency code of the total (e.g. GBP, USD, EUR). Use null if unclear.
 - cardLast4: the last 4 digits of the payment card if the receipt shows a masked card number (e.g. "**** 1234" gives "1234"). Use null if no card number is shown.
 - vatPounds: the total VAT shown on the receipt as a decimal string e.g. "2.00", in the same currency as the total. Not the VAT rate, not a VAT registration number, not a total including VAT. Use null if the receipt shows no VAT amount.
-Use null for any field you cannot determine confidently.`,
+Use null for any field you cannot determine confidently.${textLayer}`,
           },
           filePart,
         ],
@@ -218,6 +233,94 @@ Use null for any field you cannot determine confidently.`,
   return normalizeAiExtraction(output);
 }
 
+function extractionConfidence(extraction: Omit<ReceiptExtraction, "confidence">) {
+  const fields = [
+    extraction.description,
+    extraction.amountPounds,
+    extraction.spentAt,
+    extraction.category,
+  ].filter(Boolean).length;
+  return fields >= 3 ? "high" : fields >= 1 ? "partial" : "none";
+}
+
+/**
+ * The AI's reading, with gaps filled from Local OCR. The amount, its currency
+ * and its VAT come from one source together so they can't disagree.
+ */
+export function mergeExtractions(
+  ai: ReceiptExtraction,
+  local: ReceiptExtraction,
+): ReceiptExtraction {
+  const money = ai.amountPounds ? ai : local;
+  const merged = {
+    description: ai.description ?? local.description,
+    merchant: ai.merchant ?? local.merchant,
+    spentAt: ai.spentAt ?? local.spentAt,
+    category: ai.category ?? local.category,
+    cardLast4: ai.cardLast4 ?? local.cardLast4,
+    amountPounds: money.amountPounds,
+    currency: money.currency,
+    vatPounds: money.vatPounds,
+  };
+  return { ...merged, confidence: extractionConfidence(merged) };
+}
+
+function logGatewayOcrFailure(model: string, error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(`[receipt-ocr] AI Gateway (${model}) failed, using Local OCR:`, message);
+  void import("@/lib/platform-log").then(({ logPlatformEvent }) =>
+    logPlatformEvent({
+      level: "error",
+      source: "receipt-ocr.ai_gateway",
+      message: `${model}: ${message}`,
+    }),
+  );
+}
+
+/**
+ * AI Gateway first. When it fails or misses the total, Local OCR (PDF text
+ * layer, then Tesseract) fills the gaps, so the gateway never does worse
+ * than Local OCR would have.
+ */
+async function runAiGatewayWithFallback(
+  bytes: Buffer,
+  contentType: string,
+  model: string,
+  options: ReceiptOcrOptions,
+): Promise<ReceiptExtraction> {
+  if (!aiGatewayConfigured()) {
+    throw new Error(
+      "AI Gateway is not configured. Add AI_GATEWAY_API_KEY or switch to Local OCR in Platform settings.",
+    );
+  }
+
+  const pdfText = isPdfContent(bytes, contentType) ? await readPdfTextLayer(bytes) : undefined;
+
+  let ai: ReceiptExtraction | null = null;
+  let aiError: unknown = null;
+  try {
+    ai = await runAiGatewayOcr(bytes, contentType, model, options.abortSignal, pdfText);
+  } catch (error) {
+    if (options.abortSignal?.aborted) throw error;
+    aiError = error;
+    logGatewayOcrFailure(model, error);
+  }
+
+  if (ai && ai.confidence === "high" && ai.amountPounds) return ai;
+  if (options.abortSignal?.aborted) return ai ?? { confidence: "none" };
+
+  const local = await runLocalOcr(
+    bytes,
+    contentType,
+    options.ocrImage ?? runTesseractOnImage,
+    pdfText,
+  );
+  if (ai) return mergeExtractions(ai, local);
+  // Neither read anything: surface the gateway's error rather than a blank form.
+  if (local.confidence === "none" && aiError) throw aiError;
+  return local;
+}
+
 export async function extractReceiptFromBytes(
   bytes: Buffer,
   contentType: string,
@@ -226,11 +329,11 @@ export async function extractReceiptFromBytes(
   options: ReceiptOcrOptions = {},
 ): Promise<ReceiptExtraction> {
   if (provider === "ai_gateway") {
-    return runAiGatewayOcr(
+    return runAiGatewayWithFallback(
       bytes,
       contentType,
       normalizeReceiptOcrModel(model),
-      options.abortSignal,
+      options,
     );
   }
   return runLocalOcr(bytes, contentType, options.ocrImage ?? runTesseractOnImage);

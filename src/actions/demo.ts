@@ -1,12 +1,14 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { cookies } from "next/headers";
 import type { ActionResult } from "@/actions/result";
 import { redirect } from "next/navigation";
 import { writeAudit } from "@/lib/audit";
 import { requireActionPermission, requireActionUser } from "@/lib/auth";
 import { DEMO_COPY_CREATED_ACTION, createDemoCopy, openDemoCopy } from "@/lib/demo/copy";
 import { isPlatformAdmin } from "@/lib/platform";
+import { DEMO_INTENT_COOKIE } from "@/lib/demo/intent";
 import { NotDemoCompanyError, resetDemoCompany } from "@/lib/demo/reset";
 import { ensureLocalUser } from "@/lib/users";
 import { hitRateLimit } from "@/lib/rate-limit";
@@ -76,6 +78,9 @@ export async function startDemoCopy(story: string): Promise<ActionResult> {
       meta: { story },
     });
   }
+  // They've found the demo, so onboarding no longer needs to send them back to it.
+  (await cookies()).delete(DEMO_INTENT_COOKIE);
   revalidatePath("/", "layout");
   redirect("/dashboard");
 }
+
