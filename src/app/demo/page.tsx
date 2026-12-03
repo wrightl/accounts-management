@@ -60,6 +60,7 @@ export default async function DemoPage() {
           or anyone else, and the copy is deleted after {DEMO_COPY_DAYS} days.
         </p>
         <DemoPicker
+          needsName={!user.name?.trim()}
           existing={{
             ltd: copies.ltd === undefined ? null : { expiresAt: copies.ltd?.toISOString() ?? null },
             sole_trader:

@@ -30,6 +30,7 @@ import {
   removeCompanyMember,
   revokeCompanyInvite,
 } from "@/lib/users/manage";
+import { setOwnName, splitName } from "@/lib/users/own-name";
 import {
   inviteUserRawFromFormData,
   parseInviteUserInput,
@@ -51,15 +52,6 @@ import {
 import type { ActionResult } from "@/actions/result";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
-
-function splitName(name: string | null | undefined): { firstName?: string; lastName?: string } {
-  const trimmed = name?.trim();
-  if (!trimmed) return {};
-  const parts = trimmed.split(/\s+/);
-  const firstName = parts[0];
-  const lastName = parts.slice(1).join(" ") || undefined;
-  return { firstName, lastName };
-}
 
 async function clerkProfileImageFile(file: File): Promise<File> {
   const bytes = Buffer.from(await file.arrayBuffer());
@@ -433,27 +425,8 @@ export async function updateOwnProfile(formData: FormData): Promise<ActionResult
   const localUserId = await ensureLocalUser(session);
   const name = parsed.data.name?.trim() || null;
 
-  const db = getDb();
-  const [target] = await db
-    .select()
-    .from(users)
-    .where(eq(users.id, localUserId))
-    .limit(1);
-  if (!target) return { ok: false, error: "User not found" };
-
-  if (
-    target.clerkUserId &&
-    name !== target.name
-  ) {
-    try {
-      const client = await clerkClient();
-      await client.users.updateUser(target.clerkUserId, splitName(name));
-    } catch (err) {
-      return { ok: false, error: clerkErrorMessage(err) };
-    }
-  }
-
-  await db.update(users).set({ name }).where(eq(users.id, localUserId));
+  const saved = await setOwnName(localUserId, name);
+  if (!saved.ok) return saved;
 
   if (session.companyId) {
     await writeAudit({

@@ -11,6 +11,8 @@ import { isPlatformAdmin } from "@/lib/platform";
 import { DEMO_INTENT_COOKIE } from "@/lib/demo/intent";
 import { NotDemoCompanyError, resetDemoCompany } from "@/lib/demo/reset";
 import { ensureLocalUser } from "@/lib/users";
+import { setOwnName } from "@/lib/users/own-name";
+import { parseProfileUpdateInput } from "@/lib/users/schema";
 import { hitRateLimit } from "@/lib/rate-limit";
 
 /**
@@ -54,15 +56,28 @@ export async function resetCurrentDemoCompany(): Promise<ActionResult> {
  * Build the signed-in person's own copy of a demo business (or find the one
  * they have), open it and take them to its dashboard. Anyone signed in can,
  * except platform operators, who don't join companies.
+ *
+ * Someone who signed up without a name gives one here, so the demo shows
+ * their name rather than their email wherever they act in it.
  */
-export async function startDemoCopy(story: string): Promise<ActionResult> {
+export async function startDemoCopy(story: string, name?: string): Promise<ActionResult> {
   if (story !== "ltd" && story !== "sole_trader") return { ok: false, error: "Choose one of the demo businesses." };
+  const parsed = parseProfileUpdateInput({ name: name || undefined });
+  if (!parsed.ok) return { ok: false, error: parsed.error, fieldErrors: parsed.fieldErrors };
+  const givenName = parsed.data.name ?? null;
   const authz = await requireActionUser();
   if (!authz.ok) return authz;
   if (isPlatformAdmin(authz.user)) {
     return { ok: false, error: "Platform operators can't join a company. Use the shared demo from the platform portal." };
   }
+  if (!givenName && !authz.user.name?.trim()) {
+    return { ok: false, error: "Enter your name.", fieldErrors: { name: "Enter your name." } };
+  }
   const localUserId = await ensureLocalUser(authz.user);
+  if (givenName) {
+    const saved = await setOwnName(localUserId, givenName);
+    if (!saved.ok) return saved;
+  }
   const result = await createDemoCopy({ ownerUserId: localUserId, story });
   if (!result.ok) return result;
   await openDemoCopy(localUserId, result.companyId);
