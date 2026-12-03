@@ -41,7 +41,9 @@ export default async function AppLayout({
   if (hasDatabaseClient()) {
     localUserId = await ensureLocalUser(user);
     const local = await findLocalUser(user.userId);
-    if (local) {
+    // A support view keeps the company and role getCurrentUser gave it: the
+    // platform admin's own row has no company.
+    if (local && !user.support) {
       user = {
         ...user,
         role: local.role,
@@ -175,6 +177,14 @@ export default async function AppLayout({
           navCollapsed={navCollapsed}
           overdueInvoiceCount={overdueInvoiceCount}
           showPlatformLink={showPlatformLink}
+          supportBanner={
+            user.support
+              ? {
+                  companyName: user.support.companyName,
+                  endsAt: user.support.expiresAt.toISOString(),
+                }
+              : null
+          }
           maintenanceBanner={maintenanceBanner}
           billingBanner={billingBanner}
           demoBanner={

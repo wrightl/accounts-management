@@ -1,4 +1,5 @@
 import {
+  ShieldCheck,
   Bell,
   BellRing,
   Building2,
@@ -65,6 +66,7 @@ export const NAV_ICONS: Record<NavIcon, LucideIcon> = {
   orders: Package,
   recurring: RefreshCw,
   audit: ClipboardList,
+  security: ShieldCheck,
   inboundEmail: Mail,
   settings: Settings,
   billing: CreditCard,

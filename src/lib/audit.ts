@@ -48,6 +48,7 @@ export async function listAuditPage(companyId: string, paging: ListPaging) {
           action: auditLog.action,
           entityType: auditLog.entityType,
           entityId: auditLog.entityId,
+          meta: auditLog.meta,
           createdAt: auditLog.createdAt,
           actorEmail: users.email,
           actorName: users.name,

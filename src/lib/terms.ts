@@ -34,8 +34,16 @@ export function safeNextPath(raw: unknown, fallback = DEFAULT_TERMS_NEXT): strin
   return raw;
 }
 
-/** Platform operators run the service rather than use it, so the gate leaves them alone. */
-export function termsGateApplies(session: { role?: string | null; email: string | null | undefined }): boolean {
+/**
+ * Platform operators run the service rather than use it, so the gate leaves
+ * them alone, in a support view of a company too (its role there is accountant).
+ */
+export function termsGateApplies(session: {
+  role?: string | null;
+  email: string | null | undefined;
+  support?: unknown;
+}): boolean {
+  if (session.support) return false;
   return !resolvePlatformAdmin({ role: session.role, email: session.email });
 }
 
@@ -44,7 +52,7 @@ export function termsGateApplies(session: { role?: string | null; email: string 
  * Call it once the local user row has been read.
  */
 export function requireCurrentTerms(
-  session: { role?: string | null; email: string | null | undefined },
+  session: Parameters<typeof termsGateApplies>[0],
   local: TermsHolder,
   next: string,
 ): void {

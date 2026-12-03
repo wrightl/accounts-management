@@ -36,6 +36,7 @@ export const NOTIFICATION_EVENT_TYPES = [
   "hmrc.grant_expiring",
   "bank_feed.consent_expiring",
   "bank_feed.attention",
+  "support.access.used",
 ] as const;
 
 export type NotificationEventType = (typeof NOTIFICATION_EVENT_TYPES)[number];
@@ -240,6 +241,13 @@ export const NOTIFICATION_CATALOG: readonly NotificationEventDefinition[] = [
     description: "A bank feed can't fetch new transactions until someone signs in to the bank again",
     defaultRoles: ["admin", "user"],
     defaultChannels: { inApp: true, email: true, push: true },
+  },
+  {
+    type: "support.access.used",
+    label: "Support opened your books",
+    description: "Alfa support first uses the access an admin gave it",
+    defaultRoles: ["admin"],
+    defaultChannels: { inApp: true, email: true, push: false },
   },
 ] as const;
 

@@ -1111,6 +1111,32 @@ export const reimbursementItems = pgTable(
   ],
 );
 
+/**
+ * A company admin's permission for Alfa support to see the company's books,
+ * read-only, until `expiresAt` or until revoked. A platform admin opens the
+ * company with it from the platform portal; see src/lib/support/access.ts.
+ */
+export const supportAccessGrants = pgTable(
+  "support_access_grants",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    grantedByUserId: uuid("granted_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    /** Why the admin turned it on, if they said. */
+    reason: text("reason"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    /** When support first opened the company with it, so the admins are told once. */
+    firstUsedAt: timestamp("first_used_at", { withTimezone: true }),
+  },
+  (t) => [index("idx_support_grants_company").on(t.companyId, t.expiresAt)],
+);
+
 /** Append-only audit trail of sensitive actions. */
 export const auditLog = pgTable(
   "audit_log",
@@ -3143,3 +3169,4 @@ export const itsaObligations = pgTable(
   },
   (t) => [index("idx_itsa_obligations_due").on(t.companyId, t.environment, t.dueDate)],
 );
+export type SupportAccessGrant = typeof supportAccessGrants.$inferSelect;

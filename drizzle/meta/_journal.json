@@ -869,6 +869,13 @@
       "when": 1796325352280,
       "tag": "0123_users_terms_acceptance",
       "breakpoints": true
+    },
+    {
+      "idx": 124,
+      "version": "7",
+      "when": 1796328622033,
+      "tag": "0124_support_access_grants",
+      "breakpoints": true
     }
   ]
 }

@@ -127,6 +127,7 @@ export const COMPANY_TABLES = [
   "reimbursements",
   "sendJobs",
   "shareholders",
+  "supportAccessGrants",
   "taxSubmissions",
   "userNotificationPreferences",
   "users",
