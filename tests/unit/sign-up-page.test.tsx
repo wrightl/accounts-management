@@ -67,6 +67,19 @@ describe("SignUpPage", () => {
     }
   });
 
+  it("lets a pricing link's ?plan win over a demo cookie left from an abandoned demo sign-up", async () => {
+    signUp.mockClear();
+    demoCookie.value = "1";
+    try {
+      render(await SignUpPage({ searchParams: Promise.resolve({ plan: "pro" }) }));
+      expect(signUp).not.toHaveBeenCalledWith(expect.objectContaining({ forceRedirectUrl: "/demo" }));
+      // The plan flow, not the demo sign-up.
+      expect(screen.getByText("Pick a plan")).toBeTruthy();
+    } finally {
+      demoCookie.value = undefined;
+    }
+  });
+
   it("leaves self-serve sign-ups on the provider's onboarding default", async () => {
     signUp.mockClear();
     render(await SignUpPage({ searchParams: Promise.resolve({}) }));
