@@ -15,6 +15,7 @@ const mockServerEnv = vi.hoisted(() =>
 const mockExtractPdfText = vi.hoisted(() => vi.fn());
 const mockRenderPdfFirstPagePng = vi.hoisted(() => vi.fn());
 const mockIsPdfBytes = vi.hoisted(() => vi.fn());
+const mockLogPlatformEvent = vi.hoisted(() => vi.fn());
 
 vi.mock("tesseract.js", () => ({
   createWorker: mockCreateWorker,
@@ -27,6 +28,11 @@ vi.mock("@/env", () => ({
 vi.mock("ai", () => ({
   generateText: mockGenerateText,
   Output: { object: (opts: unknown) => opts },
+}));
+
+// Gateway failures are logged through a server-only module, loaded lazily.
+vi.mock("@/lib/platform-log", () => ({
+  logPlatformEvent: mockLogPlatformEvent,
 }));
 
 vi.mock("@/lib/expenses/receipt-pdf", () => ({
@@ -158,6 +164,15 @@ describe("extractReceiptFromBytes", () => {
     expect(result.description).toBe("Microsoft Limited");
     expect(result.amountPounds).toBe("70.07");
     expect(result.spentAt).toBe("2026-07-09");
+    await vi.waitFor(() =>
+      expect(mockLogPlatformEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          level: "error",
+          source: "receipt-ocr.ai_gateway",
+          message: expect.stringContaining("model does not support PDF input"),
+        }),
+      ),
+    );
   });
 
   it("fills gaps in the model's answer from local OCR", async () => {
