@@ -68,7 +68,9 @@ export async function updateCompany(formData: FormData): Promise<ActionResult> {
         companyNumber:
           current.entityType === "limited_company" ? rest.companyNumber : null,
         // A company's UTR for Corporation Tax, or a sole trader's for Self Assessment.
-        utr: sealUtr(rest.utr),
+        // Left alone when the form sends it blank and the stored one didn't
+        // open (its key is gone), so saving other settings never wipes it.
+        ...(rest.utr || current.utr ? { utr: sealUtr(rest.utr) } : {}),
         fixedAssetThresholdPence: rest.fixedAssetThresholdPence,
       };
       const db = getDb();

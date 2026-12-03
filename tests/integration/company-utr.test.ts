@@ -3,16 +3,27 @@ import { eq } from "drizzle-orm";
 import { createTestDb, type TestDatabase } from "@/db/pglite";
 import { setTestDb, type Database } from "@/db";
 import { companies, users } from "@/db/schema";
+import { LEGAL_TERMS_VERSION } from "@/lib/legal";
 import { seedCompany } from "@/lib/test/seed-company";
 import { canStoreUtr, openUtr, sealUtr, utrNeedsSealing } from "@/lib/company-utr";
 import { getCompany } from "@/lib/tenant";
 import { getCompanySettings } from "@/lib/settings/queries";
 import { updateCompany } from "@/actions/settings";
+import { completeOnboarding } from "@/actions/onboarding";
 import { migration as sealCompanyUtrs } from "@/db/data-migrations/0007_seal_company_utrs";
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), unstable_cache: <T,>(fn: T) => fn }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    // Onboarding reads the plan chosen at sign-up: a trial, so nothing goes to Stripe.
+    get: (name: string) => (name === "alfa_signup_plan" ? { name, value: '{"plan":"trial"}' } : undefined),
+    set: () => {},
+    delete: () => {},
+  }),
+}));
+vi.mock("@/lib/email", () => ({ sendEmail: vi.fn(async () => ({ id: "email_1" })) }));
 vi.mock("@clerk/nextjs/server", () => ({
   auth: vi.fn(async () => ({ userId: "user_clerk_utr", sessionClaims: {} })),
   currentUser: vi.fn(async () => ({
@@ -142,6 +153,23 @@ describe("saving business settings", () => {
     expect((await getCompany(companyId)).utr).toBe(UTR);
   });
 
+  it("keeps a UTR it can't open when other settings are saved with it blank", async () => {
+    setKeys(OTHER_KEY);
+    const lost = sealUtr(UTR)!;
+    await db.update(companies).set({ utr: lost }).where(eq(companies.id, companyId));
+    setKeys(KEY);
+    expect((await getCompany(companyId)).utr).toBeNull();
+    const result = await updateCompany(settingsForm(""));
+    expect(result.ok).toBe(true);
+    expect(await storedUtr()).toBe(lost);
+  });
+
+  it("clears a UTR that opened when the form sends it blank", async () => {
+    await db.update(companies).set({ utr: sealUtr(UTR) }).where(eq(companies.id, companyId));
+    expect((await updateCompany(settingsForm(""))).ok).toBe(true);
+    expect(await storedUtr()).toBeNull();
+  });
+
   it("refuses a UTR when no key is set, and saves nothing", async () => {
     setKeys(undefined);
     const result = await updateCompany(settingsForm(UTR));
@@ -200,5 +228,48 @@ describe("data migration 0007_seal_company_utrs", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe("onboarding a sole trader", () => {
+  beforeEach(async () => {
+    await db.insert(users).values({
+      clerkUserId: "user_clerk_utr",
+      email: "owner@utr.example",
+      name: "Owner",
+      role: "pending",
+      termsAcceptedVersion: LEGAL_TERMS_VERSION,
+      termsAcceptedAt: new Date(),
+    });
+  });
+
+  function onboardingForm(utr: string): FormData {
+    const form = new FormData();
+    form.set("entityType", "sole_trader");
+    form.set("userName", "Owner Test");
+    form.set("name", "Owner Trading");
+    form.set("legalName", "Owner Test");
+    form.set("financialYearEndMonth", "3");
+    form.set("utr", utr);
+    return form;
+  }
+
+  async function ownerTrading() {
+    return db.select().from(companies).where(eq(companies.name, "Owner Trading"));
+  }
+
+  it("stores the UTR sealed", async () => {
+    await completeOnboarding(onboardingForm(UTR));
+    const [company] = await ownerTrading();
+    expect(company!.utr!.startsWith("v1.")).toBe(true);
+    expect(company!.utr).not.toContain(UTR);
+    expect(openUtr(company!.utr)).toBe(UTR);
+  });
+
+  it("refuses a UTR when no key is set, and creates no company", async () => {
+    setKeys(undefined);
+    const result = await completeOnboarding(onboardingForm(UTR));
+    expect(result.ok).toBe(false);
+    expect(await ownerTrading()).toHaveLength(0);
   });
 });
