@@ -6,7 +6,7 @@ import { users } from "@/db/schema";
 import { LEGAL_TERMS_VERSION } from "@/lib/legal";
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), unstable_cache: <T,>(fn: T) => fn }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
 vi.mock("next/navigation", () => ({
   redirect: vi.fn((url: string) => {
@@ -25,6 +25,10 @@ vi.mock("@clerk/nextjs/server", () => ({
 
 const { acceptTerms } = await import("@/actions/legal");
 const { completeOnboarding } = await import("@/actions/onboarding");
+const { startDemoCopy } = await import("@/actions/demo");
+const { default: AppLayout } = await import("@/app/(app)/layout");
+const { default: OnboardingPage } = await import("@/app/onboarding/page");
+const { default: DemoPage } = await import("@/app/demo/page");
 
 let ctx: Awaited<ReturnType<typeof createTestDb>>;
 let db: TestDatabase;
@@ -84,5 +88,38 @@ describe("completeOnboarding", () => {
     form.set("financialYearEndMonth", "3");
     const result = await completeOnboarding(form);
     expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/agree to the terms/i) });
+  });
+});
+
+describe("startDemoCopy", () => {
+  it("is refused until the terms are agreed", async () => {
+    const result = await startDemoCopy("ltd");
+    expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/agree to the terms/i) });
+  });
+});
+
+describe("pages send someone who hasn't agreed to the gate", () => {
+  it.each([
+    ["app layout", () => AppLayout({ children: null }), "/dashboard"],
+    ["onboarding", () => OnboardingPage(), "/onboarding"],
+    ["demo", () => DemoPage(), "/demo"],
+  ])("%s", async (_name, render, next) => {
+    await expect(render()).rejects.toThrow(`REDIRECT:/accept-terms?next=${encodeURIComponent(next)}`);
+  });
+
+  it("sends them again when they agreed to an older version", async () => {
+    await db
+      .update(users)
+      .set({ termsAcceptedVersion: "2020-01-01", termsAcceptedAt: new Date("2020-01-01") })
+      .where(eq(users.clerkUserId, "user_clerk_newbie"));
+    await expect(OnboardingPage()).rejects.toThrow("REDIRECT:/accept-terms?next=%2Fonboarding");
+
+    const form = new FormData();
+    form.set("agree", "on");
+    form.set("next", "/onboarding");
+    await expect(acceptTerms(form)).rejects.toThrow("REDIRECT:/onboarding");
+    const row = await newbie();
+    expect(row.termsAcceptedVersion).toBe(LEGAL_TERMS_VERSION);
+    expect(row.termsAcceptedAt!.getFullYear()).toBeGreaterThan(2020);
   });
 });
