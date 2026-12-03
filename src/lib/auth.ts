@@ -13,6 +13,7 @@ import { companies, type EntityType } from "@/db/schema";
 import { findLocalUser } from "@/lib/users";
 import { resolvePlatformAdmin } from "@/lib/bootstrap";
 import { clerkErrorMessage } from "@/lib/clerk-invite";
+import { DEMO_BLOCKED_PERMISSIONS, DEMO_REFUSAL } from "@/lib/demo/guard";
 
 type ClerkUser = Awaited<ReturnType<typeof currentUser>>;
 
@@ -31,6 +32,8 @@ export interface SessionUser {
   /** Null until onboarding completes. */
   companyId: string | null;
   entityType: EntityType | null;
+  /** The active company is a demo (`companies.is_demo`): outward actions are refused. */
+  isDemo: boolean;
 }
 
 export type ActionAuth =
@@ -81,6 +84,7 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
   let localUserId: string | null = null;
   let companyId: string | null = null;
   let entityType: EntityType | null = null;
+  let isDemo = false;
   let localEmail: string | null = null;
   let localName: string | null = null;
 
@@ -96,11 +100,12 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
         if (companyId) {
           const db = getDb();
           const [company] = await db
-            .select({ entityType: companies.entityType })
+            .select({ entityType: companies.entityType, isDemo: companies.isDemo })
             .from(companies)
             .where(eq(companies.id, companyId))
             .limit(1);
           entityType = company?.entityType ?? null;
+          isDemo = company?.isDemo ?? false;
         }
       }
     } catch (error) {
@@ -126,6 +131,7 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
     localUserId,
     companyId,
     entityType,
+    isDemo,
   };
 }
 
@@ -137,9 +143,18 @@ export async function requireUser(): Promise<SessionUser> {
 }
 
 /** Whether the current user holds a permission. */
+/**
+ * Whether this user may use a permission here: their role allows it, and it
+ * isn't one a demo company refuses (DEMO_BLOCKED_PERMISSIONS). Pages and
+ * actions both go through this, so a demo never shows a button it refuses.
+ */
+function allowed(user: Pick<SessionUser, "role" | "isDemo"> | null, permission: Permission): boolean {
+  if (!user || !can(user.role, permission)) return false;
+  return !(user.isDemo && DEMO_BLOCKED_PERMISSIONS.has(permission));
+}
+
 export async function hasPermission(permission: Permission): Promise<boolean> {
-  const user = await getCurrentUser();
-  return can(user?.role, permission);
+  return allowed(await getCurrentUser(), permission);
 }
 
 /**
@@ -149,7 +164,7 @@ export async function hasPermission(permission: Permission): Promise<boolean> {
  */
 export async function requirePermission(permission: Permission): Promise<SessionUser> {
   const user = await requireUser();
-  if (!can(user.role, permission)) {
+  if (!allowed(user, permission)) {
     throw new ForbiddenError(permission);
   }
   return user;
@@ -188,6 +203,9 @@ export async function requireActionPermission(
   if (!can(user.role, permission)) {
     return { ok: false, error: "You do not have permission to do that." };
   }
+  if (!allowed(user, permission)) {
+    return { ok: false, error: DEMO_REFUSAL };
+  }
   return { ok: true, user };
 }
 
@@ -197,7 +215,7 @@ export async function requireActionPermission(
  */
 export async function guardPage(permission: Permission): Promise<SessionUser> {
   const user = await requireUser();
-  if (!can(user.role, permission)) redirect("/dashboard");
+  if (!allowed(user, permission)) redirect("/dashboard");
   return user;
 }
 

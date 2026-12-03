@@ -28,6 +28,8 @@ export async function GET(request: NextRequest) {
   const user = await getCurrentUser();
   if (!user) return Response.redirect(`${appBaseUrl()}/sign-in`, 303);
   if (!user.companyId || !user.localUserId || !can(user.role, "tax:connect")) return backToSettings("forbidden");
+  // A demo company never holds an HMRC login (see src/lib/demo/guard.ts).
+  if (user.isDemo) return backToSettings("forbidden");
 
   const params = request.nextUrl.searchParams;
   // HMRC sends error=access_denied when the admin chooses not to grant access.

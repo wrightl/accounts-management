@@ -4,6 +4,7 @@ import { getDb } from "@/db";
 import { companies, users, vatObligations } from "@/db/schema";
 import { formatIsoDateLong, todayIsoDate } from "@/lib/dates";
 import { sendEmail } from "@/lib/email";
+import { demoReference, isDemoCompany } from "@/lib/demo/guard";
 import { reportError } from "@/lib/errors/report";
 import { escapeHtml } from "@/lib/html";
 import { hmrcEnvironment } from "@/lib/hmrc/config";
@@ -102,6 +103,37 @@ export async function submitVatReturn(params: {
     submittedByUserId: userId,
     lockThrough: period.periodEnd,
   };
+
+  // A demo company's return goes through every check above and is recorded
+  // and locked like a real one, but nothing is sent: HMRC never sees it.
+  if (await isDemoCompany(companyId)) {
+    const claim = await beginTaxSubmission({ ...record, now });
+    if (!claim.ok) {
+      return {
+        ok: false,
+        error:
+          claim.reason === "in_flight"
+            ? "This return is already on its way. Wait a minute, then refresh the page."
+            : "This return has already been submitted from Alfa.",
+      };
+    }
+    const receipt = demoVatReceipt(claim.submissionId, result.netVatPence, now);
+    await recordTaxSubmission({
+      ...record,
+      submissionId: claim.submissionId,
+      response: receipt,
+      httpStatus: 201,
+      receiptId: receipt.formBundleNumber,
+    });
+    await markObligationFiled(companyId, environment, periodKey, receipt.processingDate.slice(0, 10), userId);
+    await fileCorrections(companyId, periodKey, now, userId);
+    return {
+      ok: true,
+      submissionId: claim.submissionId,
+      receiptId: receipt.formBundleNumber,
+      processingDate: receipt.processingDate,
+    };
+  }
 
   // Make sure Alfa can call HMRC at all before claiming the period, so a
   // missing connection is reported as such, not as an unanswered attempt.
@@ -210,6 +242,20 @@ export async function submitVatReturn(params: {
     submissionId,
     receiptId: outcome.receipt.formBundleNumber,
     processingDate: outcome.receipt.processingDate,
+  };
+}
+
+/**
+ * The receipt a demo company is shown in place of HMRC's: shaped like HMRC's
+ * answer so the screens show it the same way, with a reference that starts
+ * DEMO- so nobody can take it for a real one.
+ */
+export function demoVatReceipt(submissionId: string, netVatPence: number, now: Date) {
+  return {
+    processingDate: now.toISOString(),
+    formBundleNumber: demoReference(submissionId),
+    paymentIndicator: netVatPence < 0 ? "BANK" : "DD",
+    demo: true,
   };
 }
 

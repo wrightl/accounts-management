@@ -318,13 +318,33 @@ export const companies = pgTable("companies", {
   suspendedReason: text("suspended_reason"),
   /**
    * A fictional company for sales demos (see `src/lib/demo`). Only the demo
-   * script sets it. Its data can be wiped and rebuilt, and it never emails clients.
+   * code sets it. Its data can be wiped and rebuilt, and it never emails clients.
    */
   isDemo: boolean("is_demo").notNull().default(false),
+  /**
+   * A prospect's own copy of a demo (`src/lib/demo/copy.ts`): who asked for
+   * it. Null for the shared demos the demo script sets up.
+   */
+  demoOwnerUserId: uuid("demo_owner_user_id").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+  /**
+   * When a prospect's demo copy is deleted by the daily cron. Set on every
+   * prospect's copy, whoever owns it now; null for the demos we keep.
+   */
+  demoExpiresAt: timestamp("demo_expires_at", { withTimezone: true }),
+  /**
+   * When a prospect's demo copy finished building. Until then it isn't handed
+   * out: a build cut off part way leaves a copy that is rebuilt, not opened.
+   */
+  demoReadyAt: timestamp("demo_ready_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [
   uniqueIndex("companies_stripe_connect_account_id_unique").on(t.stripeConnectAccountId),
+  index("idx_companies_demo_expires").on(t.demoExpiresAt).where(sql`${t.demoExpiresAt} is not null`),
+  // One copy of each demo business per person, however many requests race to build it.
+  uniqueIndex("uniq_companies_demo_owner_entity")
+    .on(t.demoOwnerUserId, t.entityType)
+    .where(sql`${t.demoOwnerUserId} is not null`),
 ]);
 
 /** Invoice, quote and credit note designs a company made in the template designer. */
@@ -1394,6 +1414,53 @@ export const directorLoanEntries = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [index("idx_director_loan_entries_company").on(t.companyId)],
+);
+
+/**
+ * What a trial balance line was taken as, when one is imported for the
+ * opening position. Alfa has no balance sheet, so only bank, director's loan
+ * and retained earnings (with the year's profit and loss lines) feed figures;
+ * the rest are kept for the accountant in the year-end pack.
+ */
+export const openingBalanceLineKindEnum = pgEnum("opening_balance_line_kind", [
+  "bank",
+  "debtors",
+  "creditors",
+  "vat",
+  "corporation_tax",
+  "paye",
+  "director_loan",
+  "share_capital",
+  "retained_earnings",
+  "profit_and_loss",
+  "fixed_assets",
+  "other_asset",
+  "other_liability",
+]);
+
+export type OpeningBalanceLineKind = (typeof openingBalanceLineKindEnum.enumValues)[number];
+
+/** The lines of the trial balance imported for companies.opening_balances_as_at. */
+export const openingBalanceLines = pgTable(
+  "opening_balance_lines",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    asAt: date("as_at").notNull(),
+    position: integer("position").notNull(),
+    accountName: text("account_name").notNull(),
+    accountCode: text("account_code"),
+    debitPence: integer("debit_pence").notNull().default(0),
+    creditPence: integer("credit_pence").notNull().default(0),
+    kind: openingBalanceLineKindEnum("kind").notNull(),
+    bankAccountId: uuid("bank_account_id").references(() => bankAccounts.id, { onDelete: "set null" }),
+    directorUserId: uuid("director_user_id").references(() => users.id, { onDelete: "set null" }),
+    importedByUserId: uuid("imported_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("idx_opening_balance_lines_company").on(t.companyId, t.asAt)],
 );
 
 export const dividendDeclarations = pgTable(

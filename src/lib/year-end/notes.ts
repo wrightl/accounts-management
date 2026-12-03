@@ -16,6 +16,9 @@ import {
   type SheetRow,
 } from "@/lib/year-end/sheets";
 import { TAB } from "@/lib/year-end/tabs";
+import { OPENING_LINE_KINDS } from "@/lib/opening-balances/trial-balance";
+
+const dayBefore = (iso: string): string => new Date(Date.parse(`${iso}T00:00:00Z`) - 864e5).toISOString().slice(0, 10);
 
 /** A record's row on its own tab, when it is in the pack. */
 export type NoteLinks = {
@@ -280,6 +283,38 @@ export function buildNotes(
         ...responseLines(opening),
       ],
       items: [opening],
+    });
+  }
+  const trialBalance = data.openingTrialBalance ?? [];
+  if (trialBalance.length > 0) {
+    const kindLabel = new Map(OPENING_LINE_KINDS.map((k) => [k.kind, k.label]));
+    openingNotes.push({
+      lines: [
+        {
+          kind: "text",
+          text: `A trial balance at ${formatIsoDateUk(dayBefore(period.from))} was imported for the position at the period start. Alfa took the opening retained earnings, director's loans and bank balances from it. Every line is below, with what Alfa took it as.`,
+        },
+        {
+          kind: "table",
+          columns: [
+            { key: "account", header: "Account" },
+            { key: "code", header: "Code" },
+            { key: "debit", header: "Debit (£)", total: true, keep: true },
+            { key: "credit", header: "Credit (£)", total: true, keep: true },
+            { key: "takenAs", header: "Taken as" },
+          ],
+          rows: trialBalance.map(
+            (l): Row => ({
+              account: l.accountName,
+              code: l.accountCode,
+              debit: amount(l.debitPence),
+              credit: amount(l.creditPence),
+              takenAs: kindLabel.get(l.kind) ?? l.kind,
+            }),
+          ),
+        },
+      ],
+      items: [],
     });
   }
   // An earlier pack's export shows an expense really was missed, so each of those

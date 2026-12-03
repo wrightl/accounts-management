@@ -533,7 +533,7 @@ export async function uploadReceipt(
 export async function extractReceiptFields(
   formData: FormData,
 ): Promise<ReceiptExtractionResult> {
-  return mutateWide("accounts:write", () => readReceiptFields(formData));
+  return mutateWide("accounts:write", ({ companyId }) => readReceiptFields(formData, companyId));
 }
 
 export async function deleteReceipt(receiptId: string): Promise<ActionResult> {

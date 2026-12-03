@@ -25,11 +25,101 @@ export const DEMO_COMPANY = {
 
 /** The two directors, who are also the only shareholders. */
 export const DEMO_DIRECTORS = {
-  lead: { name: "Sam Carter", shares: 60 },
+  lead: { name: "Sam Carter", shares: 60, email: "sam@brightwater-advisory.example.com" },
   second: { name: "Priya Shah", shares: 40, email: "priya.shah@brightwater-advisory.example.com" },
 } as const;
 
 export const DEMO_ACCOUNTANT_NAME = "Jordan Ellis";
+
+/** Which demo business: the limited company or the sole trader. */
+export type DemoStoryKey = "ltd" | "sole_trader";
+
+/**
+ * Everything that differs between the two demo businesses. Both share the
+ * same clients, projects and everyday costs; the sole trader works at a
+ * fraction of the scale (`revenueScale`), takes drawings instead of a salary
+ * and dividends, pays Self Assessment instead of corporation tax, and files
+ * quarterly Income Tax updates under Making Tax Digital.
+ */
+export interface DemoProfile {
+  key: DemoStoryKey;
+  entityType: "limited_company" | "sole_trader";
+  /** Seeds the story's random choices, so each business has its own history. */
+  seed: string;
+  company: {
+    name: string;
+    legalName: string;
+    slugBase: string;
+    companyNumber: string | null;
+    vatNumber: string;
+    addressLines: string;
+    email: string;
+    bankName: string;
+    bankAccountName: string;
+    sortCode: string;
+    accountNumber: string;
+    invoiceNumberPrefix: string;
+    invoicePaymentTermsDays: number;
+    openingReservesPence: number;
+    openingCurrentAccountPence: number;
+    openingSavingsPence: number;
+  };
+  /** The owner (lead director, or the sole trader) and the second person on the team. */
+  lead: { name: string; shares: number; email: string };
+  second: { name: string; shares: number; email: string };
+  /** Multiplies day rates, retainers and associate costs. */
+  revenueScale: number;
+}
+
+export const LTD_PROFILE: DemoProfile = {
+  key: "ltd",
+  entityType: "limited_company",
+  seed: "brightwater",
+  company: DEMO_COMPANY,
+  lead: DEMO_DIRECTORS.lead,
+  second: DEMO_DIRECTORS.second,
+  revenueScale: 1,
+};
+
+export const SOLE_TRADER_PROFILE: DemoProfile = {
+  key: "sole_trader",
+  entityType: "sole_trader",
+  seed: "morgan-strategy",
+  company: {
+    name: "Morgan Strategy",
+    legalName: "Alex Morgan trading as Morgan Strategy",
+    slugBase: "morgan-strategy-demo",
+    companyNumber: null,
+    vatNumber: "GB 274 5518 32",
+    addressLines: "Studio 2, The Paintworks\nBath Road\nBristol\nBS4 3EH",
+    email: "alex@morgan-strategy.example.com",
+    bankName: "Starling Bank",
+    bankAccountName: "Alex Morgan",
+    sortCode: "60-83-71",
+    accountNumber: "52917384",
+    invoiceNumberPrefix: "MS",
+    invoicePaymentTermsDays: 30,
+    openingReservesPence: 0,
+    openingCurrentAccountPence: 1_400_000,
+    openingSavingsPence: 800_000,
+  },
+  lead: { name: "Alex Morgan", shares: 0, email: "alex@morgan-strategy.example.com" },
+  second: { name: "Jamie Fox", shares: 0, email: "jamie.fox@morgan-strategy.example.com" },
+  revenueScale: 0.3,
+};
+
+export const DEMO_PROFILES: Record<DemoStoryKey, DemoProfile> = {
+  ltd: LTD_PROFILE,
+  sole_trader: SOLE_TRADER_PROFILE,
+};
+
+/** The profile for a demo company, from its entity type. */
+export function demoProfileFor(entityType: string | null | undefined): DemoProfile {
+  return entityType === "sole_trader" ? SOLE_TRADER_PROFILE : LTD_PROFILE;
+}
+
+/** A made-up National Insurance number in HMRC's format, for the sole trader. */
+export const DEMO_NINO = "ZY999999A";
 
 export type PayHabit = "prompt" | "average" | "slow";
 
@@ -336,3 +426,76 @@ export const DEMO_TRIPS = [
   ["Bristol", "Gloucester", 37],
   ["Bristol", "Exeter", 83],
 ] as const;
+
+/**
+ * Clients abroad, billed in their own currency. Advice to a business outside
+ * the UK is outside the scope of UK VAT, so their invoices carry no VAT.
+ * `fxRate` is roughly what £1 buys in that currency; each invoice's rate
+ * wanders a little around it, and the client pays the exact foreign amount,
+ * so the pounds received differ slightly from the pounds booked.
+ */
+export const DEMO_FOREIGN_CLIENTS: ReadonlyArray<
+  DemoClientSpec & {
+    currency: "USD" | "EUR";
+    fxRate: number;
+    /** Invoice every this many months, from `from` to today. */
+    everyMonths: number;
+    /** Net amount per invoice, in the currency's minor units: [min, max]. */
+    amountMinor: readonly [number, number];
+    service: string;
+  }
+> = [
+  {
+    key: "lumen",
+    name: "Lumen Analytics Inc.",
+    contact: "Dana Whitfield",
+    email: "ap@lumen-analytics.example.com",
+    address: "455 Market Street, Suite 900\nSan Francisco, CA 94105\nUnited States",
+    from: { end: 14 },
+    until: null,
+    habit: "average",
+    termsDays: 30,
+    currency: "USD",
+    fxRate: 1.27,
+    everyMonths: 2,
+    amountMinor: [850_000, 1_250_000],
+    service: "UK market entry advisory",
+    notes: "US client entering the UK market. Invoiced in US dollars.",
+  },
+  {
+    key: "kessler",
+    name: "Kessler Beratung GmbH",
+    contact: "Jonas Kessler",
+    email: "buchhaltung@kessler-beratung.example.com",
+    address: "Friedrichstraße 120\n10117 Berlin\nGermany",
+    from: { end: 5 },
+    until: null,
+    habit: "prompt",
+    termsDays: 21,
+    currency: "EUR",
+    fxRate: 1.17,
+    everyMonths: 1,
+    amountMinor: [420_000, 560_000],
+    service: "Operating model review",
+    notes: "German partner firm. Invoiced in euros.",
+  },
+];
+
+/** Audit action for a prospect starting a demo copy, filed with no company so it outlives the copy. */
+export const DEMO_COPY_CREATED_ACTION = "demo.copy.created";
+
+/**
+ * A demo's made-up people (the second person and the accountant) get an
+ * address here: `.invalid` can never receive mail, and nobody can verify one
+ * at sign-up, so no real person can ever claim their rows.
+ */
+export const DEMO_CHARACTER_DOMAIN = "demo.invalid";
+
+/** The address a copy's made-up person has, unique to the copy. */
+export function demoCharacterEmail(companyId: string, who: "second" | "accountant"): string {
+  return `${who}.${companyId.replace(/-/g, "")}@${DEMO_CHARACTER_DOMAIN}`;
+}
+
+export function isDemoCharacterEmail(email: string | null | undefined): boolean {
+  return !!email && email.toLowerCase().endsWith(`@${DEMO_CHARACTER_DOMAIN}`);
+}

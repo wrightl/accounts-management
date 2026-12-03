@@ -1,4 +1,5 @@
 import "server-only";
+import { aiCallAllowed } from "@/lib/demo/guard";
 import { generateText, Output } from "ai";
 import { z } from "zod";
 import { and, desc, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
@@ -159,7 +160,9 @@ export async function suggestBankCategories(companyId: string): Promise<{
   }
 
   if (leftover.length === 0) return { fromHistory, fromAi: 0, aiUnavailable: false };
-  if (!aiGatewayConfigured()) return { fromHistory, fromAi: 0, aiUnavailable: true };
+  if (!aiGatewayConfigured() || !(await aiCallAllowed(companyId))) {
+    return { fromHistory, fromAi: 0, aiUnavailable: true };
+  }
 
   const examples = [...learned.entries()]
     .sort((a, b) => b[1].count - a[1].count)

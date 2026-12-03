@@ -37,6 +37,8 @@ export interface UserMembership {
   companyName: string;
   logoUrl: string | null;
   role: TenantRole;
+  /** A demo company, shown as such in the company switcher. */
+  isDemo: boolean;
 }
 
 function mapUserRow(row: typeof users.$inferSelect): LocalUser {
@@ -139,6 +141,7 @@ export async function listUserMemberships(
       companyName: companies.name,
       logoUrl: companies.logoUrl,
       role: companyMemberships.role,
+      isDemo: companies.isDemo,
     })
     .from(companyMemberships)
     .innerJoin(companies, eq(companies.id, companyMemberships.companyId))
@@ -149,6 +152,7 @@ export async function listUserMemberships(
     companyName: row.companyName,
     logoUrl: row.logoUrl,
     role: isTenantRole(row.role) ? row.role : DEFAULT_ROLE,
+    isDemo: row.isDemo,
   }));
 }
 

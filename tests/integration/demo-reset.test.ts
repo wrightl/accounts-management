@@ -8,9 +8,12 @@ import {
   clients,
   companies,
   expenseReceipts,
+  companyMemberships,
   expenses,
+  hmrcConnections,
   invoices,
   payments,
+  pushSubscriptions,
   sendJobs,
 } from "@/db/schema";
 import { seedCompany } from "@/lib/test/seed-company";
@@ -170,6 +173,53 @@ describe("demo company", () => {
     expect(await countFor(demoId)).toEqual(before);
     expect(await countFor(otherId)).toEqual(otherBefore);
     expect(await db.select().from(clients).where(eq(clients.id, extra!.id))).toEqual([]);
+  }, 120_000);
+
+  it("leaves people's push subscriptions alone: they're for their devices, not the demo", async () => {
+    const [member] = await db
+      .select({ userId: companyMemberships.userId })
+      .from(companyMemberships)
+      .where(eq(companyMemberships.companyId, demoId))
+      .limit(1);
+    await db.insert(pushSubscriptions).values({
+      userId: member!.userId,
+      companyId: demoId,
+      platform: "web",
+      endpoint: "https://push.example.com/device-1",
+    });
+    await resetDemoCompany({ companyId: demoId });
+    const subs = await db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, member!.userId));
+    expect(subs).toHaveLength(1);
+  }, 120_000);
+
+  it("takes turns when two resets run at once, leaving one HMRC history", async () => {
+    await Promise.all([resetDemoCompany({ companyId: demoId }), resetDemoCompany({ companyId: demoId })]);
+    const links = await db.select().from(hmrcConnections).where(eq(hmrcConnections.companyId, demoId));
+    expect(links).toHaveLength(1);
+    expect(await countFor(demoId)).toMatchObject({ invoices: expect.any(Number) });
+  }, 240_000);
+
+  it("replaces an HMRC link and drops a Stripe account a visitor connected", async () => {
+    // As if a visitor had connected their own HMRC login and Stripe account.
+    await db
+      .update(hmrcConnections)
+      .set({ accessTokenSealed: "visitor-token", refreshTokenSealed: "visitor-token" })
+      .where(eq(hmrcConnections.companyId, demoId));
+    await db
+      .update(companies)
+      .set({ stripeConnectAccountId: "acct_visitor", stripeConnectChargesEnabled: true })
+      .where(eq(companies.id, demoId));
+
+    await resetDemoCompany({ companyId: demoId });
+
+    const links = await db.select().from(hmrcConnections).where(eq(hmrcConnections.companyId, demoId));
+    expect(links).toHaveLength(1);
+    expect(links[0]!.accessTokenSealed).not.toBe("visitor-token");
+    const [company] = await db
+      .select({ account: companies.stripeConnectAccountId, charges: companies.stripeConnectChargesEnabled })
+      .from(companies)
+      .where(eq(companies.id, demoId));
+    expect(company).toEqual({ account: null, charges: false });
   }, 120_000);
 
   it("refuses to reset or wipe a company that isn't a demo", async () => {

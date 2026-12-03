@@ -1,4 +1,7 @@
+import Link from "next/link";
 import { cookies } from "next/headers";
+import { hasRealCompany } from "@/lib/demo/copy";
+import { DEMO_INTENT_COOKIE } from "@/lib/demo/intent";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { isPlatformAdmin } from "@/lib/platform";
@@ -32,11 +35,17 @@ export default async function OnboardingPage() {
   if (isPlatformAdmin(user)) {
     redirect("/platform");
   }
-  if (user.companyId) {
+  // Someone exploring only a demo copy still sets up their own business here.
+  if (user.companyId && (!user.localUserId || (await hasRealCompany(user.localUserId)))) {
     redirect("/dashboard");
   }
 
   const jar = await cookies();
+  // Signed up from "Explore the demo": the demo picker, not company setup.
+  // Opening a demo or choosing their own business clears this.
+  if (jar.get(DEMO_INTENT_COOKIE)) {
+    redirect("/demo");
+  }
   const initialPlanChoice = parseSignupPlanCookie(
     jar.get(SIGNUP_PLAN_COOKIE)?.value,
   );
@@ -50,8 +59,11 @@ export default async function OnboardingPage() {
 
   return (
     <main className="flex min-h-screen flex-col bg-canvas">
-      <header className="flex items-center border-b border-border bg-surface px-6 py-4">
+      <header className="flex items-center justify-between border-b border-border bg-surface px-6 py-4">
         <Logo size={36} />
+        <Link href="/demo" className="text-sm underline underline-offset-2">
+          Try a demo business first
+        </Link>
       </header>
       <div className="mx-auto w-full max-w-4xl flex-1 px-6 py-12">
         <OnboardingForm

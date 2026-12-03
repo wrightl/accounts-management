@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createTestDb, type TestDatabase } from "@/db/pglite";
@@ -178,6 +180,26 @@ describe("importing invoices", () => {
       .where(eq(invoiceLineItems.invoiceId, inv.id));
     expect(lines.map((l) => l.vatRate).sort()).toEqual([0, 20]);
     expect(inv.vatPence).toBe(2_000);
+  });
+
+  it("imports a Xero export as it comes, keeping its VAT codes", async () => {
+    const csv = readFileSync(join(__dirname, "../fixtures/imports/xero-invoices.csv"), "utf8");
+    await importCsv(csv);
+    const inv = await byNumber("INV-0101");
+    expect(inv.grossPence).toBe(130_000);
+    const lines = await db
+      .select()
+      .from(invoiceLineItems)
+      .where(eq(invoiceLineItems.invoiceId, inv.id))
+      .orderBy(invoiceLineItems.position);
+    expect(lines.map((l) => [l.vatRate, l.taxCode, l.taxCodeNeedsReview])).toEqual([
+      [20, "standard", false],
+      [0, "zero_rated", false],
+    ]);
+    const exempt = await byNumber("INV-0102");
+    const [exemptLine] = await db.select().from(invoiceLineItems).where(eq(invoiceLineItems.invoiceId, exempt.id));
+    expect(exemptLine.taxCode).toBe("exempt");
+    expect(await byNumber("INV-0090")).toBeUndefined();
   });
 
   it("counts the whole total as income when the company isn't VAT registered", async () => {

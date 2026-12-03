@@ -3,7 +3,7 @@ import React from "react";
 import { deflateSync } from "node:zlib";
 import { Document, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
 import type { ReceiptSpec } from "@/lib/demo/generate";
-import { DEMO_COMPANY } from "@/lib/demo/story";
+import type { DemoProfile } from "@/lib/demo/story";
 
 /**
  * Receipt PDFs and the logo for the demo company. Receipts use PDF's built-in
@@ -123,7 +123,7 @@ function chunk(type: string, data: Uint8Array): Buffer {
 }
 
 /** The Brightwater logo: a teal disc with two white waves, as a 256px PNG. */
-export function drawLogoPng(size = 256): Buffer {
+export function drawLogoPng(size = 256, colour: readonly [number, number, number] = [13, 116, 110]): Buffer {
   const rows: Buffer[] = [];
   const centre = size / 2;
   const radius = size * 0.47;
@@ -139,7 +139,7 @@ export function drawLogoPng(size = 256): Buffer {
       const wave = (offset: number) =>
         Math.abs(y - (centre + offset + Math.sin((x / size) * Math.PI * 2.2) * size * 0.07)) < size * 0.045;
       const white = wave(-size * 0.08) || wave(size * 0.12);
-      const [r, g, b] = white ? [255, 255, 255] : [13, 116, 110];
+      const [r, g, b] = white ? [255, 255, 255] : colour;
       const i = 1 + x * 4;
       row[i] = r;
       row[i + 1] = g;
@@ -166,4 +166,10 @@ export function receiptFilename(r: ReceiptSpec): string {
   return `${slug}-${r.date}.pdf`;
 }
 
-export const DEMO_LOGO_FILENAME = `${DEMO_COMPANY.slugBase}-logo.png`;
+/** The logo's file name and colour for each demo business. */
+export function demoLogo(profile: DemoProfile): { filename: string; colour: readonly [number, number, number] } {
+  return {
+    filename: `${profile.company.slugBase}-logo.png`,
+    colour: profile.entityType === "sole_trader" ? [122, 63, 145] : [13, 116, 110],
+  };
+}

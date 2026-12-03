@@ -1,4 +1,5 @@
 import "server-only";
+import { aiCallAllowed } from "@/lib/demo/guard";
 import { generateText, Output } from "ai";
 import { z } from "zod";
 import { and, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
@@ -50,6 +51,7 @@ export async function suggestReceiptMatches(
   today: string = todayIsoDate(),
 ): Promise<{ suggested: number; aiUnavailable: boolean }> {
   if (!aiGatewayConfigured()) return { suggested: 0, aiUnavailable: true };
+  if (!(await aiCallAllowed(companyId))) return { suggested: 0, aiUnavailable: true };
   const db = getDb();
   const since = addDays(today, -LOOKBACK_DAYS);
 

@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { refuseInDemo } from "@/lib/demo/guard";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { clerkClient } from "@clerk/nextjs/server";
@@ -86,6 +87,8 @@ export async function updateUserRole(
   return mutate(
     "users:manage",
     async ({ session, companyId }) => {
+      const refused = refuseInDemo(session);
+      if (refused) return refused;
       if (!session.userId) return { ok: false, error: "Not signed in" };
       return changeCompanyMemberRole({
         companyId,
@@ -122,7 +125,9 @@ export async function inviteUser(formData: FormData): Promise<ActionResult> {
 
   return mutate(
     "users:manage",
-    async ({ companyId, localUserId }) => {
+    async ({ session, companyId, localUserId }) => {
+      const refused = refuseInDemo(session);
+      if (refused) return refused;
       if (isPlatformAdminEmail(email)) {
         return {
           ok: false,
@@ -157,10 +162,13 @@ export async function inviteUser(formData: FormData): Promise<ActionResult> {
           };
         }
 
-        const memberships = await listUserMemberships(existing.id);
+        // A demo copy someone explored doesn't count as belonging elsewhere.
+        const all = await listUserMemberships(existing.id);
+        const memberships = all.filter((m) => !m.isDemo);
+        const demoOnly = all.length > 0 && memberships.length === 0;
         const belongsElsewhere =
           memberships.length > 0 ||
-          (existing.companyId != null && existing.companyId !== companyId);
+          (!demoOnly && existing.companyId != null && existing.companyId !== companyId);
         const accountantOnly =
           existing.role === "accountant" &&
           memberships.every((m) => m.role === "accountant");
@@ -229,6 +237,10 @@ export async function inviteUser(formData: FormData): Promise<ActionResult> {
         await upsertMembership(userId, companyId, role);
       }
 
+      // Someone who has only explored a demo already has an account: no sign-up invitation.
+      if (existing?.clerkUserId && (await listUserMemberships(existing.id)).some((m) => m.isDemo)) {
+        return { ok: true, id: userId };
+      }
       const invited = await sendClerkInvitation(email, {
         companyId,
         invitedByUserId: localUserId,
@@ -251,7 +263,7 @@ export async function inviteUser(formData: FormData): Promise<ActionResult> {
 export async function revokeUserInvite(userId: string): Promise<ActionResult> {
   return mutate(
     "users:manage",
-    async ({ companyId }) => revokeCompanyInvite({ companyId, userId }),
+    async ({ session, companyId }) => refuseInDemo(session) ?? revokeCompanyInvite({ companyId, userId }),
     {
       audit: {
         action: "user.invite.revoke",
@@ -267,6 +279,7 @@ export async function deleteUser(userId: string): Promise<ActionResult> {
   return mutate(
     "users:manage",
     async ({ session, companyId }) =>
+      refuseInDemo(session) ??
       removeCompanyMember({
         companyId,
         userId,
@@ -307,6 +320,8 @@ export async function updateUser(userId: string, formData: FormData): Promise<Ac
   return mutate(
     "users:manage",
     async ({ session, companyId }) => {
+      const refused = refuseInDemo(session);
+      if (refused) return refused;
       const membership = await getMembership(parsed.data.userId, companyId);
       if (!membership) return { ok: false, error: "User not found" };
 

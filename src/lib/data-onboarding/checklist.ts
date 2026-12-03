@@ -109,10 +109,26 @@ function invoicesStep(facts: OnboardingFacts): Auto {
   return auto("todo", null, cutover);
 }
 
+/**
+ * The start date, plus a note when the invoice cutover or opening balances
+ * were set for a different date: they normally line up, so figures from
+ * before the start date aren't counted twice or left out.
+ */
+function startDateDetail(facts: OnboardingFacts, start: string, fmt: DateFormat): string {
+  const shown = formatIsoDate(start, fmt);
+  if (facts.invoiceCutoverDate && facts.invoiceCutoverDate !== start) {
+    return `${shown}. Your invoice cutover is ${formatIsoDate(facts.invoiceCutoverDate, fmt)}; it usually matches your start date`;
+  }
+  if (facts.openingBalancesAsAt && addDays(facts.openingBalancesAsAt, 1) !== start) {
+    return `${shown}. Your opening balances are as at ${formatIsoDate(facts.openingBalancesAsAt, fmt)}; they're usually for the day before your start date`;
+  }
+  return shown;
+}
+
 function autoState(id: StepId, facts: OnboardingFacts, start: string | null, fmt: DateFormat): Auto {
   switch (id) {
     case "start_date":
-      return start ? auto("done", formatIsoDate(start, fmt)) : auto("todo");
+      return start ? auto("done", startDateDetail(facts, start, fmt)) : auto("todo");
     case "bank":
       return bankStep(facts, start, fmt);
     case "clients":

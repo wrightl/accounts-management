@@ -1,18 +1,6 @@
 import "server-only";
-import { eq } from "drizzle-orm";
-import { getDb } from "@/db";
-import { companies } from "@/db/schema";
+import { isDemoCompany } from "@/lib/demo/guard";
 import { sendEmail, type EmailMessage, type EmailResult } from "@/lib/email";
-
-/** Whether the company is a demo company, whose clients are made up. */
-export async function isDemoCompany(companyId: string): Promise<boolean> {
-  const [row] = await getDb()
-    .select({ isDemo: companies.isDemo })
-    .from(companies)
-    .where(eq(companies.id, companyId))
-    .limit(1);
-  return row?.isDemo === true;
-}
 
 /**
  * Email a company's client (an invoice, reminder, quote or credit note).

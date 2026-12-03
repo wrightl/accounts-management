@@ -1,4 +1,5 @@
 import "server-only";
+import { aiCallAllowed } from "@/lib/demo/guard";
 import { parseReceiptFileAsync } from "@/lib/expenses/receipt-file";
 import {
   extractReceiptFromBytes,
@@ -21,6 +22,7 @@ export type ReceiptExtractionResult =
  */
 export async function readReceiptFields(
   formData: FormData,
+  companyId: string,
   fieldName = "receipt",
 ): Promise<ReceiptExtractionResult> {
   const parsed = await parseReceiptFileAsync(formData, fieldName);
@@ -28,9 +30,12 @@ export async function readReceiptFields(
 
   const ocr = await getReceiptOcrSettings();
   const providerRaw = ocr.provider ?? "local";
-  const provider: ReceiptOcrProvider = isReceiptOcrProvider(providerRaw)
+  const configured: ReceiptOcrProvider = isReceiptOcrProvider(providerRaw)
     ? providerRaw
     : "local";
+  // A demo company over its AI allowance reads receipts locally instead.
+  const provider: ReceiptOcrProvider =
+    configured === "local" || (await aiCallAllowed(companyId)) ? configured : "local";
 
   try {
     const extraction = await extractReceiptFromBytes(

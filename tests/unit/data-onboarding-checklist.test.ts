@@ -5,6 +5,8 @@ import {
   type OnboardingRecord,
 } from "@/lib/data-onboarding/checklist";
 import type { StepId } from "@/lib/data-onboarding/steps";
+import { MOVE_GUIDES, moveIntro } from "@/lib/data-onboarding/sources";
+import { stepsFor } from "@/lib/data-onboarding/steps";
 
 const empty: OnboardingFacts = {
   bankAccounts: [],
@@ -49,6 +51,23 @@ describe("buildChecklist", () => {
   it("ticks off the start date once one is chosen", () => {
     expect(step({}, "start_date", record({ recordsStartDate: null })).state).toBe("todo");
     expect(step({}, "start_date")).toMatchObject({ state: "done", detail: "2025-04-01" });
+  });
+
+  it("says when the invoice cutover or opening balances don't line up with the start date", () => {
+    expect(step({ invoiceCutoverDate: "2025-04-01", openingBalancesAsAt: "2025-03-31" }, "start_date").detail).toBe(
+      "2025-04-01",
+    );
+    expect(step({ invoiceCutoverDate: "2025-05-01" }, "start_date").detail).toBe(
+      "2025-04-01. Your invoice cutover is 2025-05-01; it usually matches your start date",
+    );
+    expect(step({ openingBalancesAsAt: "2024-03-31" }, "start_date").detail).toBe(
+      "2025-04-01. Your opening balances are as at 2024-03-31; they're usually for the day before your start date",
+    );
+  });
+
+  it("tells each import step how little it needs", () => {
+    const list = buildChecklist(empty, record(), "limited_company", "iso");
+    for (const s of list.steps.filter((s) => s.id !== "shareholders")) expect(s.tip).toBeTruthy();
   });
 
   describe("bank", () => {
@@ -179,5 +198,24 @@ describe("buildChecklist", () => {
       );
       expect(list.continueStepId).toBe("bank");
     });
+  });
+});
+
+describe("moving guides", () => {
+  it("covers each import step for Xero and QuickBooks", () => {
+    for (const source of ["xero", "quickbooks"] as const) {
+      const guide = MOVE_GUIDES.find((g) => g.source === source)!;
+      expect(guide.exports.map((e) => e.step)).toEqual(["bank", "clients", "invoices", "opening_balances"]);
+      expect(guide.beforeYouCancel).toBeTruthy();
+    }
+  });
+
+  it("only mentions opening balances when the checklist asks for them", () => {
+    const ltd = moveIntro(stepsFor("limited_company").map((s) => s.id));
+    const sole = moveIntro(stepsFor("sole_trader").map((s) => s.id));
+    expect(ltd).toContain("four things");
+    expect(ltd).toContain("opening balances");
+    expect(sole).toContain("three things");
+    expect(sole).not.toContain("opening balances");
   });
 });
