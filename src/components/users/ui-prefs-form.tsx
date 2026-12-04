@@ -59,7 +59,14 @@ function PrefField({
   );
 }
 
-export function UiPrefsForm({ prefs: rawPrefs }: { prefs: unknown }) {
+export function UiPrefsForm({
+  prefs: rawPrefs,
+  showMenuLink = true,
+}: {
+  prefs: unknown;
+  /** Off where there's no company, so no Menu and view page (platform staff). */
+  showMenuLink?: boolean;
+}) {
   const prefs = parseUiPrefs(rawPrefs);
   const router = useRouter();
   const {
@@ -111,15 +118,20 @@ export function UiPrefsForm({ prefs: rawPrefs }: { prefs: unknown }) {
           >
             Make the app easier to use
           </Link>{" "}
-          for tips that work with your phone or computer settings. For Simple view and everyday
-          words, see{" "}
-          <Link
-            href="/settings/menu"
-            className="text-navy underline decoration-navy/30 underline-offset-2 hover:decoration-navy"
-          >
-            Menu and view
-          </Link>
-          .
+          for tips that work with your phone or computer settings.
+          {showMenuLink ? (
+            <>
+              {" "}
+              For Simple view and everyday words, see{" "}
+              <Link
+                href="/settings/menu"
+                className="text-navy underline decoration-navy/30 underline-offset-2 hover:decoration-navy"
+              >
+                Menu and view
+              </Link>
+              .
+            </>
+          ) : null}
         </p>
       </div>
 
