@@ -31,6 +31,7 @@ describe("assistant tools by role", () => {
       "company_overview",
       "directors_loans",
       "expenses_by_category",
+      "explain_report_figure",
       "get_invoice",
       "income_by_month",
       "money_owed_by_clients",
@@ -85,5 +86,11 @@ describe("figure explanations through the assistant", () => {
     expect(names("admin", false)).not.toContain("explain_safe_to_pay_figure");
     expect(names("accountant", true)).not.toContain("explain_figure");
     expect(names("accountant", true)).not.toContain("explain_safe_to_pay_figure");
+  });
+
+  it("give accountants the Reports and VAT figures but not the forecast", () => {
+    expect(names("accountant", true)).toContain("explain_report_figure");
+    expect(names("accountant", true)).not.toContain("explain_forecast_figure");
+    expect(names("user", false)).toContain("explain_forecast_figure");
   });
 });

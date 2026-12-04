@@ -26,6 +26,8 @@ import { DisplayDate } from "@/components/date-format-provider";
 import { PageHeader } from '@/components/ui/page-header';
 import { LinkMenuButton } from '@/components/ui/link-menu-button';
 import { Callout } from "@/components/ui/callout";
+import { ExplainFigure } from "@/components/ui/explain-figure";
+import { rangeKey } from "@/lib/explain/figure-ids";
 
 export default async function ReportsPage({
     searchParams,
@@ -70,6 +72,7 @@ export default async function ReportsPage({
         hasVatOnDocuments: vat.hasVatOnDocuments,
     });
     const exVat = showVat ? ' (ex VAT)' : '';
+    const range = rangeKey(from, to);
 
     return (
         <div>
@@ -155,7 +158,17 @@ export default async function ReportsPage({
                     rows={[
                         {
                             label: `Income (invoiced${showVat ? ', ex VAT' : ''})`,
-                            value: pnl.incomeFormatted,
+                            value: (
+                                <span className="inline-flex items-center gap-1">
+                                    {pnl.incomeFormatted}
+                                    <ExplainFigure
+                                        figure="reports.income"
+                                        period={range}
+                                        label="Income"
+                                        className="-my-1.5 -mr-2"
+                                    />
+                                </span>
+                            ),
                             note:
                                 pnl.creditNotePence > 0
                                     ? `After ${pnl.creditNoteFormatted} of credit notes`
@@ -164,7 +177,17 @@ export default async function ReportsPage({
                         { label: 'Other income', value: pnl.otherIncomeFormatted },
                         {
                             label: `Expenses${exVat}`,
-                            value: pnl.expenseFormatted,
+                            value: (
+                                <span className="inline-flex items-center gap-1">
+                                    {pnl.expenseFormatted}
+                                    <ExplainFigure
+                                        figure="reports.costs"
+                                        period={range}
+                                        label="Expenses"
+                                        className="-my-1.5 -mr-2"
+                                    />
+                                </span>
+                            ),
                             note:
                                 [
                                     pnl.writeOffPence > 0

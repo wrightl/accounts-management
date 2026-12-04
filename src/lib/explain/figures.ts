@@ -9,12 +9,16 @@ import {
   resolveOverviewPeriod,
 } from "@/lib/dashboard/queries";
 import { DEFAULT_DATE_FORMAT, formatIsoDate, todayIsoDate, type DateFormat } from "@/lib/dates";
+import { buildForecast, type ForecastEventKind } from "@/lib/forecast/engine";
+import { getForecastInputs } from "@/lib/forecast/queries";
 import { getDashboardKpis } from "@/lib/invoices/queries";
 import { getReservesPosition } from "@/lib/ledger/queries";
 import { formatGBP } from "@/lib/money";
-import { getProfitAndLoss } from "@/lib/reports/queries";
+import { defaultReportPeriod, getExpenseByCategory, getProfitAndLoss } from "@/lib/reports/queries";
 import type { Permission } from "@/lib/roles";
 import { getSafeToPay } from "@/lib/safe-to-pay/queries";
+import { getVatReturnForFiling } from "@/lib/vat-return/filing";
+import { listVatReturnPeriods } from "@/lib/vat-return/periods";
 import {
   FIGURE_PERMISSIONS,
   type FigureExplanation,
@@ -23,7 +27,11 @@ import {
 } from "@/lib/explain/figure-ids";
 
 export type ExplainContext = {
-  /** The Overview's `?period=` value, for figures that cover a period. */
+  /**
+   * The dates a figure covers, for figures that have them: the Overview's
+   * `?period=` value, a VAT return period's slug, or Reports' dates as
+   * `from_to`.
+   */
   period?: string | null;
   today?: string;
   dateFormat?: DateFormat;
@@ -32,7 +40,7 @@ export type ExplainContext = {
 type FigureDefinition = {
   /** Only limited companies have dividends, reserves and corporation tax. */
   ltdOnly?: boolean;
-  /** Whether the figure changes with the Overview's period. */
+  /** Whether the figure changes with the dates on its screen. */
   usesPeriod?: boolean;
   explain: (companyId: string, ctx: Required<ExplainContext>) => Promise<FigureExplanation>;
 };
@@ -48,6 +56,30 @@ function shown(parts: FigurePart[]): FigurePart[] {
   const nonZero = parts.filter((p) => p.pence !== 0);
   return nonZero.length > 0 ? nonZero : parts.slice(0, 1);
 }
+
+/** Each kind of forecast item, as the workings name it. */
+const FORECAST_LINES: Record<ForecastEventKind, { label: string; href?: string }> = {
+  invoice: { label: "Unpaid invoices, on their due dates", href: "/invoices?status=sent" },
+  milestone: { label: "Order milestones, once billed and paid", href: "/orders" },
+  recurring: { label: "Recurring invoices", href: "/recurring-invoices" },
+  vat: { label: "VAT returns", href: "/vat-returns" },
+  corporation_tax: { label: "Corporation Tax", href: "/reserves" },
+  dividend: { label: "Dividends declared", href: "/dividends" },
+  reimbursements: { label: "Owed back to the team for expenses", href: "/reimbursements" },
+  hire: { label: "New hire" },
+};
+
+/** Reports' dates from `from_to`, or the Reports page's own default. */
+async function reportRange(companyId: string, ctx: Required<ExplainContext>) {
+  // Reports takes the dates as given, even the wrong way round (it then shows nothing).
+  const m = ctx.period ? /^(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})$/.exec(ctx.period) : null;
+  const { from, to } = m ? { from: m[1]!, to: m[2]! } : await defaultReportPeriod(companyId);
+  const fmt = (iso: string) => formatIsoDate(iso, ctx.dateFormat);
+  return { from, to, label: `${fmt(from)} to ${fmt(to)}` };
+}
+
+/** How many expense categories get a line of their own before the rest are grouped. */
+const COST_CATEGORY_LINES = 5;
 
 const FIGURES: Record<FigureId, FigureDefinition> = {
   "dashboard.collected": {
@@ -327,6 +359,197 @@ const FIGURES: Record<FigureId, FigureDefinition> = {
         parts: shown(parts),
         notes,
         source: { label: "Tax & reserves", href: "/reserves" },
+      };
+    },
+  },
+  "forecast.low_point": {
+    async explain(companyId, ctx) {
+      const inputs = await getForecastInputs(companyId, ctx.today);
+      // The forecast page with no what-ifs, which is where the button shows.
+      const forecast = buildForecast({
+        openingCashPence: inputs.cash.known ? inputs.cash.cashPence : 0,
+        firstWeekStart: inputs.firstWeekStart,
+        events: inputs.events,
+        weeklySpendPence: inputs.weeklySpendPence,
+        lowCashPence: 0,
+      });
+      const low = forecast.lowest;
+      const weeks = forecast.weeks.slice(0, low.index + 1);
+      const byKind = new Map<ForecastEventKind, number>();
+      for (const e of weeks.flatMap((w) => w.events)) {
+        byKind.set(e.kind, (byKind.get(e.kind) ?? 0) + e.amountPence);
+      }
+      const weekCount = weeks.length;
+      const fmt = (iso: string) => formatIsoDate(iso, ctx.dateFormat);
+      const parts: FigurePart[] = [
+        { label: "Cash now", pence: forecast.openingCashPence, href: "/transactions" },
+        ...(Object.keys(FORECAST_LINES) as ForecastEventKind[]).map((kind) => ({
+          ...FORECAST_LINES[kind],
+          pence: byKind.get(kind) ?? 0,
+        })),
+        {
+          label: `Regular spending: ${weekCount} week${weekCount === 1 ? "" : "s"} at ${formatGBP(inputs.weeklySpendPence)}`,
+          pence: -inputs.weeklySpendPence * weekCount,
+          href: "/expenses",
+        },
+      ];
+      const notes = [
+        "Leaves out payroll, PAYE and supplier bills not yet in Alfa, and any what-ifs you've set on the page.",
+      ];
+      if (!inputs.cash.known) {
+        notes.unshift("Alfa doesn't know your bank balance yet, so the forecast starts from nothing.");
+      }
+      return {
+        id: "forecast.low_point",
+        title: "Lowest point",
+        valuePence: low.closingPence,
+        periodLabel: `Week of ${fmt(low.start)}`,
+        sentence:
+          low.closingPence >= 0
+            ? `Cash is forecast to be at its lowest in the week of ${fmt(low.start)}, at ${formatGBP(low.closingPence)}.`
+            : `Cash is forecast to run out, reaching ${formatGBP(low.closingPence)} in the week of ${fmt(low.start)}.`,
+        why: "It's the tightest moment in the next 13 weeks, so it's what to plan for before taking on a cost or paying yourself.",
+        // Keep "Cash now" first even when it's nothing, as the other lines add to it.
+        parts: [parts[0]!, ...parts.slice(1).filter((p) => p.pence !== 0)],
+        notes,
+        source: { label: "Cash forecast", href: "/forecast" },
+      };
+    },
+  },
+
+  "vat.due": {
+    usesPeriod: true,
+    async explain(companyId, ctx) {
+      const { periods } = await listVatReturnPeriods(companyId, ctx.today);
+      const period = ctx.period
+        ? periods.find((p) => p.slug === ctx.period)
+        : // As the VAT returns page: the next return to file, else the one in progress.
+          (periods.filter((p) => p.status === "open").at(-1) ??
+          periods.find((p) => p.status === "in_progress"));
+      if (!period) {
+        throw new FigureNotAvailableError(
+          ctx.period ? "There's no VAT return for those dates." : "There's no VAT return to explain yet.",
+        );
+      }
+      const result = await getVatReturnForFiling(companyId, period);
+      if (!result.ok) {
+        throw new FigureNotAvailableError(
+          result.reason === "not_vat_registered"
+            ? "The company isn't registered for VAT."
+            : "Alfa works out VAT returns for standard accounting only.",
+        );
+      }
+      const before = result.uncorrectedBoxes;
+      const selfAccounted = result.contributions.reduce((t, c) => t + c.selfAccountedVatPence, 0);
+      const fmt = (iso: string) => formatIsoDate(iso, ctx.dateFormat);
+      const href = `/vat-returns/${period.slug}`;
+      const valuePence = result.netVatPence;
+      const notes = [
+        "Sales count by invoice and credit note date, and costs by the date they were spent.",
+      ];
+      if (selfAccounted !== 0) {
+        notes.push(
+          `Both lines include ${formatGBP(selfAccounted)} of VAT you account for yourself on reverse charge or import costs, so it makes no difference to what's due.`,
+        );
+      }
+      if (period.status === "filed") {
+        notes.push("This return is filed: HMRC's record is the one that counts, and the return shows any difference.");
+      }
+      return {
+        id: "vat.due",
+        title: "VAT to pay",
+        term: "vat",
+        valuePence,
+        periodLabel: `${fmt(period.periodStart)} to ${fmt(period.periodEnd)}`,
+        sentence:
+          valuePence >= 0
+            ? `For this quarter you owe HMRC ${formatGBP(valuePence)}: the VAT you charged less the VAT you paid.`
+            : `For this quarter HMRC owes you ${formatGBP(-valuePence)}, as you paid more VAT than you charged.`,
+        why: "VAT you charge clients isn't the business's money. It's paid to HMRC with the return, so it's worth keeping aside.",
+        parts: shown([
+          { label: "VAT on sales (Box 1)", pence: before.vatDueSales, href },
+          { label: "VAT on goods from the EU (Box 2)", pence: before.vatDueAcquisitions, href },
+          { label: "Corrections to earlier returns", pence: result.correctionPence, href },
+          { label: "VAT on costs you can claim back (Box 4)", pence: -before.vatReclaimedCurrPeriod, href },
+        ]),
+        notes,
+        source: { label: "VAT return", href },
+      };
+    },
+  },
+
+  "reports.income": {
+    usesPeriod: true,
+    async explain(companyId, ctx) {
+      const range = await reportRange(companyId, ctx);
+      const pnl = await getProfitAndLoss(companyId, range.from, range.to);
+      return {
+        id: "reports.income",
+        title: "Income",
+        valuePence: pnl.incomePence,
+        periodLabel: range.label,
+        sentence: `You invoiced ${formatGBP(pnl.incomePence)} of work from ${range.label}, before VAT.`,
+        why: "It's the income in your accounts, counted when you invoice rather than when you're paid.",
+        parts: shown([
+          {
+            label: "Invoiced, before VAT",
+            pence: pnl.incomePence + pnl.creditNotePence,
+            href: between("/invoices", range.from, range.to),
+          },
+          { label: "Credit notes", pence: -pnl.creditNotePence, href: "/credit-notes" },
+        ]),
+        notes: [
+          "Uses the invoice date and leaves out drafts and void invoices. Other money in, such as interest, is shown on its own line on Reports.",
+        ],
+        source: { label: "Reports", href: between("/reports", range.from, range.to) },
+      };
+    },
+  },
+
+  "reports.costs": {
+    usesPeriod: true,
+    async explain(companyId, ctx) {
+      const range = await reportRange(companyId, ctx);
+      const [pnl, categories] = await Promise.all([
+        getProfitAndLoss(companyId, range.from, range.to),
+        getExpenseByCategory(companyId, range.from, range.to),
+      ]);
+      const own = categories.slice(0, COST_CATEGORY_LINES);
+      const rest = categories.slice(COST_CATEGORY_LINES);
+      const parts: FigurePart[] = own.map((c) => ({
+        label: c.category,
+        pence: c.totalPence,
+        href:
+          c.category === "Uncategorised"
+            ? between("/expenses", range.from, range.to)
+            : between("/expenses", range.from, range.to, { category: c.category }),
+      }));
+      if (rest.length > 0) {
+        parts.push({
+          label: `${rest.length} other categor${rest.length === 1 ? "y" : "ies"}`,
+          pence: rest.reduce((t, c) => t + c.totalPence, 0),
+          href: between("/expenses", range.from, range.to),
+        });
+      }
+      parts.push({ label: "Invoices written off", pence: pnl.writeOffPence, href: "/invoices" });
+      const fx = pnl.fxDifferencePence;
+      parts.push(
+        fx >= 0
+          ? { label: "Lost on exchange rates", pence: fx }
+          : { label: "Gained on exchange rates", pence: fx },
+      );
+      return {
+        id: "reports.costs",
+        title: "Expenses",
+        valuePence: pnl.expensePence,
+        periodLabel: range.label,
+        sentence: `The business spent ${formatGBP(pnl.expensePence)} from ${range.label}, before VAT.`,
+        why: "Costs come off income to give profit, so every one you record lowers the tax you pay.",
+        parts: shown(parts),
+        notes: [
+          "Counts each expense on the date it was spent, including ones a founder paid and was paid back for. Expenses waiting for review aren't counted.",
+        ],
+        source: { label: "Reports", href: between("/reports", range.from, range.to) },
       };
     },
   },

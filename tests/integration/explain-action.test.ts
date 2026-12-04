@@ -66,6 +66,8 @@ describe("explaining a figure from the panel", () => {
       });
       expect(await explainFigureAction("safe_to_pay.now")).toMatchObject({ ok: true });
       expect(await explainFigureAction("reserves.available")).toMatchObject({ ok: true });
+      expect(await explainFigureAction("forecast.low_point")).toMatchObject({ ok: true });
+      expect(await explainFigureAction("reports.costs")).toMatchObject({ ok: true });
     },
   );
 
@@ -77,6 +79,25 @@ describe("explaining a figure from the panel", () => {
         error: "You do not have permission to do that.",
       });
     }
+  });
+
+  it("explains Reports and VAT figures to an accountant, but not the forecast", async () => {
+    await signedInAs("accountant");
+    expect(await explainFigureAction("reports.income", "2026-04-01_2027-03-31")).toMatchObject({
+      ok: true,
+      // The Ask box is on a page accountants can't open.
+      askAvailable: false,
+    });
+    expect(await explainFigureAction("reports.costs")).toMatchObject({ ok: true });
+    // Allowed, though this company has no VAT return to explain.
+    expect(await explainFigureAction("vat.due")).toMatchObject({
+      ok: false,
+      error: "The company isn't registered for VAT.",
+    });
+    expect(await explainFigureAction("forecast.low_point")).toMatchObject({
+      ok: false,
+      error: "You do not have permission to do that.",
+    });
   });
 
   it("refuses limited-company figures for a sole trader, and unknown figures", async () => {
