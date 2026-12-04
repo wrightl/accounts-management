@@ -247,5 +247,5 @@ The original phased plan (invoicing → expenses → reimbursements → bank →
 reports → quotes/cron) is in [`docs/plan.md`](./docs/plan.md). Treat unfinished
 items there as follow-ups, not unstarted work.
 
-Competitor landscape (Sep 2026): [`docs/competitor-research.md`](./docs/competitor-research.md).  
+Competitor research: kept as a private Claude artifact at https://claude.ai/artifact/5WvTyuoDqYrHD35CytUixc (ask the owner for access).  
 Roadmap for gaps, billing, and public pricing: [`docs/plans/gaps-subscriptions-pricing.md`](./plans/gaps-subscriptions-pricing.md).
