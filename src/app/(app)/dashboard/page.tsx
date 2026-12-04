@@ -5,8 +5,7 @@ import { AttentionPanel } from "@/components/dashboard/attention-panel";
 import { CashVsInvoicedChart } from "@/components/dashboard/cash-vs-invoiced-chart";
 import { HeroKpis } from "@/components/dashboard/hero-kpis";
 import { PeriodChips } from "@/components/dashboard/period-chips";
-import { requireUser } from "@/lib/auth";
-import { can } from "@/lib/roles";
+import { allowed, requireUser } from "@/lib/auth";
 import { getDashboardOverview } from "@/lib/dashboard/queries";
 import { reportError } from "@/lib/errors/report";
 import { getSafeToPay } from "@/lib/safe-to-pay/queries";
@@ -48,7 +47,7 @@ async function loadMenuPrompt(
   if (state.enabled === null) return { kind: "questions" };
   const hiddenItems = flattenNavItems(
     hiddenNavGroups(NAV_GROUPS, {
-      permissionCheck: (permission) => can(user.role, permission),
+      permissionCheck: (permission) => allowed(user, permission),
       entityType: user.entityType,
       aiAvailable: aiGatewayConfigured(),
       enabledFeatures: state.enabled,
@@ -85,7 +84,7 @@ export default async function DashboardOverview({
   }
 
   // The Overview is built from day-to-day records; accountants start at Reports.
-  if (!can(user.role, "accounts:read") && can(user.role, "filing:read")) {
+  if (!allowed(user, "accounts:read") && allowed(user, "filing:read")) {
     redirect("/reports");
   }
 
@@ -94,14 +93,14 @@ export default async function DashboardOverview({
   let safeToPay: Awaited<ReturnType<typeof getSafeToPay>> | null = null;
   let menuPrompt: MenuPrompt | null = null;
 
-  if (!can(user.role, "accounts:read")) {
+  if (!allowed(user, "accounts:read")) {
     loadError = "no_permission";
   } else if (!user.companyId) {
     loadError = "no_company";
   } else {
     try {
       overview = await getDashboardOverview(user.companyId, user, sp.period);
-      if (user.entityType === "limited_company" && can(user.role, "reports:read")) {
+      if (user.entityType === "limited_company" && allowed(user, "reports:read")) {
         // Secondary figure: never let it break the dashboard.
         safeToPay = await getSafeToPay(user.companyId, undefined, await getDateFormat()).catch(() => null);
       }
@@ -130,9 +129,9 @@ export default async function DashboardOverview({
   }
 
   // Shown even when the overview fails: new companies have the least to show.
-  const canWrite = can(user.role, "accounts:write");
+  const canWrite = allowed(user, "accounts:write");
   let dataOnboarding: DataOnboardingView | null = null;
-  if (user.companyId && can(user.role, "accounts:read")) {
+  if (user.companyId && allowed(user, "accounts:read")) {
     dataOnboarding = await getDataOnboarding(
       user.companyId,
       user.entityType,
@@ -181,7 +180,7 @@ export default async function DashboardOverview({
           view={dataOnboarding}
           canWrite={canWrite}
           allowedSteps={stepsFor(user.entityType)
-            .filter((step) => can(user.role, step.permission))
+            .filter((step) => allowed(user, step.permission))
             .map((step) => step.id)}
           today={todayIsoDate()}
         />

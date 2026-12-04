@@ -47,7 +47,7 @@ export default async function ExpenseDetailPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ receiptUploadFailed?: string; bankLinkFailed?: string }>;
 }) {
-  const { companyId, role } = await guardTenantPage("records:read");
+  const { companyId, role, allows } = await guardTenantPage("records:read");
   const scope = recordScopeFor(role);
   const canWrite = await hasPermission("accounts:write");
   const { id } = await params;
@@ -58,7 +58,7 @@ export default async function ExpenseDetailPage({
 
   // Not the edit form: that is sent every client and order, which the pack doesn't include.
   if (scope === "pack") {
-    return <ExpenseReadOnly companyId={companyId} role={role} detail={detail} />;
+    return <ExpenseReadOnly companyId={companyId} allows={allows} detail={detail} />;
   }
 
   const [founders, clients, orders, rebill, linkedRun, settings, settlements] = await Promise.all([
@@ -272,7 +272,7 @@ export default async function ExpenseDetailPage({
         </div>
       </div>
 
-      <RecordQueries companyId={companyId} role={role} kind="expense" recordId={detail.expense.id} />
+      <RecordQueries companyId={companyId} allows={allows} kind="expense" recordId={detail.expense.id} />
     </ExpenseSummaryProvider>
   );
 }

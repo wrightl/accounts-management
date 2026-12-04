@@ -1,7 +1,6 @@
 import { Plus, Upload } from "lucide-react";
 import Link from "next/link";
 import { guardTenantPage, hasPermission } from "@/lib/auth";
-import { can } from "@/lib/roles";
 import { QueryCell, QueryHeaderCell } from "@/components/queries/query-cells";
 import { recordQueriesFor } from "@/lib/queries/queries";
 import { UnchasedImportsBanner } from "@/components/invoices/imported-invoice-chase";
@@ -36,10 +35,10 @@ export default async function InvoicesPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
-  const { companyId, role } = await guardTenantPage("records:read");
+  const { companyId, role, allows } = await guardTenantPage("records:read");
   const scope = recordScopeFor(role);
   const canWrite = await hasPermission("accounts:write");
-  const canRaiseQuery = can(role, "queries:raise");
+  const canRaiseQuery = allows("queries:raise");
   const sp = await searchParams;
   const params = parseInvoiceListParams(sp);
   const showImports = scope === "all";

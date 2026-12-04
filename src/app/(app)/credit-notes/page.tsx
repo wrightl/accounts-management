@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { guardTenantPage } from "@/lib/auth";
-import { can } from "@/lib/roles";
 import { QueryCell, QueryHeaderCell } from "@/components/queries/query-cells";
 import { recordQueriesFor } from "@/lib/queries/queries";
 import { recordScopeFor } from "@/lib/accountant/record-scope";
@@ -27,8 +26,8 @@ export default async function CreditNotesPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
-  const { companyId, role } = await guardTenantPage("records:read");
-  const canRaiseQuery = can(role, "queries:raise");
+  const { companyId, role, allows } = await guardTenantPage("records:read");
+  const canRaiseQuery = allows("queries:raise");
   const sp = await searchParams;
   const sort = parseTableSort(sp, SORT);
   const th = sortHeaders("/credit-notes", sp, SORT, sort);

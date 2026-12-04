@@ -1,7 +1,6 @@
 import Link from 'next/link';
 import { Plus } from 'lucide-react';
 import { guardTenantPage, hasPermission } from '@/lib/auth';
-import { can } from '@/lib/roles';
 import { QueryCell, QueryHeaderCell } from '@/components/queries/query-cells';
 import { recordQueriesFor } from '@/lib/queries/queries';
 import { listRecurringInvoicePage } from '@/lib/invoices/recurring-queries';
@@ -18,9 +17,9 @@ export default async function RecurringInvoicesPage({
 }: {
     searchParams: Promise<Record<string, string | undefined>>;
 }) {
-    const { companyId, role } = await guardTenantPage('records:read');
+    const { companyId, role, allows } = await guardTenantPage('records:read');
     const canWrite = await hasPermission('accounts:write');
-    const canRaiseQuery = can(role, 'queries:raise');
+    const canRaiseQuery = allows('queries:raise');
     const sp = await searchParams;
 
     const { rows, ...paging } = await listRecurringInvoicePage(companyId, parseListPaging(sp));

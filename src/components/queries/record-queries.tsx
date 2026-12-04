@@ -4,23 +4,24 @@ import { RaiseQueryButton } from "@/components/queries/raise-query-button";
 import { DisplayDate } from "@/components/date-format-provider";
 import { listQueriesForRecord } from "@/lib/queries/queries";
 import type { QueryRecordKind } from "@/lib/queries/status";
-import { can, type Role } from "@/lib/roles";
+import type { Permission } from "@/lib/roles";
 
 /** Queries on one record, and a way to raise another. Shows nothing if there's nothing to do. */
 export async function RecordQueries({
   companyId,
-  role,
+  allows,
   kind,
   recordId,
 }: {
   companyId: string;
-  role: Role;
+  /** From guardTenantPage: whether the viewer may use a permission here. */
+  allows: (permission: Permission) => boolean;
   kind: QueryRecordKind;
   recordId: string;
 }) {
-  if (!can(role, "queries:read")) return null;
+  if (!allows("queries:read")) return null;
   const queries = await listQueriesForRecord(companyId, kind, recordId);
-  const canRaise = can(role, "queries:raise");
+  const canRaise = allows("queries:raise");
   if (queries.length === 0 && !canRaise) return null;
 
   return (

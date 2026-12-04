@@ -28,7 +28,7 @@ export default async function RecurringInvoiceDetailPage({
 }: {
     params: Promise<{ id: string }>;
 }) {
-    const { companyId, role } = await guardTenantPage('records:read');
+    const { companyId, role, allows } = await guardTenantPage('records:read');
     const inPack = recordScopeFor(role) === 'pack';
     const canWrite = await hasPermission('accounts:write');
     const { id } = await params;
@@ -198,7 +198,7 @@ export default async function RecurringInvoiceDetailPage({
 
             <RecordQueries
                 companyId={companyId}
-                role={role}
+                allows={allows}
                 kind="recurring_invoice"
                 recordId={template.id}
             />

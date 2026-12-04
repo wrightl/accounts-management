@@ -2,7 +2,6 @@ import { Search } from "lucide-react";
 import Form from "next/form";
 import Link from "next/link";
 import { guardTenantPage, hasPermission } from "@/lib/auth";
-import { can } from "@/lib/roles";
 import { QueryCell, QueryHeaderCell } from "@/components/queries/query-cells";
 import { recordQueriesFor } from "@/lib/queries/queries";
 import { recordScopeFor } from "@/lib/accountant/record-scope";
@@ -44,11 +43,11 @@ export default async function ReimbursementsPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
-  const { companyId, role } = await guardTenantPage("records:read");
+  const { companyId, role, allows } = await guardTenantPage("records:read");
   const scope = recordScopeFor(role);
   const inPack = scope === "pack";
   const canWrite = await hasPermission("accounts:write");
-  const canRaiseQuery = can(role, "queries:raise");
+  const canRaiseQuery = allows("queries:raise");
   const sp = await searchParams;
   const runFilter = sp.filter === "paid" ? "paid" : sp.filter === "pending" ? "pending" : "all";
   const q = (sp.q ?? "").trim().slice(0, 200);

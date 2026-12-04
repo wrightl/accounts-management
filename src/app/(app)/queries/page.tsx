@@ -14,7 +14,6 @@ import {
   isQueryStatus,
   queryStatusLabel,
 } from "@/lib/queries/status";
-import { can } from "@/lib/roles";
 import { PageHeader } from "@/components/ui/page-header";
 
 export default async function QueriesPage({
@@ -22,8 +21,8 @@ export default async function QueriesPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
-  const { companyId, role } = await guardTenantPage("queries:read");
-  const canRaise = can(role, "queries:raise");
+  const { companyId, allows } = await guardTenantPage("queries:read");
+  const canRaise = allows("queries:raise");
   const sp = await searchParams;
   const status = isQueryStatus(sp.status) ? sp.status : undefined;
   const { rows, ...paging } = await listQueryPage(companyId, { status, ...parseListPaging(sp) });

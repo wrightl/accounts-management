@@ -9,17 +9,17 @@ import { expenseStatusLabel, type ExpenseStatus } from "@/lib/expenses/categorie
 import type { getExpenseDetail } from "@/lib/expenses/queries";
 import { formatGBP } from "@/lib/money";
 import { formatExpenseRef } from "@/lib/references";
-import type { Role } from "@/lib/roles";
+import type { Permission } from "@/lib/roles";
 import { PageHeader } from "@/components/ui/page-header";
 
 /** An expense for someone who can't edit it, limited to what the accountant pack exports. */
 export async function ExpenseReadOnly({
   companyId,
-  role,
+  allows,
   detail,
 }: {
   companyId: string;
-  role: Role;
+  allows: (permission: Permission) => boolean;
   detail: NonNullable<Awaited<ReturnType<typeof getExpenseDetail>>>;
 }) {
   const { expense, paidBy, client, receipts } = detail;
@@ -61,7 +61,7 @@ export async function ExpenseReadOnly({
         </dl>
         <ReceiptPanel expenseId={expense.id} receipts={receipts} canWrite={false} />
       </div>
-      <RecordQueries companyId={companyId} role={role} kind="expense" recordId={expense.id} />
+      <RecordQueries companyId={companyId} allows={allows} kind="expense" recordId={expense.id} />
     </div>
   );
 }

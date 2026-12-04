@@ -52,7 +52,7 @@ export default async function InvoiceDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const { companyId, role } = await guardTenantPage("records:read");
+  const { companyId, role, allows } = await guardTenantPage("records:read");
   const scope = recordScopeFor(role);
   const canWrite = await hasPermission("accounts:write");
   const { id } = await params;
@@ -472,7 +472,7 @@ export default async function InvoiceDetailPage({
         </section>
       ) : null}
 
-      <RecordQueries companyId={companyId} role={role} kind="invoice" recordId={invoice.id} />
+      <RecordQueries companyId={companyId} allows={allows} kind="invoice" recordId={invoice.id} />
     </div>
   );
 }

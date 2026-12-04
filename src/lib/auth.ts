@@ -272,7 +272,18 @@ export async function guardPage(permission: Permission): Promise<SessionUser> {
 /** Page guard that also requires a completed company (fail closed). */
 export async function guardTenantPage(
   permission: Permission,
-): Promise<SessionUser & { companyId: string; entityType: NonNullable<SessionUser["entityType"]> }> {
+): Promise<
+  SessionUser & {
+    companyId: string;
+    entityType: NonNullable<SessionUser["entityType"]>;
+    /**
+     * Whether this user may use a permission here, through {@link allowed}.
+     * Pages use this rather than `can(role, …)`, so a support view or a demo
+     * company never shows a link or button the server would refuse.
+     */
+    allows: (permission: Permission) => boolean;
+  }
+> {
   const user = await guardPage(permission);
   if (!user.companyId || !user.entityType) {
     if (
@@ -289,6 +300,7 @@ export async function guardTenantPage(
     ...user,
     companyId: user.companyId,
     entityType: user.entityType,
+    allows: (p) => allowed(user, p),
   };
 }
 

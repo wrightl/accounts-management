@@ -2,6 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { cookies, headers } from "next/headers";
+import { after } from "next/server";
 import { getDb } from "@/db";
 import { auditLog, companies, supportAccessGrants, type EntityType } from "@/db/schema";
 import { writeAudit } from "@/lib/audit";
@@ -308,9 +309,23 @@ const recordSupportViewOnce = cache(async (grantId: string, companyId: string, a
     });
   }
   // Runs even when the row was de-duplicated, so a notice that failed earlier
-  // is retried on the next request.
-  await noteFirstUse({ grantId, companyId });
+  // is retried on the next request. After the response, so the page support
+  // opens doesn't wait for the email to the company's admins to send.
+  await runAfterResponse(() => noteFirstUse({ grantId, companyId }));
 });
+
+/**
+ * Run a task once the response has been sent, through Next's `after`, which
+ * keeps the function alive until it finishes. Outside a request (scripts,
+ * tests) `after` throws, so the task runs straight away instead.
+ */
+async function runAfterResponse(task: () => Promise<void>): Promise<void> {
+  try {
+    after(task);
+  } catch {
+    await task();
+  }
+}
 
 /** Whether this grant already has a `support.view` row for this path inside the de-duplication window. */
 async function viewLoggedRecently(

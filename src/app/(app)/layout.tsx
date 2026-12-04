@@ -4,10 +4,9 @@ import { DEMO_BLOCKED_PERMISSIONS } from "@/lib/demo/guard";
 import { hmrcConnectEnabled } from "@/lib/hmrc/config";
 import { redirect } from "next/navigation";
 import { hasDatabaseClient } from "@/db";
-import { requireUser, safeCurrentUser } from "@/lib/auth";
+import { allowed, requireUser, safeCurrentUser } from "@/lib/auth";
 import { isPlatformAdmin } from "@/lib/platform";
 import { ensureLocalUser, findLocalUser, listUserMemberships } from "@/lib/users";
-import { can } from "@/lib/roles";
 import { requireCurrentTerms } from "@/lib/terms";
 import { countOverdueInvoices } from "@/lib/invoices/queries";
 import { getCompanySettings } from "@/lib/settings/queries";
@@ -95,9 +94,10 @@ export default async function AppLayout({
       ? await getMenuFeatures(localUserId, user.companyId)
       : null;
   const navFilter: NavFilter = {
-    // A demo company hides what it refuses (see DEMO_BLOCKED_PERMISSIONS).
+    // Through allowed(), so a support view shows only what it may open. A demo
+    // company also hides what it refuses (see DEMO_BLOCKED_PERMISSIONS).
     permissionCheck: (permission) =>
-      can(user.role, permission) && !(company.isDemo && DEMO_BLOCKED_PERMISSIONS.has(permission)),
+      allowed(user, permission) && !(company.isDemo && DEMO_BLOCKED_PERMISSIONS.has(permission)),
     entityType: user.entityType ?? company.entityType,
     aiAvailable: aiGatewayConfigured(),
     enabledFeatures,
@@ -115,7 +115,7 @@ export default async function AppLayout({
   let overdueInvoiceCount = 0;
   if (
     hasDatabaseClient() &&
-    can(user.role, "accounts:read")
+    allowed(user, "accounts:read")
   ) {
     try {
       overdueInvoiceCount = await countOverdueInvoices(user.companyId, { chasableOnly: true });
@@ -190,7 +190,7 @@ export default async function AppLayout({
           demoBanner={
             company.isDemo
               ? {
-                  canReset: can(user.role, "settings:manage"),
+                  canReset: allowed(user, "settings:manage"),
                   expiresAt: company.demoExpiresAt ? company.demoExpiresAt.toISOString() : null,
                   ownCompany: memberships.some((m) => !m.isDemo),
                 }

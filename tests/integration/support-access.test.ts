@@ -40,6 +40,18 @@ vi.mock("@clerk/nextjs/server", () => ({
     publicMetadata: {},
   })),
 }));
+/** When on, `after` queues its task as it does in a request; when off it throws, as outside one. */
+const afterTasks = vi.hoisted(() => ({ on: false, queue: [] as (() => Promise<void>)[] }));
+vi.mock("next/server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("next/server")>();
+  return {
+    ...actual,
+    after: (task: () => Promise<void>) => {
+      if (!afterTasks.on) throw new Error("`after` was called outside a request scope.");
+      afterTasks.queue.push(task);
+    },
+  };
+});
 vi.mock("@/lib/email", () => ({ sendEmail: vi.fn(async () => ({ id: "email_1" })) }));
 /** How many of the next calls to notify fail. */
 const notifyFailures = vi.hoisted(() => ({ left: 0 }));
@@ -57,7 +69,7 @@ vi.mock("@/lib/notifications", async (importOriginal) => {
   };
 });
 
-const { getCurrentUser, hasPermission, requirePermission } = await import("@/lib/auth");
+const { getCurrentUser, guardTenantPage, hasPermission, requirePermission } = await import("@/lib/auth");
 const { requirePlatformAdmin } = await import("@/lib/platform");
 const { SUPPORT_COOKIE, SUPPORT_READ_ONLY_ERROR, sealSupportCookie } = await import("@/lib/support/access");
 const { exitSupportView, grantSupportAccessAction, openSupportView, revokeSupportAccessAction } = await import(
@@ -110,6 +122,8 @@ async function auditActions(companyId: string): Promise<string[]> {
 
 beforeEach(async () => {
   notifyFailures.left = 0;
+  afterTasks.on = false;
+  afterTasks.queue = [];
   vi.stubEnv("SECRET_BOX_KEY", Buffer.alloc(32, 5).toString("base64"));
   req.cookies.clear();
   req.path = "/reports";
@@ -293,6 +307,24 @@ describe("opening a support view", () => {
     expect(await response.json()).toMatchObject({ success: false, code: "support_view" });
   });
 
+  it("tells the admins after the response, so the first page doesn't wait for the email", async () => {
+    await grantAsAdminA();
+    await openAsOps(companyA);
+    afterTasks.on = true;
+    await getCurrentUser();
+    const used = async () =>
+      (await db.select().from(notifications).where(eq(notifications.companyId, companyA))).filter(
+        (n) => n.type === "support.access.used",
+      );
+    // The view is logged during the request; the notice waits for the response.
+    expect(await auditActions(companyA)).toContain("support.view");
+    expect(await used()).toHaveLength(0);
+    expect(afterTasks.queue.length).toBeGreaterThan(0);
+
+    for (const task of afterTasks.queue.splice(0)) await task();
+    expect(await used()).toHaveLength(1);
+  });
+
   it("sees only view permissions", async () => {
     await grantAsAdminA();
     await openAsOps(companyA);
@@ -303,6 +335,23 @@ describe("opening a support view", () => {
     expect(await hasPermission("queries:raise")).toBe(false);
     expect(await hasPermission("tax:prepare")).toBe(false);
     await expect(requirePermission("reports:export")).rejects.toThrow(/Forbidden/);
+  });
+
+  it("gives pages the same answer as the server, so they don't show what support can't use", async () => {
+    await grantAsAdminA();
+    await openAsOps(companyA);
+    const page = await guardTenantPage("records:read");
+    expect(page.role).toBe("accountant");
+    expect(page.allows("queries:read")).toBe(true);
+    expect(page.allows("records:read")).toBe(true);
+    // An accountant's role has these, but a support view doesn't.
+    expect(page.allows("queries:raise")).toBe(false);
+    expect(page.allows("accounts:write")).toBe(false);
+
+    signInAs("adminA");
+    req.cookies.clear();
+    const own = await guardTenantPage("records:read");
+    expect(own.allows("accounts:write")).toBe(true);
   });
 
   it("keeps the platform portal working as the platform admin", async () => {
