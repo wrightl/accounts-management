@@ -14,11 +14,20 @@ const VAT_EXAMPLE = "How much VAT do we owe this quarter so far?";
 
 type Answer = { question: string; answer: string; sources: string[] };
 
-export function AskBox({ remaining, vatRegistered }: { remaining: number; vatRegistered: boolean }) {
+export function AskBox({
+  remaining,
+  vatRegistered,
+  initialQuestion = "",
+}: {
+  remaining: number;
+  vatRegistered: boolean;
+  /** A question to start with, such as one about a figure; it waits for the person to ask it. */
+  initialQuestion?: string;
+}) {
   const examples = vatRegistered
     ? [...EXAMPLES.slice(0, 2), VAT_EXAMPLE, ...EXAMPLES.slice(2)]
     : EXAMPLES;
-  const [question, setQuestion] = useState("");
+  const [question, setQuestion] = useState(initialQuestion.slice(0, 500));
   const [answers, setAnswers] = useState<Answer[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();

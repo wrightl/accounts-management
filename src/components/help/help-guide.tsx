@@ -856,6 +856,14 @@ export function HelpGuide({
             ]}
           />
           <p className="mt-4 text-sm text-foreground/90">
+            <strong>Where did this number come from?</strong> Choose the{" "}
+            <strong>?</strong> beside a figure on the Overview or on Safe to pay
+            yourself. It says what the figure means in one sentence, shows the
+            amounts that add up to it, and links to the records behind each
+            one. If the AI bookkeeper is on, you can ask a follow-up question
+            from there.
+          </p>
+          <p className="mt-4 text-sm text-foreground/90">
             You can also change how Alfa looks and moves without changing your
             company settings, on your <HelpLink href="/profile">Profile</HelpLink>{" "}
             under <strong>Display and focus</strong>.

@@ -17,8 +17,14 @@ import { PageHeader } from "@/components/ui/page-header";
 
 export const metadata: Metadata = { title: "AI bookkeeper" };
 
-export default async function BookkeeperPage() {
+export default async function BookkeeperPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const { companyId } = await guardTenantPage("accounts:read");
+  const askRaw = (await searchParams).ask;
+  const initialQuestion = typeof askRaw === "string" ? askRaw.slice(0, 500) : "";
   const [canWrite, canAsk] = await Promise.all([
     hasPermission("accounts:write"),
     hasPermission("reports:read"),
@@ -50,6 +56,7 @@ export default async function BookkeeperPage() {
           <AskBox
             remaining={Math.max(0, DAILY_QUESTION_LIMIT - asked)}
             vatRegistered={company.vatRegistered}
+            initialQuestion={initialQuestion}
           />
         </section>
       ) : null}
