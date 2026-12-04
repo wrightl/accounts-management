@@ -104,8 +104,11 @@ export function MenuSettingsForm({
   options,
   initialEnabled,
   entityType,
+  alwaysShown,
 }: {
   bundles: MenuBundle[];
+  /** Pages that are in the menu whatever is ticked, in menu order. */
+  alwaysShown: string[];
   /** Optional items this person can open, in menu order. */
   options: MenuOption[];
   /** Null when they have never chosen (everything shows). */
@@ -226,6 +229,10 @@ export function MenuSettingsForm({
       </Card>
 
       <div className="space-y-3">
+        <div className={cardClasses()}>
+          <p className="font-medium text-foreground">Always in your menu</p>
+          <p className="mt-1 text-sm text-muted">{alwaysShown.join(", ")}</p>
+        </div>
         {groups.map(({ bundle, options: bundleOptions }) => (
           <BundleCheckbox
             key={bundle.id}
@@ -256,6 +263,10 @@ export function MenuSettingsForm({
           Essentials only
         </Button>
       </div>
+      <p className="-mt-4 text-xs text-muted">
+        Essentials only unticks every optional page, leaving just the pages that are always in
+        your menu.
+      </p>
 
       <FieldError>{error}</FieldError>
       <Button type="submit" disabled={pending}>

@@ -3,7 +3,15 @@ import { ensureLocalUser } from "@/lib/users";
 import { bundlesFor } from "@/lib/menu/features";
 import { getMenuFeatures } from "@/lib/menu/queries";
 import { aiGatewayConfigured } from "@/lib/ai/models";
-import { NAV_GROUPS, optionalNavItems } from "@/components/dashboard/nav";
+import { eq } from "drizzle-orm";
+import { getDb } from "@/db";
+import { companies } from "@/db/schema";
+import {
+  NAV_GROUPS,
+  filterNavGroups,
+  flattenNavItems,
+  optionalNavItems,
+} from "@/components/dashboard/nav";
 import { MenuSettingsForm } from "@/components/menu/menu-settings-form";
 import { SettingsPageHeader } from "@/components/settings/settings-page-header";
 
@@ -18,6 +26,22 @@ export default async function MenuSettingsPage() {
     aiAvailable: aiGatewayConfigured(),
   }).map((item) => ({ feature: item.feature, label: item.label }));
 
+  // The pages left when every optional one is off, as the sidebar works them out.
+  const [company] = await getDb()
+    .select({ vatRegistered: companies.vatRegistered })
+    .from(companies)
+    .where(eq(companies.id, session.companyId))
+    .limit(1);
+  const alwaysShown = flattenNavItems(
+    filterNavGroups(NAV_GROUPS, {
+      permissionCheck: session.allows,
+      entityType: session.entityType,
+      aiAvailable: aiGatewayConfigured(),
+      enabledFeatures: [],
+      vatRegistered: company?.vatRegistered,
+    }),
+  ).map((item) => item.label);
+
   return (
     <div>
       <SettingsPageHeader
@@ -29,6 +53,7 @@ export default async function MenuSettingsPage() {
         options={options}
         initialEnabled={enabled}
         entityType={session.entityType}
+        alwaysShown={alwaysShown}
       />
     </div>
   );
