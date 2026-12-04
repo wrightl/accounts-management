@@ -33,3 +33,14 @@ describe("plain words", () => {
     expect(lowerFirst("VAT (sales tax)")).toBe("VAT (sales tax)");
   });
 });
+
+describe("plain words in the sidebar", () => {
+  it("fit the sidebar, which has room for about 20 characters", async () => {
+    const { NAV_GROUPS, flattenNavItems } = await import("@/components/dashboard/nav");
+    for (const item of flattenNavItems(NAV_GROUPS)) {
+      if (!item.plainTerm) continue;
+      const word: { plain: string; short?: string } = PLAIN_WORDS[item.plainTerm];
+      expect((word.short ?? word.plain).length, item.label).toBeLessThanOrEqual(20);
+    }
+  });
+});

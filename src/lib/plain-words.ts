@@ -15,6 +15,11 @@ export interface PlainWord {
   meaning: string;
   /** One line on why it matters to the business. */
   why: string;
+  /**
+   * A shorter plain word for tight spaces such as the sidebar, which fits
+   * about 20 characters. Falls back to `plain`.
+   */
+  short?: string;
   /** Plural forms share their singular's entry in the Help glossary. */
   pluralOf?: string;
 }
@@ -123,6 +128,7 @@ export const PLAIN_WORDS = {
     why: "It's often a tax-efficient way to pay yourself, but only if there's enough profit.",
   },
   dividends: {
+    short: "Profit paid out",
     pluralOf: "dividend",
     formal: "Dividends",
     plain: "Payments from company profit",
@@ -142,6 +148,7 @@ export const PLAIN_WORDS = {
     why: "If you owe the company money at the year end, there can be extra tax to pay.",
   },
   directorsLoans: {
+    short: "You and the company",
     pluralOf: "directorsLoan",
     formal: "Director's loans",
     plain: "Money between you and the company",
@@ -187,6 +194,7 @@ export const PLAIN_WORDS = {
     why: "Your tax and filing deadlines are all counted from when it ends.",
   },
   yearEnd: {
+    short: "End of year",
     formal: "Year end",
     plain: "End of your accounting year",
     meaning: "The last day of your financial year, and the work of closing the books for it.",
@@ -229,6 +237,7 @@ export const PLAIN_WORDS = {
     why: "Your accountant uses it to check how each figure was built.",
   },
   forecast: {
+    short: "Cash ahead",
     formal: "Cash forecast",
     plain: "Cash in the coming weeks",
     meaning: "An estimate of your bank balance ahead, from invoices due and bills expected.",

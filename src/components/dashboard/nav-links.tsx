@@ -18,7 +18,7 @@ function NavLabel({
     <span
       aria-hidden="true"
       className={cn(
-        "whitespace-nowrap transition-opacity duration-200 ease-out",
+        "min-w-0 truncate transition-opacity duration-200 ease-out",
         collapsed ? "w-0 overflow-hidden opacity-0" : "opacity-100",
       )}
     >
@@ -94,7 +94,7 @@ function NavLink({
         ) : null}
       </span>
       <NavLabel collapsed={collapsed}>
-        {item.plainTerm ? <TermWords id={item.plainTerm} /> : item.label}
+        {item.plainTerm ? <TermWords id={item.plainTerm} short /> : item.label}
       </NavLabel>
       {showOverdueBadge && !collapsed ? (
         <span

@@ -2,20 +2,30 @@
 
 import { useId } from "react";
 import { Tooltip } from "@/components/ui/tooltip";
-import { lowerFirst, plainWord, type PlainWordId } from "@/lib/plain-words";
+import { lowerFirst, plainWord, type PlainWord, type PlainWordId } from "@/lib/plain-words";
 
 /**
  * Both words for one accounting term. CSS shows the formal one, or the plain
  * one when the person has turned on plain language, so this works in server
  * components and changes as soon as the preference does.
  */
-export function TermWords({ id, lower = false }: { id: PlainWordId; lower?: boolean }) {
-  const word = plainWord(id);
+export function TermWords({
+  id,
+  lower = false,
+  short = false,
+}: {
+  id: PlainWordId;
+  lower?: boolean;
+  /** Use the short plain word, for tight spaces such as the sidebar. */
+  short?: boolean;
+}) {
+  const word: PlainWord = plainWord(id);
   const shown = (text: string) => (lower ? lowerFirst(text) : text);
+  const plain = short ? (word.short ?? word.plain) : word.plain;
   return (
     <>
       <span data-term-standard="">{shown(word.formal)}</span>
-      <span data-term-plain="">{shown(word.plain)}</span>
+      <span data-term-plain="">{shown(plain)}</span>
     </>
   );
 }
