@@ -1,0 +1,123 @@
+import "server-only";
+import { and, desc, eq, gt, inArray, isNotNull, isNull } from "drizzle-orm";
+import { getDb } from "@/db";
+import { clients, companies, invoices, sendJobs } from "@/db/schema";
+import { getInvoiceDetail } from "@/lib/invoices/queries";
+import { storedStatus, todayIsoDate } from "@/lib/invoices/status";
+import { enqueueSendJob, processSendJob } from "@/lib/outbox";
+import { dueReminderStep } from "@/lib/reminders/schedule";
+
+/** At most one reminder a day for an invoice, however it's sent. */
+const REMINDER_GAP_MS = 24 * 60 * 60 * 1000;
+
+export type RemindNowResult =
+  | { ok: true; to: string; jobId: string; step: number | null }
+  | { ok: false; error: string };
+
+/** Invoices sent a reminder in the last day, from this list. */
+export async function recentlyReminded(invoiceIds: string[], now = new Date()): Promise<Set<string>> {
+  if (invoiceIds.length === 0) return new Set();
+  const rows = await getDb()
+    .selectDistinct({ invoiceId: sendJobs.invoiceId })
+    .from(sendJobs)
+    .where(
+      and(
+        inArray(sendJobs.invoiceId, invoiceIds),
+        eq(sendJobs.kind, "invoice_remind"),
+        eq(sendJobs.status, "sent"),
+        // A job closed without sending (paid meanwhile) records why in lastError.
+        isNull(sendJobs.lastError),
+        gt(sendJobs.sentAt, new Date(now.getTime() - REMINDER_GAP_MS)),
+      ),
+    );
+  return new Set(rows.map((r) => r.invoiceId));
+}
+
+/**
+ * The company's overdue invoices that can be sent a reminder now: chasing is
+ * on, the client has an email address and none went in the last day.
+ */
+export async function remindableInvoiceIds(companyId: string, invoiceIds: string[]): Promise<Set<string>> {
+  if (invoiceIds.length === 0) return new Set();
+  const rows = await getDb()
+    .select({ id: invoices.id })
+    .from(invoices)
+    .innerJoin(clients, and(eq(invoices.clientId, clients.id), eq(clients.companyId, invoices.companyId)))
+    .where(
+      and(
+        eq(invoices.companyId, companyId),
+        inArray(invoices.id, invoiceIds),
+        eq(invoices.status, "sent"),
+        eq(invoices.chaseEnabled, true),
+        isNotNull(clients.email),
+      ),
+    );
+  const recent = await recentlyReminded(rows.map((r) => r.id));
+  return new Set(rows.map((r) => r.id).filter((id) => !recent.has(id)));
+}
+
+/**
+ * Email the client a payment reminder now, rather than waiting for the next
+ * step of the company's schedule. When the schedule's latest step hasn't gone
+ * yet, this counts as it, so the client doesn't get the same reminder twice.
+ */
+export async function sendReminderNow(
+  companyId: string,
+  invoiceId: string,
+  actorUserId: string,
+): Promise<RemindNowResult> {
+  const detail = await getInvoiceDetail(companyId, invoiceId);
+  if (!detail) return { ok: false, error: "Invoice not found" };
+  const { invoice } = detail;
+  const today = todayIsoDate();
+  if (storedStatus(invoice.status) !== "sent") {
+    return { ok: false, error: "Only a sent invoice can be chased." };
+  }
+  if (!invoice.dueDate || invoice.dueDate >= today) {
+    return { ok: false, error: "That invoice isn't overdue yet." };
+  }
+  if (detail.balanceMinor <= 0) return { ok: false, error: "That invoice has been paid." };
+  if (!invoice.chaseEnabled) {
+    return { ok: false, error: "Chasing is off for this invoice. Turn it on to send a reminder." };
+  }
+  if (!detail.client.email) return { ok: false, error: "Client has no email address" };
+  if ((await recentlyReminded([invoiceId])).size > 0) {
+    return { ok: false, error: "A reminder went to them in the last day. Try again tomorrow." };
+  }
+
+  const db = getDb();
+  const [company] = await db
+    .select({ schedule: companies.reminderScheduleDays })
+    .from(companies)
+    .where(eq(companies.id, companyId))
+    .limit(1);
+  const reached = dueReminderStep({
+    schedule: company?.schedule ?? [],
+    dueDate: invoice.dueDate,
+    issueDate: invoice.issueDate,
+    today,
+  });
+  let step: number | null = null;
+  if (reached !== null) {
+    const [done] = await db
+      .select({ id: sendJobs.id })
+      .from(sendJobs)
+      .where(
+        and(
+          eq(sendJobs.invoiceId, invoiceId),
+          eq(sendJobs.kind, "invoice_remind"),
+          eq(sendJobs.reminderStep, reached),
+        ),
+      )
+      .orderBy(desc(sendJobs.createdAt))
+      .limit(1);
+    if (!done) step = reached;
+  }
+
+  const jobId = await enqueueSendJob("invoice_remind", companyId, invoiceId, actorUserId, step);
+  const delivered = await processSendJob(jobId);
+  if (!delivered.ok) {
+    return { ok: false, error: delivered.error ?? "The reminder didn't send. Try again later." };
+  }
+  return { ok: true, to: detail.client.email, jobId, step };
+}

@@ -7,6 +7,7 @@ import { todayIsoDate } from "@/lib/dates";
 import type { DeadlineKind } from "@/lib/deadlines/calc";
 import { getUpcomingDeadlines, HORIZON_DAYS } from "@/lib/deadlines/queries";
 import { listOverdueInvoices } from "@/lib/invoices/queries";
+import { recentlyReminded, remindableInvoiceIds } from "@/lib/invoices/remind-now";
 import { addDays } from "@/lib/ledger/corporation-tax";
 import { formatGBP } from "@/lib/money";
 import { getReimbursementBalances } from "@/lib/reimbursements/queries";
@@ -71,9 +72,18 @@ export async function getTodayCandidates(
     records ? getReimbursementBalances(companyId) : [],
   ]);
 
+  const write = can("accounts:write");
+  const overdueIds = overdue.map((inv) => inv.id);
+  const [reminded, remindable] = await Promise.all([
+    recentlyReminded(overdueIds),
+    write ? remindableInvoiceIds(companyId, overdueIds) : new Set<string>(),
+  ]);
+
   const candidates: TodayCandidate[] = [];
 
   for (const inv of overdue) {
+    // A reminder went in the last day, by schedule or by hand: nothing to do today.
+    if (reminded.has(inv.id)) continue;
     const late = inv.dueDate ? daysBetween(inv.dueDate, today) : 0;
     candidates.push({
       key: `chase:${inv.id}`,
@@ -85,6 +95,7 @@ export async function getTodayCandidates(
       dueInDays: -late,
       amountPence: inv.balancePence,
       minutes: 5,
+      quick: remindable.has(inv.id) ? { type: "remind", invoiceId: inv.id } : undefined,
     });
   }
 
@@ -99,6 +110,7 @@ export async function getTodayCandidates(
       dueInDays: d.daysLeft,
       amountPence: 0,
       minutes: 30,
+      quick: write ? { type: "deadline_done", deadlineKind: d.kind, dueDate: d.dueDate } : undefined,
     });
   }
 
@@ -143,6 +155,7 @@ export async function getTodayCandidates(
       dueInDays: daysBetween(today, m.dueDate),
       amountPence: m.amountPence,
       minutes: 5,
+      quick: write ? { type: "invoice_milestone", orderId: m.orderId, milestoneId: m.milestoneId } : undefined,
     });
   }
 

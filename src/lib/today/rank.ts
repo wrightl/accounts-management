@@ -14,6 +14,15 @@ export type TodayKind =
   | "milestone"
   | "reimbursement";
 
+/**
+ * Finishes the item without leaving the Overview, through an action Alfa
+ * already has. Only offered to people who can change the books.
+ */
+export type TodayQuickAction =
+  | { type: "remind"; invoiceId: string }
+  | { type: "invoice_milestone"; orderId: string; milestoneId: string }
+  | { type: "deadline_done"; deadlineKind: string; dueDate: string };
+
 export type TodayCandidate = {
   /** Stable across days, so "Not now" can hide it: `chase:<invoice id>`, `bank`. */
   key: string;
@@ -31,6 +40,7 @@ export type TodayCandidate = {
   count?: number;
   /** About how long it takes, in minutes. */
   minutes: number;
+  quick?: TodayQuickAction;
 };
 
 export type TodayItem = TodayCandidate & { score: number };
