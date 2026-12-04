@@ -263,7 +263,7 @@ export default function PrivacyPage() {
             <GuideBulletList
               items={[
                 "Your books are kept for as long as your company has an Alfa account.",
-                "When a company owner deletes the company in Settings, its records, files and member accounts are deleted straight away. Copies in encrypted backups are overwritten within a short period afterwards.",
+                "When a company owner deletes the company in Settings, its records, files and member accounts are deleted straight away. Our database provider keeps an encrypted restore history for 7 days, so any copy there is gone within 7 days.",
                 "UK law requires businesses to keep financial records for at least six years (companies) or five years after the Self Assessment deadline (sole traders). Download your accountant pack from Reports before deleting your company — once deleted, we cannot recover it.",
                 "Service and error logs are deleted after 90 days.",
                 "We keep our own billing records for as long as UK tax law requires.",
@@ -278,8 +278,28 @@ export default function PrivacyPage() {
                 "Receipts and documents are kept in private storage and only served to signed-in members of your company.",
                 "Each company's books are kept separate, and every request checks that you belong to the company and have the right role.",
                 "Changes to the books are recorded in an audit log.",
+                "Tax references (UTRs), National Insurance numbers, and the connections to HMRC and your bank are encrypted again inside our database, with a key kept apart from it. Someone with access to the database alone can't read them.",
+                "Alfa itself connects to the database with access that can only read and write records, not change or remove the database's structure.",
               ]}
             />
+            <GuideSubsection title="When our staff can see your books">
+              <GuideParagraph>
+                Our staff don&rsquo;t look at your books as part of running
+                Alfa. If you need help, an admin of your company can turn on
+                support access in Settings, Security, for 24 hours or 7 days,
+                and turn it off again at any time. While it&rsquo;s on, Alfa
+                support can look but can&rsquo;t change, send or download
+                anything. Every page they open is recorded in your
+                company&rsquo;s audit log, and your admins are told the first
+                time they use it.
+              </GuideParagraph>
+              <GuideParagraph>
+                Outside support access, a member of our staff reaches your
+                data only to investigate a security incident or a fault that
+                can&rsquo;t be looked into any other way. That access is
+                read-only, and we keep a record of when it happened and why.
+              </GuideParagraph>
+            </GuideSubsection>
             <GuideParagraph>
               If a data breach is likely to put your rights at risk, we will
               tell you and the Information Commissioner&rsquo;s Office (ICO) as
