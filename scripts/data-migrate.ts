@@ -14,7 +14,11 @@ config({ path: ".env.local" });
 config({ path: ".env" });
 
 async function main() {
-  const url = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
+  // Same order as scripts/migrate-on-build.mjs.
+  const url =
+    process.env.DATABASE_URL_MIGRATE ||
+    process.env.DATABASE_URL_UNPOOLED ||
+    process.env.DATABASE_URL;
   if (!url) {
     console.log("Skipping data migrations (no DATABASE_URL)");
     process.exit(0);
