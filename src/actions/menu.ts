@@ -50,9 +50,12 @@ async function saveFeatures(
   requested: MenuFeature[],
   action: string,
   extraMeta: Record<string, unknown> = {},
+  /** Another write that belongs with this one: it runs before the audit entry. */
+  alsoSave?: () => Promise<unknown>,
 ): Promise<ActionResult> {
   const features = requested.filter((f) => featureAppliesTo(f, ctx.entityType));
   await setMenuFeatures(ctx.localUserId, ctx.companyId, features);
+  await alsoSave?.();
   await writeAudit({
     companyId: ctx.companyId,
     actorUserId: ctx.localUserId,
@@ -95,12 +98,16 @@ export async function updateMenuFeatures(formData: FormData): Promise<ActionResu
     ...(view.success ? { view: view.data } : {}),
     ...(language.success ? { language: language.data } : {}),
   };
-  const result = await saveFeatures(ctx, requested, "user.menu.update", prefs);
-  // Only once the menu is saved, so a failure never leaves half the form saved.
-  if (result.ok && (view.success || language.success)) {
-    await saveOwnUiPrefs(ctx.localUserId, prefs);
-  }
-  return result;
+  // The view settings save after the menu and before the audit entry, so the
+  // log only records settings that were saved. They are separate writes: if
+  // the second fails, the menu stays saved and the person sees an error.
+  return saveFeatures(
+    ctx,
+    requested,
+    "user.menu.update",
+    prefs,
+    view.success || language.success ? () => saveOwnUiPrefs(ctx.localUserId, prefs) : undefined,
+  );
 }
 
 /**

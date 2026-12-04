@@ -343,6 +343,17 @@ describe("Menu and view", () => {
     expect((await getMenuState(userId, companyId)).enabled).toBeNull();
   });
 
+  it("refuses unknown words and saves nothing", async () => {
+    const fd = form(["quotes"]);
+    fd.set("language", "shouty");
+    expect(await updateMenuFeatures(fd)).toMatchObject({
+      ok: false,
+      fieldErrors: { language: expect.any(String) },
+    });
+    expect((await getMenuState(userId, companyId)).enabled).toBeNull();
+    expect((await prefsOf(userId)).language).toBe("standard");
+  });
+
   it("keeps Simple view and everyday words when Profile display settings are saved", async () => {
     await db
       .update(users)
