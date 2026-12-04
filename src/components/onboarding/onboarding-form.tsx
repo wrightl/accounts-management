@@ -552,6 +552,29 @@ export function OnboardingForm({
           disabled={pending}
           idPrefix="onboarding-menu"
         />
+        <fieldset
+          aria-describedby="onboarding-easier-hint"
+          className="rounded-xl border border-border bg-surface px-4 py-3"
+        >
+          {/* float keeps the legend inside the bordered box */}
+          <legend className="float-left w-full text-sm font-medium text-foreground">
+            Are you new to bookkeeping, or would you like Alfa kept simple?
+          </legend>
+          <p id="onboarding-easier-hint" className="clear-left pt-0.5 text-xs text-muted">
+            Shows the essentials only and uses everyday words instead of accounting terms. Change
+            it any time on your Profile.
+          </p>
+          <div className="mt-2 flex gap-6 text-sm">
+            <label className="flex items-center gap-2">
+              <input type="radio" name="easier" value="yes" disabled={pending} />
+              Yes
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="radio" name="easier" value="no" disabled={pending} defaultChecked />
+              No
+            </label>
+          </div>
+        </fieldset>
       </div>
 
       <FormStickyActions error={error}>

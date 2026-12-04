@@ -17,6 +17,7 @@ import { formatGBP } from "@/lib/money";
 import { DisplayDate } from "@/components/date-format-provider";
 import { Callout } from "@/components/ui/callout";
 import { PageHeader } from "@/components/ui/page-header";
+import { Term } from "@/components/ui/term";
 
 export const metadata: Metadata = { title: "Tax & reserves" };
 
@@ -89,14 +90,14 @@ export default async function ReservesPage({
           </p>
         </Card>
         <Card>
-          <CardTitle>Corporation tax so far</CardTitle>
+          <CardTitle><Term id="corporationTax" /> so far</CardTitle>
           <CardValue>{formatGBP(currentYear.tax.taxPence)}</CardValue>
           <p className="mt-1 text-xs text-muted">Due <DisplayDate value={taxDue} /></p>
         </Card>
       </div>
 
       <section className="mt-10">
-        <h2 className="font-display text-lg font-semibold">Corporation tax this year</h2>
+        <h2 className="font-display text-lg font-semibold"><Term id="corporationTax" /> this year</h2>
         <dl className="mt-3 grid max-w-xl grid-cols-[1fr_auto] gap-x-6 gap-y-1 text-sm">
           <dt className="text-muted">Profit before tax to date</dt>
           <dd className="text-right tabular-nums">{formatGBP(currentYear.profitPence)}</dd>
@@ -134,7 +135,7 @@ export default async function ReservesPage({
       </section>
 
       <section className="mt-10">
-        <h2 className="font-display text-lg font-semibold">Retained earnings by year</h2>
+        <h2 className="font-display text-lg font-semibold"><Term id="retainedEarnings" /> by year</h2>
         <div className="mt-3">
           <Table>
             <THead>

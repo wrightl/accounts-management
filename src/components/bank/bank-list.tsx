@@ -27,6 +27,7 @@ import type { RowLabel } from '@/lib/labels/queries';
 import { cn } from '@/lib/utils';
 import { FriendlyDay } from "@/components/date-format-provider";
 import { DisplayDate } from '@/components/date-format-provider';
+import { Term } from "@/components/ui/term";
 
 function CategoryDisplay({
     row,
@@ -147,8 +148,10 @@ export function BankTransactionTable({
         label: string,
         column: BankSortColumn,
         align?: 'start' | 'end',
+        className?: string,
     ) => (
         <SortableTH
+            className={className}
             label={label}
             href={bankListHref(params, {
                 ...nextTableSort(BANK_SORT, params, column),
@@ -174,10 +177,10 @@ export function BankTransactionTable({
                     {sortHeader('Date', 'date')}
                     {sortHeader('Counterparty', 'counterparty')}
                     {showAccount ? <TH>Account</TH> : null}
-                    {sortHeader('Reference', 'reference')}
+                    {sortHeader('Reference', 'reference', undefined, 'full-only')}
                     {sortHeader('Category', 'category')}
                     {sortHeader('Amount', 'amount', 'end')}
-                    <TH>Reconciliation</TH>
+                    <TH><Term id="reconciliation" /></TH>
                 </TR>
             </THead>
             <TBody>
@@ -227,7 +230,7 @@ export function BankTransactionTable({
                         {showAccount ? (
                             <TD className="text-muted">{r.bankAccountName || '—'}</TD>
                         ) : null}
-                        <TD className="text-muted">{r.reference ?? '—'}</TD>
+                        <TD className="full-only text-muted">{r.reference ?? '—'}</TD>
                         <TD>
                             <CategoryDisplay
                                 row={r}

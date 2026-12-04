@@ -253,3 +253,35 @@ describe("visibleSettingsPages", () => {
     expect(withFeeds).toContain("/settings/bank-feeds");
   });
 });
+
+describe("Simple view", () => {
+  const filter = {
+    permissionCheck: forRole("admin"),
+    aiAvailable: true,
+    entityType: "limited_company",
+    enabledFeatures: null,
+  } as const;
+
+  it("leaves accountant pages out of the menu", () => {
+    const shown = flattenNavItems(
+      filterNavGroups(NAV_GROUPS, { ...filter, simpleView: true }),
+    ).map((i) => i.label);
+    expect(shown).not.toContain("Reports");
+    expect(shown).not.toContain("Year end");
+    expect(shown).toContain("Invoices");
+    expect(shown).toContain("Transactions");
+  });
+
+  it("keeps them findable as items not in the menu", () => {
+    const hidden = flattenNavItems(
+      hiddenNavGroups(NAV_GROUPS, { ...filter, simpleView: true }),
+    ).map((i) => i.label);
+    expect(hidden).toEqual(expect.arrayContaining(["Reports", "Year end"]));
+  });
+
+  it("changes nothing when it is off", () => {
+    const shown = flattenNavItems(filterNavGroups(NAV_GROUPS, filter)).map((i) => i.label);
+    expect(shown).toEqual(expect.arrayContaining(["Reports", "Year end"]));
+    expect(hiddenNavGroups(NAV_GROUPS, filter)).toEqual([]);
+  });
+});

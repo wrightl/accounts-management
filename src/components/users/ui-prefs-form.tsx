@@ -100,7 +100,45 @@ export function UiPrefsForm({ prefs: rawPrefs }: { prefs: unknown }) {
       onSubmit={preventResetSubmit(onSubmit)}
       className="space-y-4"
     >
-      <div>
+      <div id="easier">
+        <h2 className="font-display text-lg font-semibold">Make Alfa easier</h2>
+        <p className="mt-1 text-sm text-muted">
+          Show only what you need day to day, and use everyday words instead of accounting
+          terms. You can switch back at any time.
+        </p>
+      </div>
+
+      <PrefField
+        id="view"
+        name="view"
+        label="How much to show"
+        help="Simple hides pages and columns that are mostly for accountants, such as Reports and Year end. You can still open them from search."
+        defaultValue={prefs.view}
+        disabled={pending}
+        error={fieldErrors.view}
+        onClear={() => clearField("view")}
+        options={[
+          { value: "full", label: "Everything" },
+          { value: "simple", label: "Simple" },
+        ]}
+      />
+
+      <PrefField
+        id="language"
+        name="language"
+        label="Words"
+        help="Everyday words says things like Money owed to you instead of Receivables. Hover over a dotted word to see what your accountant calls it."
+        defaultValue={prefs.language}
+        disabled={pending}
+        error={fieldErrors.language}
+        onClear={() => clearField("language")}
+        options={[
+          { value: "standard", label: "Accounting terms" },
+          { value: "plain", label: "Everyday words" },
+        ]}
+      />
+
+      <div className="pt-2">
         <h2 className="font-display text-lg font-semibold">Display and focus</h2>
         <p className="mt-1 text-sm text-muted">
           Adjust motion, text size, contrast, font, success messages, and date format. These stay on

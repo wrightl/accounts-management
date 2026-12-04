@@ -1,4 +1,5 @@
 import type { Permission } from '@/lib/roles';
+import type { PlainWordId } from '@/lib/plain-words';
 import {
     featureAppliesTo,
     isFeatureEnabled,
@@ -55,6 +56,13 @@ export interface NavItem {
     permission: Permission;
     /** Optional item the person can hide from their menu. Omitted = core. */
     feature?: MenuFeature;
+    /**
+     * Core item mostly used by accountants: left out of the menu in Simple
+     * view, but still found through search and links.
+     */
+    advanced?: true;
+    /** Everyday words for the label when plain language is on. */
+    plainTerm?: PlainWordId;
     /** Only shown when the deployment can call the AI Gateway. */
     requiresAi?: true;
     /** Only shown to VAT registered companies. */
@@ -120,7 +128,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
     {
         href: '/profile',
         label: 'Profile and display',
-        description: 'Your name, photo, text size, contrast, and motion.',
+        description: 'Simple view, everyday words, text size, contrast, and motion.',
         icon: 'profile',
         permission: 'workspace:read',
         section: 'you',
@@ -324,6 +332,7 @@ export const NAV_GROUPS: NavGroup[] = [
                 label: 'Reimbursements',
                 icon: 'reimbursements',
                 permission: 'records:read',
+                plainTerm: 'reimbursements',
                 feature: 'reimbursements',
             },
         ],
@@ -377,6 +386,7 @@ export const NAV_GROUPS: NavGroup[] = [
                 label: 'Dividends',
                 icon: 'dividends',
                 permission: 'records:read',
+                plainTerm: 'dividends',
                 feature: 'dividends',
             },
             {
@@ -384,6 +394,7 @@ export const NAV_GROUPS: NavGroup[] = [
                 label: 'Shareholders',
                 icon: 'shareholders',
                 permission: 'records:read',
+                plainTerm: 'shareholders',
                 feature: 'shareholders',
             },
             {
@@ -391,6 +402,7 @@ export const NAV_GROUPS: NavGroup[] = [
                 label: "Director's loans",
                 icon: 'directorLoans',
                 permission: 'filing:read',
+                plainTerm: 'directorsLoans',
                 feature: 'directorsLoans',
             },
             {
@@ -418,12 +430,15 @@ export const NAV_GROUPS: NavGroup[] = [
                 label: 'Reports',
                 icon: 'reports',
                 permission: 'filing:read',
+                advanced: true,
             },
             {
                 href: '/year-end',
                 label: 'Year end',
                 icon: 'yearEnd',
                 permission: 'filing:read',
+                advanced: true,
+                plainTerm: 'yearEnd',
             },
             {
                 href: '/profitability',
@@ -437,6 +452,7 @@ export const NAV_GROUPS: NavGroup[] = [
                 label: 'Cash forecast',
                 icon: 'forecast',
                 permission: 'reports:read',
+                plainTerm: 'forecast',
                 feature: 'forecast',
             },
             {
@@ -489,6 +505,8 @@ export interface NavFilter {
     enabledFeatures?: readonly MenuFeature[] | null;
     /** Whether the company is VAT registered; VAT-only items are hidden when false. */
     vatRegistered?: boolean;
+    /** Simple view leaves `advanced` items out of the menu. */
+    simpleView?: boolean;
 }
 
 /** Whether the item exists for this role and entity type, shown or not. */
@@ -526,21 +544,25 @@ export function filterNavGroups(groups: NavGroup[], filter: NavFilter): NavGroup
     return mapGroups(
         groups,
         filter,
-        (item) =>
-            isAvailable(item, filter) &&
-            (!item.feature || isFeatureEnabled(item.feature, filter.enabledFeatures)),
+        (item) => isAvailable(item, filter) && isShown(item, filter),
     );
 }
 
-/** Items the person could open but has hidden from their menu. */
+/** Whether an available item is in the person's menu. */
+function isShown(item: NavItem, filter: NavFilter): boolean {
+    if (item.advanced && filter.simpleView) return false;
+    return !item.feature || isFeatureEnabled(item.feature, filter.enabledFeatures);
+}
+
+/**
+ * Items the person could open but aren't in their menu: ones they hid, and
+ * advanced ones while Simple view is on.
+ */
 export function hiddenNavGroups(groups: NavGroup[], filter: NavFilter): NavGroup[] {
     return mapGroups(
         groups,
         filter,
-        (item) =>
-            isAvailable(item, filter) &&
-            item.feature !== undefined &&
-            !isFeatureEnabled(item.feature, filter.enabledFeatures),
+        (item) => isAvailable(item, filter) && !isShown(item, filter),
     );
 }
 

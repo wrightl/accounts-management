@@ -3,6 +3,7 @@ import type { EntityType } from "@/db/schema";
 import type { Role } from "@/lib/roles";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { glossaryEntries, lowerFirst } from "@/lib/plain-words";
 
 type HelpSection = {
   id: string;
@@ -29,6 +30,7 @@ const SECTIONS: HelpSection[] = [
   { id: "roles", title: "Who can do what" },
   { id: "rhythm", title: "A simple rhythm" },
   { id: "easier", title: "Make the app easier to use" },
+  { id: "words", title: "Accounting words explained" },
   { id: "limits", title: "What this app does not do" },
 ];
 
@@ -833,10 +835,30 @@ export function HelpGuide({
         <section aria-labelledby="easier">
           <SectionHeading id="easier">Make the app easier to use</SectionHeading>
           <p className="mt-3 text-sm text-foreground/90">
-            You can change how Alfa looks and moves without changing your
-            company settings. These controls live on your{" "}
-            <HelpLink href="/profile">Profile</HelpLink> under{" "}
-            <strong>Display and focus</strong>.
+            Two settings make Alfa simpler to use day to day. Both are on your{" "}
+            <HelpLink href="/profile#easier">Profile</HelpLink> under{" "}
+            <strong>Make Alfa easier</strong>, and only change what you see,
+            not your company or your accountant.
+          </p>
+          <BulletList
+            items={[
+              <>
+                <strong>Simple view</strong>: hides pages and columns that are
+                mostly for accountants, such as Reports, Year end and the
+                dashboard charts. They keep working and you can still find
+                them with search (⌘K).
+              </>,
+              <>
+                <strong>Everyday words</strong>: says things like &ldquo;Money
+                owed to you&rdquo; instead of &ldquo;Receivables&rdquo;. Hover
+                over or tab to a word with a dotted underline to see what your
+                accountant calls it and why it matters.
+              </>,
+            ]}
+          />
+          <p className="mt-4 text-sm text-foreground/90">
+            You can also change how Alfa looks and moves without changing your
+            company settings, under <strong>Display and focus</strong>.
           </p>
           <BulletList
             items={[
@@ -880,6 +902,26 @@ export function HelpGuide({
             computer: VoiceOver, TalkBack, magnification and dictation. We do
             not replace those apps; we aim to stay out of their way.
           </p>
+        </section>
+
+        <section aria-labelledby="words">
+          <SectionHeading id="words">Accounting words explained</SectionHeading>
+          <p className="mt-3 text-sm text-foreground/90">
+            The words your accountant and HMRC use, what they mean in everyday
+            language, and why they matter to your business.
+          </p>
+          <dl className="mt-4 space-y-4 text-sm">
+            {glossaryEntries().map((entry) => (
+              <div key={entry.id} id={`word-${entry.id}`} className="scroll-mt-8">
+                <dt className="font-medium">
+                  {entry.formal}{" "}
+                  <span className="font-normal text-muted">({lowerFirst(entry.plain)})</span>
+                </dt>
+                <dd className="mt-1 text-foreground/90">{entry.meaning}</dd>
+                <dd className="mt-1 text-muted">{entry.why}</dd>
+              </div>
+            ))}
+          </dl>
         </section>
 
         <section aria-labelledby="limits">

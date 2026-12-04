@@ -46,6 +46,7 @@ import { latePaymentCharge } from "@/lib/late-payment";
 import { todayIsoDate } from "@/lib/dates";
 import { DisplayDate } from "@/components/date-format-provider";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Term } from "@/components/ui/term";
 
 export default async function InvoiceDetailPage({
   params,
@@ -366,7 +367,7 @@ export default async function InvoiceDetailPage({
 
       {creditNotes.length > 0 ? (
         <section className="mt-8">
-          <h2 className="mb-3 font-display text-lg font-semibold">Credit notes</h2>
+          <h2 className="mb-3 font-display text-lg font-semibold"><Term id="creditNotes" /></h2>
           <Table>
             <THead>
               <TR>

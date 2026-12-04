@@ -5,7 +5,13 @@ import { hasRealCompany } from "@/lib/demo/copy";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { getDb } from "@/db";
-import { companies } from "@/db/schema";
+import { companies, users } from "@/db/schema";
+import { eq } from "drizzle-orm";
+import {
+  UI_PREFS_COOKIE,
+  parseUiPrefs,
+  serializeUiPrefsCookie,
+} from "@/lib/ui-prefs";
 import { requireActionUser } from "@/lib/auth";
 import { writeAudit } from "@/lib/audit";
 import { storeCompanyLogo } from "@/lib/company-logo";
@@ -173,6 +179,9 @@ export async function completeOnboarding(
     company.id,
     featuresFromAnswers(menuAnswersFromFormData(formData), data.entityType),
   );
+  if (formData.get("easier") === "yes") {
+    await turnOnEasierAlfa(localUserId);
+  }
 
   const { clearSignupPlanCookie } = await import("@/actions/signup-plan");
 
@@ -234,5 +243,27 @@ export async function completeOnboarding(
     plan: planChoice.plan,
     interval: planChoice.interval,
     actorEmail: session.email,
+  });
+}
+
+/**
+ * Simple view and everyday words, from the onboarding question. Keeps the
+ * person's other display settings, and sets the cookie so the first page
+ * after onboarding already shows them.
+ */
+async function turnOnEasierAlfa(localUserId: string) {
+  const db = getDb();
+  const [row] = await db
+    .select({ uiPrefs: users.uiPrefs })
+    .from(users)
+    .where(eq(users.id, localUserId))
+    .limit(1);
+  const prefs = { ...parseUiPrefs(row?.uiPrefs), view: "simple", language: "plain" } as const;
+  await db.update(users).set({ uiPrefs: prefs }).where(eq(users.id, localUserId));
+  (await cookies()).set(UI_PREFS_COOKIE, serializeUiPrefsCookie(prefs), {
+    path: "/",
+    maxAge: 31536000,
+    sameSite: "lax",
+    httpOnly: false,
   });
 }

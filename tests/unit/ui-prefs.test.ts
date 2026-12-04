@@ -47,6 +47,26 @@ describe("ui prefs", () => {
     });
   });
 
+  it("defaults to the full view in accounting terms", () => {
+    expect(DEFAULT_UI_PREFS.view).toBe("full");
+    expect(DEFAULT_UI_PREFS.language).toBe("standard");
+  });
+
+  it("marks the page for Simple view and everyday words", () => {
+    expect(
+      uiPrefsHtmlAttributes(parseUiPrefs({ view: "simple", language: "plain" })),
+    ).toEqual({
+      "data-ui-view": "simple",
+      "data-ui-language": "plain",
+    });
+  });
+
+  it("reads view and language from the form, defaulting when missing", () => {
+    const form = new FormData();
+    form.set("view", "simple");
+    expect(uiPrefsFromFormData(form)).toMatchObject({ view: "simple", language: "standard" });
+  });
+
   it("rejects invalid form values", () => {
     const result = parseUiPrefsInput({
       motion: "nope",
