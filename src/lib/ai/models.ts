@@ -1,7 +1,6 @@
 import { serverEnv } from "@/env";
 
-/** Answers questions about the books with tool calls. */
-export const ASSISTANT_MODEL = "anthropic/claude-sonnet-5.5";
+// The bookkeeper's model is a platform setting: see `getAssistantModel()`.
 /** Bulk categorising and matching, where speed and cost matter more. */
 export const BULK_MODEL = "anthropic/claude-haiku-5.5";
 
