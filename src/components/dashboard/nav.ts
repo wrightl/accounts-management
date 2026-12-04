@@ -1,4 +1,5 @@
 import type { Permission } from '@/lib/roles';
+import type { PlainWordId } from '@/lib/plain-words';
 import {
     featureAppliesTo,
     isFeatureEnabled,
@@ -55,6 +56,8 @@ export interface NavItem {
     permission: Permission;
     /** Optional item the person can hide from their menu. Omitted = core. */
     feature?: MenuFeature;
+    /** Everyday words for the label when plain language is on. */
+    plainTerm?: PlainWordId;
     /** Only shown when the deployment can call the AI Gateway. */
     requiresAi?: true;
     /** Only shown to VAT registered companies. */
@@ -111,8 +114,8 @@ export interface SettingsPage extends NavItem {
 export const SETTINGS_PAGES: SettingsPage[] = [
     {
         href: '/settings/menu',
-        label: 'Your menu',
-        description: 'Choose which pages show in your sidebar.',
+        label: 'Menu and view',
+        description: 'Simple view, everyday words, and which pages show in your sidebar.',
         icon: 'menu',
         permission: 'workspace:read',
         section: 'you',
@@ -324,6 +327,7 @@ export const NAV_GROUPS: NavGroup[] = [
                 label: 'Reimbursements',
                 icon: 'reimbursements',
                 permission: 'records:read',
+                plainTerm: 'reimbursements',
                 feature: 'reimbursements',
             },
         ],
@@ -377,6 +381,7 @@ export const NAV_GROUPS: NavGroup[] = [
                 label: 'Dividends',
                 icon: 'dividends',
                 permission: 'records:read',
+                plainTerm: 'dividends',
                 feature: 'dividends',
             },
             {
@@ -384,6 +389,7 @@ export const NAV_GROUPS: NavGroup[] = [
                 label: 'Shareholders',
                 icon: 'shareholders',
                 permission: 'records:read',
+                plainTerm: 'shareholders',
                 feature: 'shareholders',
             },
             {
@@ -391,6 +397,7 @@ export const NAV_GROUPS: NavGroup[] = [
                 label: "Director's loans",
                 icon: 'directorLoans',
                 permission: 'filing:read',
+                plainTerm: 'directorsLoans',
                 feature: 'directorsLoans',
             },
             {
@@ -418,12 +425,15 @@ export const NAV_GROUPS: NavGroup[] = [
                 label: 'Reports',
                 icon: 'reports',
                 permission: 'filing:read',
+                feature: 'reports',
             },
             {
                 href: '/year-end',
                 label: 'Year end',
                 icon: 'yearEnd',
                 permission: 'filing:read',
+                feature: 'yearEnd',
+                plainTerm: 'yearEnd',
             },
             {
                 href: '/profitability',
@@ -437,6 +447,7 @@ export const NAV_GROUPS: NavGroup[] = [
                 label: 'Cash forecast',
                 icon: 'forecast',
                 permission: 'reports:read',
+                plainTerm: 'forecast',
                 feature: 'forecast',
             },
             {
@@ -526,10 +537,13 @@ export function filterNavGroups(groups: NavGroup[], filter: NavFilter): NavGroup
     return mapGroups(
         groups,
         filter,
-        (item) =>
-            isAvailable(item, filter) &&
-            (!item.feature || isFeatureEnabled(item.feature, filter.enabledFeatures)),
+        (item) => isAvailable(item, filter) && isShown(item, filter),
     );
+}
+
+/** Whether an available item is in the person's menu. */
+function isShown(item: NavItem, filter: NavFilter): boolean {
+    return !item.feature || isFeatureEnabled(item.feature, filter.enabledFeatures);
 }
 
 /** Items the person could open but has hidden from their menu. */
@@ -537,10 +551,7 @@ export function hiddenNavGroups(groups: NavGroup[], filter: NavFilter): NavGroup
     return mapGroups(
         groups,
         filter,
-        (item) =>
-            isAvailable(item, filter) &&
-            item.feature !== undefined &&
-            !isFeatureEnabled(item.feature, filter.enabledFeatures),
+        (item) => isAvailable(item, filter) && !isShown(item, filter),
     );
 }
 

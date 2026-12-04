@@ -22,6 +22,9 @@ import {
 import { getMenuState, setMenuFeatures } from "@/lib/menu/queries";
 import { getMenuSuggestions } from "@/lib/menu/suggestions";
 import { LTD_ONLY_FEATURES, MENU_FEATURES } from "@/lib/menu/features";
+import { updateOwnUiPrefs } from "@/actions/users";
+import { parseUiPrefs, UI_PREFS_COOKIE } from "@/lib/ui-prefs";
+import { eq } from "drizzle-orm";
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({
@@ -29,6 +32,8 @@ vi.mock("next/cache", () => ({
   unstable_cache: <T,>(fn: T) => fn,
 }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
+const cookieJar = vi.hoisted(() => ({ set: vi.fn(), get: vi.fn() }));
+vi.mock("next/headers", () => ({ cookies: async () => cookieJar, headers: async () => new Headers() }));
 vi.mock("@clerk/nextjs/server", () => ({
   auth: vi.fn(async () => ({ userId: "user_clerk_menu", sessionClaims: {} })),
   currentUser: vi.fn(async () => ({
@@ -162,12 +167,16 @@ describe("menu questions", () => {
       "directorsLoans",
       "safeToPay",
       "reserves",
+      "reports",
+      "yearEnd",
     ]);
   });
 
   it("leaves out limited-company pages for a sole trader", async () => {
     await db.update(companies).set({ entityType: "sole_trader" });
-    await answerMenuQuestions(answers({ payingYourself: "yes", recurring: "yes" }));
+    await answerMenuQuestions(
+      answers({ payingYourself: "yes", recurring: "yes", accounts: "no" }),
+    );
     expect((await getMenuState(userId, companyId)).enabled).toEqual(["recurring"]);
   });
 
@@ -199,7 +208,12 @@ describe("menu questions", () => {
     await db.delete(users);
     const accountantId = await seedUser("accountant");
     expect(await answerMenuQuestions(answers({ routine: "yes", payingYourself: "no" }))).toMatchObject({ ok: true });
-    expect((await getMenuState(accountantId, companyId)).enabled).toEqual(["close", "bookkeeper"]);
+    expect((await getMenuState(accountantId, companyId)).enabled).toEqual([
+      "close",
+      "bookkeeper",
+      "reports",
+      "yearEnd",
+    ]);
   });
 });
 
@@ -295,5 +309,59 @@ describe("menu suggestions", () => {
       hidden: ["dividends", "safeToPay"],
     });
     expect(suggestion?.features).toEqual(["dividends", "safeToPay"]);
+  });
+});
+
+describe("Menu and view", () => {
+  async function prefsOf(id: string) {
+    const [row] = await db.select({ uiPrefs: users.uiPrefs }).from(users).where(eq(users.id, id));
+    return parseUiPrefs(row?.uiPrefs);
+  }
+
+  it("saves Simple view and everyday words with the menu, keeping other display settings", async () => {
+    await db.update(users).set({ uiPrefs: { font: "readable" } }).where(eq(users.id, userId));
+    const fd = form(["quotes"]);
+    fd.set("view", "simple");
+    fd.set("language", "plain");
+    expect(await updateMenuFeatures(fd)).toMatchObject({ ok: true });
+
+    expect(await prefsOf(userId)).toMatchObject({ view: "simple", language: "plain", font: "readable" });
+    expect((await getMenuState(userId, companyId)).enabled).toEqual(["quotes"]);
+    expect(cookieJar.set).toHaveBeenCalledWith(UI_PREFS_COOKIE, expect.stringContaining('"view":"simple"'), expect.anything());
+  });
+
+  it("leaves view settings alone when the form doesn't send them", async () => {
+    await db.update(users).set({ uiPrefs: { view: "simple" } }).where(eq(users.id, userId));
+    expect(await updateMenuFeatures(form(["quotes"]))).toMatchObject({ ok: true });
+    expect((await prefsOf(userId)).view).toBe("simple");
+  });
+
+  it("refuses an unknown view and saves nothing", async () => {
+    const fd = form(["quotes"]);
+    fd.set("view", "tiny");
+    expect(await updateMenuFeatures(fd)).toMatchObject({ ok: false });
+    expect((await getMenuState(userId, companyId)).enabled).toBeNull();
+  });
+
+  it("refuses unknown words and saves nothing", async () => {
+    const fd = form(["quotes"]);
+    fd.set("language", "shouty");
+    expect(await updateMenuFeatures(fd)).toMatchObject({
+      ok: false,
+      fieldErrors: { language: expect.any(String) },
+    });
+    expect((await getMenuState(userId, companyId)).enabled).toBeNull();
+    expect((await prefsOf(userId)).language).toBe("standard");
+  });
+
+  it("keeps Simple view and everyday words when Profile display settings are saved", async () => {
+    await db
+      .update(users)
+      .set({ uiPrefs: { view: "simple", language: "plain" } })
+      .where(eq(users.id, userId));
+    const fd = new FormData();
+    fd.set("font", "readable");
+    expect(await updateOwnUiPrefs(fd)).toMatchObject({ ok: true });
+    expect(await prefsOf(userId)).toMatchObject({ view: "simple", language: "plain", font: "readable" });
   });
 });

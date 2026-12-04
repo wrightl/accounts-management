@@ -134,7 +134,7 @@ export function AccountantHelpGuide({
             <HelpLink href="/expenses">Expenses</HelpLink> or{" "}
             <HelpLink href="/invoices">Invoices</HelpLink>. If a page you expect
             is missing from the menu, you can turn it on under{" "}
-            <HelpLink href="/settings/menu">Your menu</HelpLink>.
+            <HelpLink href="/settings/menu">Menu and view</HelpLink>.
           </p>
         </section>
 

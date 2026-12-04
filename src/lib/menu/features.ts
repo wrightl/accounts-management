@@ -20,6 +20,8 @@ export const MENU_FEATURES = [
   "reserves",
   "profitability",
   "forecast",
+  "reports",
+  "yearEnd",
 ] as const;
 
 export type MenuFeature = (typeof MENU_FEATURES)[number];
@@ -109,6 +111,14 @@ export const MENU_BUNDLES: MenuBundle[] = [
     hint: "Adds Spending, Profitability, and Cash forecast.",
     features: ["spending", "profitability", "forecast"],
     defaultOn: false,
+  },
+  {
+    id: "accounts",
+    label: "Reports and year end",
+    question: "Do you want to see accounts reports and year-end pages yourself?",
+    hint: "Adds Reports and Year end. Hiding them doesn't hide them from your accountant.",
+    features: ["reports", "yearEnd"],
+    defaultOn: true,
   },
   {
     id: "routine",

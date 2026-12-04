@@ -57,7 +57,7 @@ export default async function PlatformProfilePage() {
             <PasswordSection />
           </section>
           <section id="display" className="scroll-mt-8">
-            <UiPrefsForm prefs={local.uiPrefs} />
+            <UiPrefsForm prefs={local.uiPrefs} showMenuLink={false} />
           </section>
           <section id="session" className="scroll-mt-8">
             <SignOutSection />

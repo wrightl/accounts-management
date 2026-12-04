@@ -232,7 +232,17 @@ export default async function DashboardOverview({
             ) : null}
           </section>
 
-          <section className="mt-6 grid gap-6 lg:grid-cols-2">
+          <p className="simple-only mt-6 text-sm text-muted">
+            Simple view is on, so charts are hidden.{" "}
+            <Link
+              href="/settings/menu"
+              className="text-navy underline decoration-navy/30 underline-offset-2 hover:decoration-navy"
+            >
+              Show everything
+            </Link>
+          </p>
+
+          <section className="full-only mt-6 grid gap-6 lg:grid-cols-2">
             <CashVsInvoicedChart
               data={overview.cashSeries}
               windowLabel={overview.chartWindowLabel}

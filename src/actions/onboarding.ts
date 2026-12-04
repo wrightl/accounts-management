@@ -6,6 +6,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { getDb } from "@/db";
 import { companies } from "@/db/schema";
+import { saveOwnUiPrefs } from "@/lib/ui-prefs.server";
 import { requireActionUser } from "@/lib/auth";
 import { writeAudit } from "@/lib/audit";
 import { storeCompanyLogo } from "@/lib/company-logo";
@@ -173,6 +174,9 @@ export async function completeOnboarding(
     company.id,
     featuresFromAnswers(menuAnswersFromFormData(formData), data.entityType),
   );
+  if (formData.get("easier") === "yes") {
+    await saveOwnUiPrefs(localUserId, { view: "simple", language: "plain" });
+  }
 
   const { clearSignupPlanCookie } = await import("@/actions/signup-plan");
 

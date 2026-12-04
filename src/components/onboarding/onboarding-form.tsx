@@ -82,6 +82,16 @@ export function OnboardingForm({
   const [logoPreview, setLogoPreview] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const [pending, startTransition] = useTransition();
+  // Menu answers, so "keep Alfa simple" can answer No to every optional page
+  // (the essentials only) where the person can see it and change any back.
+  const [menuAnswers, setMenuAnswers] = useState<Record<string, boolean>>({});
+  const [easier, setEasier] = useState(false);
+  function chooseEasier(yes: boolean) {
+    setEasier(yes);
+    setMenuAnswers(
+      yes ? Object.fromEntries(bundlesFor(entityType).map((b) => [b.id, false])) : {},
+    );
+  }
   const [found, setFound] = useState<CompaniesHouseCompany | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [lookingUp, startLookup] = useTransition();
@@ -544,13 +554,55 @@ export function OnboardingForm({
           </h2>
           <p className="mt-1 text-sm text-muted">
             Your answers decide which pages show in your menu, so you only see
-            what you use. Change them any time in Settings → Your menu.
+            what you use. Change them any time in Settings → Menu and view.
           </p>
         </div>
+        <fieldset
+          aria-describedby="onboarding-easier-hint"
+          className="rounded-xl border border-border bg-surface px-4 py-3"
+        >
+          {/* float keeps the legend inside the bordered box */}
+          <legend className="float-left w-full text-sm font-medium text-foreground">
+            Are you new to bookkeeping, or would you like Alfa kept simple?
+          </legend>
+          <p id="onboarding-easier-hint" className="clear-left pt-0.5 text-xs text-muted">
+            Turns on Simple view and everyday words, and answers No to the questions below so
+            your menu starts with the essentials. Say Yes to any you need. Change it any time in
+            Settings → Menu and view.
+          </p>
+          <div className="mt-2 flex gap-6 text-sm">
+            <label className="flex items-center gap-2">
+              <input
+                type="radio"
+                name="easier"
+                value="yes"
+                disabled={pending}
+                checked={easier}
+                onChange={() => chooseEasier(true)}
+              />
+              Yes
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="radio"
+                name="easier"
+                value="no"
+                disabled={pending}
+                checked={!easier}
+                onChange={() => chooseEasier(false)}
+              />
+              No
+            </label>
+          </div>
+        </fieldset>
         <MenuQuestions
           bundles={bundlesFor(entityType)}
           disabled={pending}
           idPrefix="onboarding-menu"
+          answers={menuAnswers}
+          onAnswer={(bundleId, yes) =>
+            setMenuAnswers((prev) => ({ ...prev, [bundleId]: yes }))
+          }
         />
       </div>
 

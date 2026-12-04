@@ -175,7 +175,7 @@ export function NavCommandPalette({
                   );
                 })}
                 {canEditMenu
-                  ? hiddenItems.map(({ item, groupLabel }) => (
+                  ? hiddenItems.filter(({ item }) => item.feature).map(({ item, groupLabel }) => (
                       <Command.Item
                         key={`add-${item.href}`}
                         value={`${groupLabel ?? ""} ${item.label} add to menu`}

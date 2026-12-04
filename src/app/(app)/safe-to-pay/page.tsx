@@ -8,6 +8,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { formatGBP } from "@/lib/money";
 import { getSafeToPay } from "@/lib/safe-to-pay/queries";
 import { DisplayDate } from "@/components/date-format-provider";
+import { Term } from "@/components/ui/term";
 import { getDateFormat } from "@/lib/date-format.server";
 import { Callout } from "@/components/ui/callout";
 import { PageHeader } from "@/components/ui/page-header";
@@ -22,7 +23,7 @@ function Row({
   strong,
   children,
 }: {
-  label: string;
+  label: React.ReactNode;
   pence: number;
   sign?: "−" | "+";
   strong?: boolean;
@@ -151,7 +152,7 @@ export default async function SafeToPayPage() {
                 ) : null}
               </Row>
             ) : null}
-            <Row label="Corporation tax" pence={result.corporationTaxPence} sign="−">
+            <Row label={<Term id="corporationTax" />} pence={result.corporationTaxPence} sign="−">
               <Parts parts={data.taxParts} />
             </Row>
             <Row label="Reimbursements owed to the team" pence={result.billsDuePence} sign="−" />
