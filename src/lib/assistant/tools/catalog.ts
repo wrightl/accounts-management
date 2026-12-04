@@ -26,6 +26,8 @@ import { listClientProfitability, listOrderProfitability } from "@/lib/profitabi
 import { listQueries } from "@/lib/queries/queries";
 import { QUERY_STATUSES } from "@/lib/queries/status";
 import { getSafeToPay } from "@/lib/safe-to-pay/queries";
+import { FIGURE_IDS } from "@/lib/explain/figure-ids";
+import { FigureNotAvailableError, explainFigure } from "@/lib/explain/figures";
 import { getTopSpending } from "@/lib/spending/queries";
 import { can, type Role } from "@/lib/roles";
 import { defineTool, isoDate, period, periodLabel, type AssistantTool } from "./define";
@@ -277,6 +279,42 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
           closingReserves: formatGBP(y.closingReservesPence),
         })),
       };
+    },
+  }),
+  defineTool({
+    name: "explain_figure",
+    description:
+      "Where one of the app's headline figures comes from: a plain sentence, the workings that add up to it, and what it leaves out. Use it when someone asks why a figure on the Overview or Safe to pay page is what it is. dashboard.* are the Overview tiles (Collected, Outstanding, Profit, Pipeline); period is the Overview period, this-month unless the person says otherwise.",
+    permission: "accounts:read",
+    href: "/dashboard",
+    inputSchema: z.object({
+      figure: z.enum(FIGURE_IDS),
+      period: z
+        .string()
+        .regex(/^(this-month|last-3-months|fy|trailing-12|fy-\d{4})$/)
+        .optional()
+        .describe(
+          "this-month, last-3-months, fy (this financial year), trailing-12, or fy-YYYY for an earlier financial year starting in YYYY",
+        ),
+    }),
+    execute: async ({ companyId, sources }, { figure, period }) => {
+      try {
+        const e = await explainFigure(companyId, figure, { period });
+        sources.push(e.periodLabel ? `${e.title}, ${e.periodLabel}` : e.title);
+        return {
+          figure: e.title,
+          value: formatGBP(e.valuePence),
+          period: e.periodLabel ?? "today",
+          sentence: e.sentence,
+          whyItMatters: e.why,
+          workings: e.parts.map((p) => ({ line: p.label, amount: formatGBP(p.pence) })),
+          notes: e.notes,
+          openInAlfa: e.source.href,
+        };
+      } catch (err) {
+        if (err instanceof FigureNotAvailableError) return { error: err.message };
+        throw err;
+      }
     },
   }),
   defineTool({

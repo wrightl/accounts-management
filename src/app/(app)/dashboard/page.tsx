@@ -4,6 +4,7 @@ import { AgedReceivablesChart } from "@/components/dashboard/aged-receivables-ch
 import { AttentionPanel } from "@/components/dashboard/attention-panel";
 import { CashVsInvoicedChart } from "@/components/dashboard/cash-vs-invoiced-chart";
 import { HeroKpis } from "@/components/dashboard/hero-kpis";
+import { ExplainFigure } from "@/components/ui/explain-figure";
 import { PeriodChips } from "@/components/dashboard/period-chips";
 import { allowed, requireUser } from "@/lib/auth";
 import { getDashboardOverview } from "@/lib/dashboard/queries";
@@ -206,7 +207,7 @@ export default async function DashboardOverview({
               labels={menuPrompt.labels}
             />
           ) : null}
-          <HeroKpis heroes={overview.heroes} />
+          <HeroKpis heroes={overview.heroes} period={overview.periodKey} />
 
           <section
             className={
@@ -218,7 +219,14 @@ export default async function DashboardOverview({
             <AttentionPanel items={overview.attention} />
             {safeToPay ? (
               <Card className="self-start">
-                <CardTitle>Safe to pay yourself</CardTitle>
+                <div className="flex items-start justify-between gap-2">
+                  <CardTitle>Safe to pay yourself</CardTitle>
+                  <ExplainFigure
+                    figure="safe_to_pay.now"
+                    label="Safe to pay yourself"
+                    className="-mr-2 -mt-1"
+                  />
+                </div>
                 <CardValue>{formatGBP(safeToPay.result.safeNowPence)}</CardValue>
                 <p className="mt-2 text-sm text-muted">
                   {safeToPay.cash.known
