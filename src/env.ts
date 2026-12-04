@@ -11,8 +11,12 @@ import { PRODUCT_LOCKUP } from '@/lib/product';
  */
 const serverSchema = z.object({
     // Database (Neon). Pooled URL for the app, unpooled for migrations.
+    // In production both use the alfa_app role, which can only read and write
+    // rows; DATABASE_URL_MIGRATE is the owner role, used only by the build's
+    // migrate step (docs/SECURITY.md). The app itself never reads it.
     DATABASE_URL: z.string().url().optional(),
     DATABASE_URL_UNPOOLED: z.string().url().optional(),
+    DATABASE_URL_MIGRATE: z.string().url().optional(),
 
     // Clerk authentication.
     CLERK_SECRET_KEY: z.string().optional(),
