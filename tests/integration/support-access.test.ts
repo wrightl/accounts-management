@@ -39,6 +39,21 @@ vi.mock("@clerk/nextjs/server", () => ({
   })),
 }));
 vi.mock("@/lib/email", () => ({ sendEmail: vi.fn(async () => ({ id: "email_1" })) }));
+/** How many of the next calls to notify fail. */
+const notifyFailures = vi.hoisted(() => ({ left: 0 }));
+vi.mock("@/lib/notifications", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/notifications")>();
+  return {
+    ...actual,
+    notify: vi.fn(async (...args: Parameters<typeof actual.notify>) => {
+      if (notifyFailures.left > 0) {
+        notifyFailures.left -= 1;
+        throw new Error("notify failed");
+      }
+      return actual.notify(...args);
+    }),
+  };
+});
 
 const { getCurrentUser, hasPermission, requirePermission } = await import("@/lib/auth");
 const { requirePlatformAdmin } = await import("@/lib/platform");
@@ -91,6 +106,7 @@ async function auditActions(companyId: string): Promise<string[]> {
 }
 
 beforeEach(async () => {
+  notifyFailures.left = 0;
   vi.stubEnv("SECRET_BOX_KEY", Buffer.alloc(32, 5).toString("base64"));
   req.cookies.clear();
   req.path = "/reports";
@@ -199,6 +215,24 @@ describe("opening a support view", () => {
     const notes = await db.select().from(notifications).where(eq(notifications.companyId, companyA));
     expect(notes.filter((n) => n.type === "support.access.used")).toHaveLength(1);
     expect(notes[0]!.userId).toBe(adminA);
+  });
+
+  it("tells the admins on the next page if telling them fails the first time", async () => {
+    await grantAsAdminA();
+    notifyFailures.left = 1;
+    await openAsOps(companyA);
+    await getCurrentUser();
+    const used = async () =>
+      (await db.select().from(notifications).where(eq(notifications.companyId, companyA))).filter(
+        (n) => n.type === "support.access.used",
+      );
+    expect(await used()).toHaveLength(0);
+    const [grant] = await db.select().from(supportAccessGrants).where(eq(supportAccessGrants.companyId, companyA));
+    expect(grant!.firstUsedAt).toBeNull();
+
+    req.path = "/year-end";
+    await getCurrentUser();
+    expect(await used()).toHaveLength(1);
   });
 
   it("sees only view permissions", async () => {

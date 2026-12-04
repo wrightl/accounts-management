@@ -326,6 +326,18 @@ async function noteFirstUse(
       awaitEmail: true,
     });
   } catch (err) {
+    // Give the claim back, so the next page support opens tells the admins.
+    await getDb()
+      .update(supportAccessGrants)
+      .set({ firstUsedAt: null })
+      .where(
+        and(
+          eq(supportAccessGrants.id, view.grantId),
+          eq(supportAccessGrants.companyId, view.companyId),
+          eq(supportAccessGrants.firstUsedAt, now),
+        ),
+      )
+      .catch(() => {});
     console.error(
       JSON.stringify({
         level: "error",
