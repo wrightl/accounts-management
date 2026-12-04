@@ -4,7 +4,7 @@ import { setTestDb, type Database } from "@/db";
 import { clients, expenses, invoices } from "@/db/schema";
 import { seedCompany } from "@/lib/test/seed-company";
 import type { SessionUser } from "@/lib/auth";
-import { FIGURE_IDS, type FigureExplanation } from "@/lib/explain/figure-ids";
+import { FIGURE_IDS, rangeKey, type FigureExplanation } from "@/lib/explain/figure-ids";
 
 vi.mock("server-only", () => ({}));
 // Drawing receipt PDFs for the demo is covered elsewhere; keep this one quick.
@@ -21,9 +21,15 @@ const { createDemoCompany } = await import("@/lib/demo/create");
 const { getDashboardOverview } = await import("@/lib/dashboard/queries");
 const { getSafeToPay } = await import("@/lib/safe-to-pay/queries");
 const { getReservesPosition } = await import("@/lib/ledger/queries");
+const { buildForecast } = await import("@/lib/forecast/engine");
+const { getForecastInputs } = await import("@/lib/forecast/queries");
+const { defaultReportPeriod, getProfitAndLoss } = await import("@/lib/reports/queries");
+const { listVatReturnPeriods } = await import("@/lib/vat-return/periods");
+const { getVatReturnForFiling } = await import("@/lib/vat-return/filing");
 const { explainFigure, FigureNotAvailableError } = await import("@/lib/explain/figures");
 const { ASSISTANT_TOOLS } = await import("@/lib/assistant/tools/catalog");
 const { todayIsoDate } = await import("@/lib/dates");
+const { formatGBP } = await import("@/lib/money");
 const { addDays } = await import("@/lib/ledger/corporation-tax");
 
 let ctx: Awaited<ReturnType<typeof createTestDb>>;
@@ -145,9 +151,76 @@ describe("explanations match the figures on screen", () => {
     const r = await getReservesPosition(demoId);
     expect((await explainFigure(demoId, "reserves.available")).valuePence).toBe(r.availablePence);
   });
+
+  it("the cash forecast's lowest point", async () => {
+    for (const companyId of [demoId, shortId, soleId]) {
+      const inputs = await getForecastInputs(companyId);
+      const f = buildForecast({
+        openingCashPence: inputs.cash.known ? inputs.cash.cashPence : 0,
+        firstWeekStart: inputs.firstWeekStart,
+        events: inputs.events,
+        weeklySpendPence: inputs.weeklySpendPence,
+        lowCashPence: 0,
+      });
+      const e = await explainFigure(companyId, "forecast.low_point");
+      expect(e.valuePence).toBe(f.lowest.closingPence);
+      expect(e.parts[0]!.label).toBe("Cash now");
+      expect(partsTotal(e)).toBe(e.valuePence);
+    }
+  });
+
+  it("VAT to pay on each return the VAT returns page works out", async () => {
+    for (const companyId of [demoId, shortId]) {
+      const { periods } = await listVatReturnPeriods(companyId);
+      const unfiled = periods.filter((p) => p.status !== "filed");
+      expect(unfiled.length).toBeGreaterThan(0);
+      for (const p of unfiled) {
+        const r = await getVatReturnForFiling(companyId, p);
+        if (!r.ok) throw new Error(r.reason);
+        const e = await explainFigure(companyId, "vat.due", { period: p.slug });
+        expect(e.valuePence, p.slug).toBe(r.netVatPence);
+        expect(partsTotal(e), p.slug).toBe(e.valuePence);
+      }
+    }
+  });
+
+  it("income and expenses on Reports, for its default dates and any others", async () => {
+    const fy = await defaultReportPeriod(demoId);
+    const ranges = [fy, { from: "2020-01-01", to: todayIsoDate() }, { from: fy.to, to: fy.from }];
+    for (const { from, to } of ranges) {
+      const pnl = await getProfitAndLoss(demoId, from, to);
+      const period = rangeKey(from, to);
+      const income = await explainFigure(demoId, "reports.income", { period });
+      const costs = await explainFigure(demoId, "reports.costs", { period });
+      expect(income.valuePence, period).toBe(pnl.incomePence);
+      expect(costs.valuePence, period).toBe(pnl.expensePence);
+      expect(partsTotal(income), period).toBe(income.valuePence);
+      expect(partsTotal(costs), period).toBe(costs.valuePence);
+    }
+    // Without dates, the Reports page's own default.
+    const pnl = await getProfitAndLoss(demoId, fy.from, fy.to);
+    expect((await explainFigure(demoId, "reports.income")).valuePence).toBe(pnl.incomePence);
+    expect((await explainFigure(demoId, "reports.income", { period: "nonsense" })).valuePence).toBe(
+      pnl.incomePence,
+    );
+  });
 });
 
 describe("limits", () => {
+  it("groups the smaller expense categories into one line", async () => {
+    const e = await explainFigure(demoId, "reports.costs", {
+      period: rangeKey("2020-01-01", todayIsoDate()),
+    });
+    expect(e.parts.length).toBeLessThanOrEqual(8);
+  });
+
+  it("says when there's no VAT return to explain", async () => {
+    await expect(explainFigure(soleId, "vat.due")).rejects.toBeInstanceOf(FigureNotAvailableError);
+    await expect(
+      explainFigure(demoId, "vat.due", { period: "1999-01-01_1999-03-31" }),
+    ).rejects.toThrow("There's no VAT return for those dates.");
+  });
+
   it("shows where Safe to Pay is cut to nothing", async () => {
     const e = await explainFigure(shortId, "safe_to_pay.now");
     expect(e.valuePence).toBe(0);
@@ -186,6 +259,22 @@ describe("the explain assistant tools", () => {
     const safe = await explainFigure(demoId, "safe_to_pay.now");
     const safeOut = await run("explain_safe_to_pay_figure", demoId, { figure: "safe_to_pay.now" });
     expect(safeOut.sentence).toBe(safe.sentence);
+  });
+
+  it("explain the forecast, Reports and VAT figures too", async () => {
+    const low = await explainFigure(demoId, "forecast.low_point");
+    const lowOut = await run("explain_forecast_figure", demoId, { figure: "forecast.low_point" });
+    expect(lowOut.sentence).toBe(low.sentence);
+
+    const period = rangeKey("2020-01-01", todayIsoDate());
+    const costs = await explainFigure(demoId, "reports.costs", { period });
+    const costsOut = await run("explain_report_figure", demoId, { figure: "reports.costs", period });
+    expect(costsOut.value).toBe(formatGBP(costs.valuePence));
+    expect(costsOut.workings).toHaveLength(costs.parts.length);
+
+    const vatOut = await run("explain_report_figure", demoId, { figure: "vat.due" });
+    expect(vatOut.sentence).toBe((await explainFigure(demoId, "vat.due")).sentence);
+    expect(() => tool("explain_report_figure").inputSchema.parse({ figure: "vat.due", period: "fy" })).toThrow();
   });
 
   it("say when a figure doesn't apply", async () => {

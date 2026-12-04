@@ -10,6 +10,7 @@ import { formatGBP } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { DisplayDate } from "@/components/date-format-provider";
 import { Callout } from "@/components/ui/callout";
+import { ExplainFigure } from "@/components/ui/explain-figure";
 import { PageHeader } from "@/components/ui/page-header";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { PERIOD_STATUS_LABEL, PERIOD_STATUS_STYLE } from "@/components/vat-returns/format";
@@ -127,7 +128,19 @@ export default async function VatReturnsPage() {
                       </span>
                     </TD>
                     <TD className="text-right tabular-nums">
-                      {net === undefined ? "" : net < 0 ? `${formatGBP(-net)} back` : formatGBP(net)}
+                      {net === undefined ? (
+                        ""
+                      ) : (
+                        <span className="inline-flex items-center justify-end gap-1">
+                          {net < 0 ? `${formatGBP(-net)} back` : formatGBP(net)}
+                          <ExplainFigure
+                            figure="vat.due"
+                            period={p.slug}
+                            label="VAT to pay"
+                            className="-my-1.5 -mr-2"
+                          />
+                        </span>
+                      )}
                     </TD>
                   </TR>
                 );

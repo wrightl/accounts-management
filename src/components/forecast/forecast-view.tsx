@@ -24,6 +24,7 @@ import {
 import { formatGBP, poundsToPence } from "@/lib/money";
 import { DisplayDate } from "@/components/date-format-provider";
 import { Callout } from "@/components/ui/callout";
+import { ExplainFigure } from "@/components/ui/explain-figure";
 import { calloutTones } from "@/components/ui/callout";
 import { cn } from "@/lib/utils";
 
@@ -109,6 +110,11 @@ export function ForecastView({
     below: w.closingPence < forecast.lowCashPence,
   }));
   const last = forecast.weeks[forecast.weeks.length - 1]!;
+  // The explanation is of the forecast as Alfa works it out, so it's only
+  // offered while no what-if is changing the figures. The low-cash line
+  // doesn't move the lowest point.
+  const noWhatIfs =
+    !excludeOverdue && !lateClientId && !poundsOrNull(hireCost) && poundsOrNull(spendOverride) === null;
   const warning = forecast.firstNegative ?? forecast.firstBelowLow;
 
   return (
@@ -136,7 +142,12 @@ export function ForecastView({
           <CardValue>{cashKnown ? formatGBP(openingCashPence) : "Unknown"}</CardValue>
         </Card>
         <Card>
-          <CardTitle>Lowest point</CardTitle>
+          <div className="flex items-start justify-between gap-2">
+            <CardTitle>Lowest point</CardTitle>
+            {noWhatIfs ? (
+              <ExplainFigure figure="forecast.low_point" label="Lowest point" className="-mr-2 -mt-1.5" />
+            ) : null}
+          </div>
           <CardValue>{formatGBP(forecast.lowest.closingPence)}</CardValue>
           <p className="mt-1 text-xs text-muted">Week of <DisplayDate value={forecast.lowest.start} /></p>
         </Card>

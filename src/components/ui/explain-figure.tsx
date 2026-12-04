@@ -107,7 +107,7 @@ export function ExplainFigure({
   className,
 }: {
   figure: FigureId;
-  /** The Overview period the figure was worked out for, when it has one. */
+  /** The dates the figure was worked out for, when it has them: see ExplainContext. */
   period?: string;
   /** What the figure is called on screen, for the button's accessible name. */
   label: string;

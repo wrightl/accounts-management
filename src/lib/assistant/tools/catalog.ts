@@ -27,6 +27,8 @@ import { listQueries } from "@/lib/queries/queries";
 import { QUERY_STATUSES } from "@/lib/queries/status";
 import { getSafeToPay } from "@/lib/safe-to-pay/queries";
 import {
+  FILING_FIGURE_IDS,
+  FORECAST_FIGURE_IDS,
   OVERVIEW_FIGURE_IDS,
   SAFE_TO_PAY_FIGURE_IDS,
   type FigureId,
@@ -341,6 +343,36 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     inputSchema: z.object({ figure: z.enum(SAFE_TO_PAY_FIGURE_IDS) }),
     execute: ({ companyId, sources }, { figure }) =>
       explainForAssistant(companyId, sources, figure),
+  }),
+  defineTool({
+    name: "explain_forecast_figure",
+    description:
+      "Where the cash forecast's lowest point comes from: cash now, then what comes in and goes out until that week. Leaves out any what-ifs set on the page.",
+    permission: "reports:read",
+    href: "/forecast",
+    inputSchema: z.object({ figure: z.enum(FORECAST_FIGURE_IDS) }),
+    execute: ({ companyId, sources }, { figure }) =>
+      explainForAssistant(companyId, sources, figure),
+  }),
+  defineTool({
+    name: "explain_report_figure",
+    description:
+      "Where VAT to pay on a VAT return, or income or expenses on Reports, comes from: a plain sentence, the workings that add up to it, and what it leaves out.",
+    // The permission of Reports and VAT returns, which each figure here also requires.
+    permission: "filing:read",
+    href: "/reports",
+    inputSchema: z.object({
+      figure: z.enum(FILING_FIGURE_IDS),
+      period: z
+        .string()
+        .regex(/^\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}$/)
+        .optional()
+        .describe(
+          "First and last day as YYYY-MM-DD_YYYY-MM-DD. For vat.due, a VAT return period; leave it out for the next return to file. For Reports figures, any dates; leave it out for this financial year.",
+        ),
+    }),
+    execute: ({ companyId, sources }, { figure, period }) =>
+      explainForAssistant(companyId, sources, figure, period),
   }),
   defineTool({
     name: "safe_to_pay_yourself",

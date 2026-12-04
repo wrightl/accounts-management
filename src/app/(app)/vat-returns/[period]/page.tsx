@@ -18,6 +18,7 @@ import {
 import type { VatBox, VatContribution } from "@/lib/vat-return/calc";
 import { DisplayDate } from "@/components/date-format-provider";
 import { Callout } from "@/components/ui/callout";
+import { ExplainFigure } from "@/components/ui/explain-figure";
 import { HowWorkedOut } from "@/components/ui/how-worked-out";
 import { PageHeader } from "@/components/ui/page-header";
 import { formatBox, PERIOD_STATUS_LABEL } from "@/components/vat-returns/format";
@@ -229,6 +230,14 @@ export default async function VatReturnPage({ params }: { params: Promise<{ peri
               return (
                 <li key={row.box} className="flex items-start gap-3 px-4 py-3">
                   {head}
+                  {row.box === 5 ? (
+                    <ExplainFigure
+                      figure="vat.due"
+                      period={period.slug}
+                      label="VAT to pay"
+                      className="-my-1.5 -mr-2"
+                    />
+                  ) : null}
                 </li>
               );
             }
