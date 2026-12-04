@@ -5,9 +5,10 @@
  * fails in Node with the warning the CLI prints and then exits 1.
  *
  * Prefers DATABASE_URL_MIGRATE: the owner role, the only one that may change
- * the schema (docs/SECURITY.md). The app's own DATABASE_URL role can only
- * read and write rows. Falls back to DATABASE_URL_UNPOOLED (required for
- * session-level migrate), then DATABASE_URL, so local dev keeps working.
+ * the schema (docs/SECURITY.md). Falls back to DATABASE_URL_UNPOOLED (required
+ * for session-level migrate; the owner role when set by the Neon integration),
+ * then DATABASE_URL, so local dev keeps working. Never DATABASE_URL_APP: that is
+ * the app's alfa_app role, which can only read and write rows.
  * Skips when neither URL is set (local/CI builds without a database).
  *
  * Postgres will not let you *use* a newly added enum value in the same
