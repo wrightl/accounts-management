@@ -1,6 +1,6 @@
 /**
  * Everyday words for accounting terms, used by `<Term>` when someone turns on
- * plain language (Profile → Make Alfa easier), and listed in Help as a glossary.
+ * plain language (Settings → Menu and view), and listed in Help as a glossary.
  *
  * Each entry keeps the formal word too, so people still learn what their
  * accountant and HMRC call it. Wording is a first draft: have an accountant

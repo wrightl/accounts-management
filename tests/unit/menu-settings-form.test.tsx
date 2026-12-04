@@ -26,6 +26,8 @@ describe("Your menu form", () => {
         initialEnabled={["quotes", "reports"]}
         entityType="limited_company"
         alwaysShown={["Overview", "Transactions", "Invoices"]}
+        initialView="full"
+        initialLanguage="standard"
       />,
     );
     expect(screen.getByText("Always in your menu")).toBeTruthy();
@@ -37,5 +39,48 @@ describe("Your menu form", () => {
       .filter((box) => (box as HTMLInputElement).checked);
     expect(ticked).toHaveLength(0);
     expect(screen.getByText("Overview, Transactions, Invoices")).toBeTruthy();
+  });
+});
+
+describe("Simple view on the Menu and view page", () => {
+  function renderForm(initialEnabled: ("quotes" | "reports")[]) {
+    render(
+      <MenuSettingsForm
+        bundles={bundlesFor("limited_company")}
+        options={[
+          { feature: "quotes", label: "Quotes" },
+          { feature: "reports", label: "Reports" },
+        ]}
+        initialEnabled={initialEnabled}
+        entityType="limited_company"
+        alwaysShown={["Overview"]}
+        initialView="full"
+        initialLanguage="standard"
+      />,
+    );
+  }
+  // A group with one page on offer is a single box named after the group.
+  const pageBox = (name: "Quotes" | "Reports") =>
+    screen.getByRole("checkbox", {
+      name: name === "Quotes" ? /^Quotes and orders/ : /^Reports and year end/,
+    }) as HTMLInputElement;
+
+  it("cuts the menu to the essentials, and people can tick pages back", () => {
+    renderForm(["quotes", "reports"]);
+    fireEvent.click(screen.getByRole("radio", { name: /Simple/ }));
+    expect(pageBox("Quotes").checked).toBe(false);
+    expect(pageBox("Reports").checked).toBe(false);
+    expect(screen.getByText(/now just the essentials/)).toBeTruthy();
+
+    fireEvent.click(pageBox("Reports"));
+    expect(pageBox("Reports").checked).toBe(true);
+  });
+
+  it("puts the menu back when Full is chosen again", () => {
+    renderForm(["reports"]);
+    fireEvent.click(screen.getByRole("radio", { name: /Simple/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /Full/ }));
+    expect(pageBox("Reports").checked).toBe(true);
+    expect(pageBox("Quotes").checked).toBe(false);
   });
 });

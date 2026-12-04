@@ -114,8 +114,8 @@ export interface SettingsPage extends NavItem {
 export const SETTINGS_PAGES: SettingsPage[] = [
     {
         href: '/settings/menu',
-        label: 'Your menu',
-        description: 'Choose which pages show in your sidebar.',
+        label: 'Menu and view',
+        description: 'Simple view, everyday words, and which pages show in your sidebar.',
         icon: 'menu',
         permission: 'workspace:read',
         section: 'you',
@@ -123,7 +123,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
     {
         href: '/profile',
         label: 'Profile and display',
-        description: 'Simple view, everyday words, text size, contrast, and motion.',
+        description: 'Your name, photo, text size, contrast, and motion.',
         icon: 'profile',
         permission: 'workspace:read',
         section: 'you',

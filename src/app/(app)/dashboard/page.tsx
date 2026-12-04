@@ -235,7 +235,7 @@ export default async function DashboardOverview({
           <p className="simple-only mt-6 text-sm text-muted">
             Simple view is on, so charts are hidden.{" "}
             <Link
-              href="/profile#easier"
+              href="/settings/menu"
               className="text-navy underline decoration-navy/30 underline-offset-2 hover:decoration-navy"
             >
               Show everything

@@ -2,6 +2,7 @@ import { guardTenantPage } from "@/lib/auth";
 import { ensureLocalUser } from "@/lib/users";
 import { bundlesFor } from "@/lib/menu/features";
 import { getMenuFeatures } from "@/lib/menu/queries";
+import { getOwnUiPrefs } from "@/lib/ui-prefs.server";
 import { aiGatewayConfigured } from "@/lib/ai/models";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
@@ -19,6 +20,7 @@ export default async function MenuSettingsPage() {
   const session = await guardTenantPage("workspace:read");
   const localUserId = await ensureLocalUser(session);
   const enabled = await getMenuFeatures(localUserId, session.companyId);
+  const prefs = await getOwnUiPrefs(localUserId);
 
   const options = optionalNavItems(NAV_GROUPS, {
     permissionCheck: session.allows,
@@ -45,8 +47,8 @@ export default async function MenuSettingsPage() {
   return (
     <div>
       <SettingsPageHeader
-        title="Your menu"
-        description="Choose which pages show in your own sidebar; hidden pages still work and can be found with search (⌘K)."
+        title="Menu and view"
+        description="Make Alfa simpler: choose how much to show, which words to use, and which pages are in your sidebar. These only change what you see."
       />
       <MenuSettingsForm
         bundles={bundlesFor(session.entityType)}
@@ -54,6 +56,8 @@ export default async function MenuSettingsPage() {
         initialEnabled={enabled}
         entityType={session.entityType}
         alwaysShown={alwaysShown}
+        initialView={prefs.view}
+        initialLanguage={prefs.language}
       />
     </div>
   );

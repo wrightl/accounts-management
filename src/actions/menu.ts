@@ -19,6 +19,8 @@ import {
   setMenuFeatures,
 } from "@/lib/menu/queries";
 import type { ActionResult } from "@/actions/result";
+import { uiLanguageSchema, uiViewSchema } from "@/lib/ui-prefs";
+import { saveOwnUiPrefs } from "@/lib/ui-prefs.server";
 import { NAV_GROUPS, aiOnlyFeatures } from "@/components/dashboard/nav";
 import { aiGatewayConfigured } from "@/lib/ai/models";
 
@@ -47,6 +49,7 @@ async function saveFeatures(
   ctx: { companyId: string; entityType: string | null; localUserId: string },
   requested: MenuFeature[],
   action: string,
+  extraMeta: Record<string, unknown> = {},
 ): Promise<ActionResult> {
   const features = requested.filter((f) => featureAppliesTo(f, ctx.entityType));
   await setMenuFeatures(ctx.localUserId, ctx.companyId, features);
@@ -56,16 +59,35 @@ async function saveFeatures(
     action,
     entityType: "user",
     entityId: ctx.localUserId,
-    meta: { features },
+    meta: { features, ...extraMeta },
   });
   revalidatePath("/", "layout");
   return { ok: true, id: ctx.localUserId };
 }
 
-/** Replace the menu with the items ticked on Settings → Your menu. */
+/**
+ * Save Settings → Menu and view: the ticked pages and, when the form sends
+ * them, Simple view and everyday words.
+ */
 export async function updateMenuFeatures(formData: FormData): Promise<ActionResult> {
   const ctx = await menuContext();
   if (!ctx.ok) return ctx;
+
+  const view = uiViewSchema.safeParse(formData.get("view") ?? undefined);
+  const language = uiLanguageSchema.safeParse(formData.get("language") ?? undefined);
+  if (formData.has("view") && !view.success) {
+    return { ok: false, error: "Choose how much to show.", fieldErrors: { view: "Choose an option" } };
+  }
+  if (formData.has("language") && !language.success) {
+    return { ok: false, error: "Choose which words to use.", fieldErrors: { language: "Choose an option" } };
+  }
+  if (view.success || language.success) {
+    await saveOwnUiPrefs(ctx.localUserId, {
+      ...(view.success ? { view: view.data } : {}),
+      ...(language.success ? { language: language.data } : {}),
+    });
+  }
+
   const requested = featuresFromFormData(formData);
   if (!aiGatewayConfigured()) {
     // AI pages aren't on the form while AI is off: keep whether the person
@@ -75,7 +97,10 @@ export async function updateMenuFeatures(formData: FormData): Promise<ActionResu
       ...aiOnlyFeatures(NAV_GROUPS).filter((f) => enabled === null || enabled.includes(f)),
     );
   }
-  return saveFeatures(ctx, requested, "user.menu.update");
+  return saveFeatures(ctx, requested, "user.menu.update", {
+    ...(view.success ? { view: view.data } : {}),
+    ...(language.success ? { language: language.data } : {}),
+  });
 }
 
 /**

@@ -835,19 +835,17 @@ export function HelpGuide({
         <section aria-labelledby="easier">
           <SectionHeading id="easier">Make the app easier to use</SectionHeading>
           <p className="mt-3 text-sm text-foreground/90">
-            Two settings make Alfa simpler to use day to day. Both are on your{" "}
-            <HelpLink href="/profile#easier">Profile</HelpLink> under{" "}
-            <strong>Make Alfa easier</strong>, and only change what you see,
-            not your company or your accountant.
+            Two settings make Alfa simpler to use day to day. Both are in{" "}
+            <HelpLink href="/settings/menu">Menu and view</HelpLink>, and only
+            change what you see, not your company or your accountant.
           </p>
           <BulletList
             items={[
               <>
                 <strong>Simple view</strong>: hides the dashboard charts and
-                extra columns, such as references, inside pages. It doesn&apos;t
-                change your menu: choose your pages in{" "}
-                <HelpLink href="/settings/menu">Your menu</HelpLink>, where
-                Reports and Year end can be hidden too.
+                extra columns, such as references, and cuts your menu to the
+                essentials. You can tick any pages you want back on the same
+                page.
               </>,
               <>
                 <strong>Everyday words</strong>: says things like &ldquo;Money
@@ -859,7 +857,8 @@ export function HelpGuide({
           />
           <p className="mt-4 text-sm text-foreground/90">
             You can also change how Alfa looks and moves without changing your
-            company settings, under <strong>Display and focus</strong>.
+            company settings, on your <HelpLink href="/profile">Profile</HelpLink>{" "}
+            under <strong>Display and focus</strong>.
           </p>
           <BulletList
             items={[
@@ -892,7 +891,7 @@ export function HelpGuide({
           </p>
           <p className="mt-4 text-sm text-foreground/90">
             <strong>A shorter menu.</strong> Choose which pages show in your
-            sidebar in <HelpLink href="/settings/menu">Your menu</HelpLink>, or
+            sidebar in <HelpLink href="/settings/menu">Menu and view</HelpLink>, or
             answer a few yes/no questions there and let Alfa choose. Hidden
             pages keep working and you can still find them with search (⌘K).
             When your books suggest a hidden page would help, such as repeat
