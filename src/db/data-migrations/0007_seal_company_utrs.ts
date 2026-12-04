@@ -1,4 +1,4 @@
-import { eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { companies } from "@/db/schema";
 import { sealUtr, openUtr, utrNeedsSealing } from "@/lib/company-utr";
 import { secretBoxConfigured } from "@/lib/crypto/secret-box";
@@ -38,7 +38,8 @@ export const migration: DataMigration = {
       await ctx.db
         .update(companies)
         .set({ utr: sealUtr(utr) })
-        .where(eq(companies.id, row.id));
+        // Only if it hasn't changed since it was read, so a UTR saved meanwhile is kept.
+        .where(and(eq(companies.id, row.id), eq(companies.utr, row.utr!)));
     }
   },
 };

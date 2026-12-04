@@ -230,6 +230,30 @@ describe("data migration 0007_seal_company_utrs", () => {
     expect(await storedUtr()).toBe(lost);
   });
 
+  it("keeps a UTR saved between its read and its write", async () => {
+    await db.update(companies).set({ utr: UTR }).where(eq(companies.id, companyId));
+    const newer = sealUtr("9876543210")!;
+    // Someone saves a new UTR after the migration has read the old one.
+    const racing = new Proxy(db, {
+      get(target, prop, receiver) {
+        if (prop !== "update") return Reflect.get(target, prop, receiver);
+        return (table: typeof companies) => {
+          const builder = target.update(table);
+          return {
+            set: (values: Partial<typeof companies.$inferInsert>) => ({
+              where: async (where: Parameters<ReturnType<typeof builder.set>["where"]>[0]) => {
+                await target.update(companies).set({ utr: newer }).where(eq(companies.id, companyId));
+                return builder.set(values).where(where);
+              },
+            }),
+          };
+        };
+      },
+    });
+    await sealCompanyUtrs.up({ db: racing as unknown as Database, queueEffect: () => {} });
+    expect(await storedUtr()).toBe(newer);
+  });
+
   it("without a key, leaves plaintext outside production and fails in production", async () => {
     await db.update(companies).set({ utr: UTR }).where(eq(companies.id, companyId));
     setKeys(undefined);
