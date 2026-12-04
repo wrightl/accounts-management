@@ -1,4 +1,5 @@
 import "server-only";
+import { applyCategoryRules } from "@/lib/bank/category-rules";
 import { importBankRows, suggestMatches, type SuggestedMatch } from "@/lib/bank/queries";
 import type { ParsedBankRow } from "@/lib/bank/types";
 
@@ -22,6 +23,8 @@ export interface IngestResult {
   inserted: number;
   skipped: number;
   skippedNonGbp: number;
+  /** New payments categorised by the company's category rules. */
+  categorisedByRules: number;
   /** Reconciliation suggestions across the company once the rows are in. */
   suggestions: SuggestedMatch[];
 }
@@ -29,7 +32,8 @@ export interface IngestResult {
 /**
  * Everything that happens to bank rows once they're parsed, the same for an
  * uploaded CSV and a live bank feed: insert each batch with dedupe on the
- * account's external ids (skipping non-GBP rows), then suggest reconciliation
+ * account's external ids (skipping non-GBP rows), categorise new payments by
+ * the company's category rules, then suggest reconciliation
  * matches once for the whole company. Callers write their own audit entry,
  * since what's worth recording differs by source.
  */
@@ -47,8 +51,13 @@ export async function ingestBankRows(
     accounts.push({ accountId: batch.accountId, ...counts });
   }
 
+  const categorisedByRules = await applyCategoryRules(
+    companyId,
+    accounts.flatMap((a) => a.insertedIds),
+  );
   const suggestions = await suggestMatches(companyId);
   return {
+    categorisedByRules,
     accounts,
     inserted: sum(accounts, "inserted"),
     skipped: sum(accounts, "skipped"),

@@ -254,7 +254,13 @@ export async function syncBankConnection(input: {
       action: "bank.feed_sync",
       entityType: "bank_connection",
       entityId: connection.id,
-      meta: { trigger: input.trigger, ...counts, possibleDuplicates, suggested: ingested.suggestions.length },
+      meta: {
+        trigger: input.trigger,
+        ...counts,
+        possibleDuplicates,
+        categorisedByRules: ingested.categorisedByRules,
+        suggested: ingested.suggestions.length,
+      },
     });
     return { ok: true, runId, ...counts, possibleDuplicates };
   } catch (err) {

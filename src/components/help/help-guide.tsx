@@ -557,6 +557,14 @@ export function HelpGuide({
             out from those imported rows. It stays empty until you import a
             statement.
           </p>
+          <p className="mt-2 text-sm text-foreground/90">
+            <strong>Category rules.</strong> When you change a payment&rsquo;s
+            category, Alfa offers to do the same for that payee every time.
+            Say Yes and its other payments change too, except any in a locked
+            period, and new ones are put there as they arrive. See and change
+            your rules in{" "}
+            <HelpLink href="/settings/category-rules">Category rules</HelpLink>.
+          </p>
         </section>
 
         <section aria-labelledby="bookkeeper">

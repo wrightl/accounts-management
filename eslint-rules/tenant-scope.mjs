@@ -85,6 +85,7 @@ export const COMPANY_TABLES = [
   "bankSyncRuns",
   "bankSpendingCategories",
   "billingEmailLog",
+  "categoryRules",
   "clients",
   "companyBilling",
   "companyMemberships",
