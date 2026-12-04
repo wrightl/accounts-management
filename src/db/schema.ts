@@ -136,7 +136,12 @@ export const companies = pgTable("companies", {
    */
   slug: text("slug").notNull().unique(),
   companyNumber: text("company_number"),
-  /** Sole trader unique taxpayer reference (optional). */
+  /**
+   * Unique Taxpayer Reference (optional): the company's for Corporation Tax,
+   * or a sole trader's for Self Assessment. Sealed with
+   * src/lib/crypto/secret-box.ts: write and read it through
+   * src/lib/company-utr.ts.
+   */
   utr: text("utr"),
   vatNumber: text("vat_number"), // null when not VAT registered
   /** When true, document lines use selectable VAT rates (default below). */

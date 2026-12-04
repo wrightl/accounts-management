@@ -10,8 +10,8 @@ Production runs on Neon. It has three login roles:
 
 | Role | Can do | Used by | Who holds the password |
 | --- | --- | --- | --- |
-| `alfa_app` | Read and write rows (`SELECT`, `INSERT`, `UPDATE`, `DELETE`). No schema changes. | The running app: `DATABASE_URL` and `DATABASE_URL_UNPOOLED` in Vercel Production. | Vercel only |
-| `neondb_owner` (owner) | Everything, including schema changes. | Migrations only: `DATABASE_URL_MIGRATE` in Vercel Production. | Vercel and the Neon console |
+| `alfa_app` | Read and write rows (`SELECT`, `INSERT`, `UPDATE`, `DELETE`). No schema changes. | The running app: `DATABASE_URL_APP` in Vercel Production. | Vercel only |
+| `neondb_owner` (owner) | Everything, including schema changes. | Migrations: `DATABASE_URL_UNPOOLED`, set by the Neon integration. | Vercel and the Neon console |
 | `alfa_readonly` | `SELECT` only. | Emergencies only (see below). | Lee's password manager. Never in any `.env` file. |
 
 Grants for `alfa_app` and `alfa_readonly` are in `drizzle/0124_app_roles.sql`.
@@ -19,10 +19,29 @@ It also sets default privileges, so tables added by later migrations are
 covered without another grant. The migration skips a role that doesn't exist,
 so local, PGlite and CI databases migrate without these roles.
 
-`scripts/migrate-on-build.mjs`, `scripts/data-migrate.ts` and
-`drizzle.config.ts` use `DATABASE_URL_MIGRATE` first, then
-`DATABASE_URL_UNPOOLED`, then `DATABASE_URL`. Local dev with one owner URL keeps
-working.
+### Which variable connects as which role
+
+The Neon integration manages `DATABASE_URL` and `DATABASE_URL_UNPOOLED` in
+Vercel. They always use the owner role and can't be edited, so the app's own
+role goes in a variable of ours:
+
+- **The running app** connects with `DATABASE_URL_APP` when it's set, otherwise
+  `DATABASE_URL` (`appDatabaseUrl` in `src/db/connection-string.ts`). In Vercel
+  Production, `DATABASE_URL_APP` is the **pooled** URL (host with `-pooler`) with
+  `alfa_app:<password>` in place of the owner's user and password. Preview and
+  Development leave it unset and use Neon's per-branch `DATABASE_URL`.
+- **Migrations** (`scripts/migrate-on-build.mjs`, `scripts/data-migrate.ts`,
+  `drizzle.config.ts`) use `DATABASE_URL_UNPOOLED`, then `DATABASE_URL`, and
+  never `DATABASE_URL_APP`. The Neon integration sets `DATABASE_URL_UNPOOLED`
+  to the owner, so migrations run as the owner in Vercel and in a `.env.local`
+  that uses Neon's URLs.
+- **Locally**, to run as `alfa_app` against your Neon dev branch, put that
+  branch's pooled `alfa_app` URL in `.env.local` as `DATABASE_URL_APP` and leave
+  the owner URLs as they are.
+
+To check production is running as `alfa_app`, connect as the owner and run
+`SELECT usename, count(*) FROM pg_stat_activity GROUP BY usename;` while the
+app is serving requests.
 
 The app's runtime SQL is plain row reads and writes, `select ... for update`
 row locks and `pg_advisory_xact_lock`. None of these needs more than
@@ -63,8 +82,7 @@ roles too; an older branch doesn't.
 1. Connected as the owner, on the branch the app uses:
    `ALTER ROLE alfa_app WITH LOGIN PASSWORD '<new>';` (`LOGIN` is kept by a
    plain `WITH PASSWORD`, but stating it also fixes a role created without it.)
-2. Straight away, update `DATABASE_URL` and `DATABASE_URL_UNPOOLED` in Vercel
-   Production and redeploy. Requests fail between the two steps, so do them
+2. Straight away, update `DATABASE_URL_APP` in Vercel Production and redeploy. Requests fail between the two steps, so do them
    together at a quiet time.
 3. Rotate after anyone who might have seen it leaves, or if it may have leaked.
 
@@ -74,14 +92,17 @@ roles too; an older branch doesn't.
   laptop.
 - Local dev and Vercel Preview and Development point at a Neon branch, never at
   production.
-- In Vercel, `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `DATABASE_URL_MIGRATE`,
-  `SECRET_BOX_KEY` and `SECRET_BOX_KEY_PREVIOUS` are Sensitive environment
-  variables, so they can't be read back from the dashboard.
+- In Vercel, `DATABASE_URL_APP`, `SECRET_BOX_KEY` and `SECRET_BOX_KEY_PREVIOUS` are Sensitive environment
+  variables, so they can't be read back from the dashboard. The Neon
+  integration's own variables are managed by Neon.
 
 Known gap: Vercel gives every environment variable to the running app as well
-as the build, so `DATABASE_URL_MIGRATE` is in the app's environment even though
-no app code reads it. Running migrations from CI instead of the Vercel build
-would close this.
+as the build, so the owner URLs the Neon integration sets (`DATABASE_URL`,
+`DATABASE_URL_UNPOOLED`) are in the app's environment even though the app
+connects as `alfa_app`. What `alfa_app` protects against is the app's own SQL,
+for example an injection bug, changing or dropping tables. Running migrations
+from CI with the owner URL held only there, and disconnecting the integration's
+variables from Production, would close this.
 
 ## Encryption at rest
 

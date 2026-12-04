@@ -10,6 +10,7 @@ import {
 } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { resolvePlatformAdmin } from "@/lib/bootstrap";
+import { openUtr } from "@/lib/company-utr";
 
 // ForbiddenError is the canonical name in auth.ts.
 
@@ -21,7 +22,7 @@ export type TenantContext = {
   localUserId: string;
 };
 
-/** Load a company by id. Throws if missing (fail closed). */
+/** Load a company by id, with its UTR opened. Throws if missing (fail closed). */
 export async function getCompany(companyId: string): Promise<Company> {
   const db = getDb();
   const [row] = await db
@@ -32,7 +33,7 @@ export async function getCompany(companyId: string): Promise<Company> {
   if (!row) {
     throw new Error(`Company not found: ${companyId}`);
   }
-  return row;
+  return { ...row, utr: openUtr(row.utr) };
 }
 
 /** List all companies (cron / ops). */
