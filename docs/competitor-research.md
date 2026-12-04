@@ -190,6 +190,60 @@ The published price validates the September hypothesis. Essentials at £19 match
 - Keep "not a replacement for your accountant". Crunch owns the opposite.
 - Do not lead with AI. Xero has the budget for that story; Alfa should show the assistant answering founder questions instead of claiming it.
 
+## Marketing to spreadsheet users
+
+Spreadsheets are Alfa's biggest competitor and its easiest win: these buyers have no software to migrate away from, no contract to wait out and no accountant pushing a rival. They are also the hardest to reach, because they are not searching for accounting software. Marketing has to meet them at the moment the spreadsheet stops coping.
+
+### Who they are
+
+- **Founders of 1 to 5 person consultancies, studios and agencies** who invoice from a Word or Sheets template, track who has paid in a tab, and keep receipts in a Drive folder or inbox.
+- **Co-founders who pay for things personally** and settle up with each other from a shared sheet, often months late.
+- **Sole traders and contractors** whose accountant gets a spreadsheet and a folder of PDFs once a year.
+- **Organised people who built a good spreadsheet.** They are proud of it and do not feel a problem yet. Respect that; do not mock it.
+
+### The moments they switch
+
+Target the trigger, not the category. Each moment deserves its own page, email and advert.
+
+| Trigger | What they feel | What Alfa shows |
+| --- | --- | --- |
+| Year-end catch-up or an accountant's clean-up bill | Dread, wasted evenings, money lost | The accountant pack: one click, linked Excel workbook, receipts attached |
+| A client pays late or an invoice is missed | "I didn't know they still owed us" | Money owed to you, late payment reminders, milestones against each order |
+| Making Tax Digital for Income Tax (from April 2026 above £50,000 qualifying income, April 2027 above £30,000, April 2028 above £20,000) | Spreadsheets alone are no longer enough to report to HMRC | Digital records kept as you go; quarterly updates are built and go live once HMRC approves Alfa |
+| VAT registration (over £90,000 turnover) | New rules, new returns, fear of getting it wrong | Tax codes on every line and the VAT return worked out from them |
+| A second founder or first hire | Shared sheet becomes a mess of versions | One set of books, roles and a receipt email address per person |
+| A big project with staged payments | Tracking deposits and stages by hand | Quote, order, milestone invoice in one flow |
+
+### What to say
+
+- **Start from their words.** "My spreadsheet", "the receipts folder", "chasing invoices", "year-end panic". Avoid "ledger", "reconciliation" and "accounts receivable" until they are inside the product.
+- **Name the hidden cost.** The software is free; the evenings and the accountant's catch-up hours are not. Alfa Essentials is £19 a month per organisation, which is usually less than one hour of an accountant tidying records.
+- **Promise the same control, with less work.** Spreadsheet users fear losing sight of the numbers. Show the figures first, and point out that the accountant pack is still an Excel workbook they can open and check.
+- **Make switching sound small.** "Bring your last year in an afternoon": the onboarding imports bank statements, clients, past invoices and expenses from CSV, with opening balances for anything earlier. Offer the demo company so they can look around before importing anything.
+- **Keep the accountant on side.** "Your accountant stays. They get a tidier pack and read-only access." Many spreadsheet users are loyal to their accountant and will not switch if they think it threatens that relationship.
+- **Be honest about limits.** No payroll, no time tracking. This audience mistrusts software that oversells.
+
+### What not to do
+
+- Do not lead with Xero comparisons. Most of this audience has never opened Xero and the comparison makes Alfa sound like the complicated option.
+- Do not shame the spreadsheet. "Your spreadsheet got you this far" works better than "spreadsheets are risky".
+- Do not invent statistics about hours lost or errors in spreadsheets. If we use a figure, it must have a source we can cite.
+- Do not use testimonials until we have real ones with permission.
+
+### Where to reach them
+
+- **Search for the job, not the software:** "invoice template UK", "bookkeeping spreadsheet template", "how to track expenses for a limited company", "what does my accountant need at year end", "MTD for Income Tax spreadsheet". Write a genuinely useful guide for each, with Alfa as the next step rather than the whole answer.
+- **Give them a better spreadsheet first.** A free, well-made invoice tracker or expenses template earns trust and an email address. The template's own limits (no reminders, no receipt matching, manual VAT) become the reason to upgrade.
+- **Founder communities** for consultancies, studios and agencies, where the conversation is about cash collection and admin, not accounting software.
+- **Accountants with spreadsheet clients.** Small practices spend unbilled hours cleaning up spreadsheet records. Pitch Alfa as the free way to get those clients organised, with read-only access and the pack.
+- **Timed campaigns** before the January Self Assessment deadline, ahead of each MTD for Income Tax start date, and in the weeks before common company year ends.
+
+### How we will know it is working
+
+- Share of new sign-ups who say they came from spreadsheets (ask one question at sign-up: "What do you use today?").
+- Trial to paid conversion for that group compared with people switching from other software.
+- How many finish the import steps in onboarding in their first week, since a half-imported spreadsheet user is the most likely to churn.
+
 ## GTM notes
 
 ### SEO reality
