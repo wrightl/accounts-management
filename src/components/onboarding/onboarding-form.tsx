@@ -82,6 +82,14 @@ export function OnboardingForm({
   const [logoPreview, setLogoPreview] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const [pending, startTransition] = useTransition();
+  // Menu answers, so "keep Alfa simple" can turn off the accountant pages
+  // where the person can see it and change it back.
+  const [menuAnswers, setMenuAnswers] = useState<Record<string, boolean>>({});
+  const [easier, setEasier] = useState(false);
+  function chooseEasier(yes: boolean) {
+    setEasier(yes);
+    setMenuAnswers((prev) => ({ ...prev, accounts: !yes }));
+  }
   const [found, setFound] = useState<CompaniesHouseCompany | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [lookingUp, startLookup] = useTransition();
@@ -547,11 +555,6 @@ export function OnboardingForm({
             what you use. Change them any time in Settings → Your menu.
           </p>
         </div>
-        <MenuQuestions
-          bundles={bundlesFor(entityType)}
-          disabled={pending}
-          idPrefix="onboarding-menu"
-        />
         <fieldset
           aria-describedby="onboarding-easier-hint"
           className="rounded-xl border border-border bg-surface px-4 py-3"
@@ -561,20 +564,43 @@ export function OnboardingForm({
             Are you new to bookkeeping, or would you like Alfa kept simple?
           </legend>
           <p id="onboarding-easier-hint" className="clear-left pt-0.5 text-xs text-muted">
-            Shows the essentials only and uses everyday words instead of accounting terms. Change
-            it any time on your Profile.
+            Uses everyday words instead of accounting terms and keeps pages to the essentials.
+            Saying yes also answers No to Reports and year end below. Change either any time.
           </p>
           <div className="mt-2 flex gap-6 text-sm">
             <label className="flex items-center gap-2">
-              <input type="radio" name="easier" value="yes" disabled={pending} />
+              <input
+                type="radio"
+                name="easier"
+                value="yes"
+                disabled={pending}
+                checked={easier}
+                onChange={() => chooseEasier(true)}
+              />
               Yes
             </label>
             <label className="flex items-center gap-2">
-              <input type="radio" name="easier" value="no" disabled={pending} defaultChecked />
+              <input
+                type="radio"
+                name="easier"
+                value="no"
+                disabled={pending}
+                checked={!easier}
+                onChange={() => chooseEasier(false)}
+              />
               No
             </label>
           </div>
         </fieldset>
+        <MenuQuestions
+          bundles={bundlesFor(entityType)}
+          disabled={pending}
+          idPrefix="onboarding-menu"
+          answers={menuAnswers}
+          onAnswer={(bundleId, yes) =>
+            setMenuAnswers((prev) => ({ ...prev, [bundleId]: yes }))
+          }
+        />
       </div>
 
       <FormStickyActions error={error}>

@@ -162,12 +162,16 @@ describe("menu questions", () => {
       "directorsLoans",
       "safeToPay",
       "reserves",
+      "reports",
+      "yearEnd",
     ]);
   });
 
   it("leaves out limited-company pages for a sole trader", async () => {
     await db.update(companies).set({ entityType: "sole_trader" });
-    await answerMenuQuestions(answers({ payingYourself: "yes", recurring: "yes" }));
+    await answerMenuQuestions(
+      answers({ payingYourself: "yes", recurring: "yes", accounts: "no" }),
+    );
     expect((await getMenuState(userId, companyId)).enabled).toEqual(["recurring"]);
   });
 
@@ -199,7 +203,12 @@ describe("menu questions", () => {
     await db.delete(users);
     const accountantId = await seedUser("accountant");
     expect(await answerMenuQuestions(answers({ routine: "yes", payingYourself: "no" }))).toMatchObject({ ok: true });
-    expect((await getMenuState(accountantId, companyId)).enabled).toEqual(["close", "bookkeeper"]);
+    expect((await getMenuState(accountantId, companyId)).enabled).toEqual([
+      "close",
+      "bookkeeper",
+      "reports",
+      "yearEnd",
+    ]);
   });
 });
 

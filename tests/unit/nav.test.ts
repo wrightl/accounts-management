@@ -22,8 +22,6 @@ const CORE_LABELS = [
   "Expenses",
   "Clients",
   "Invoices",
-  "Reports",
-  "Year end",
   "VAT returns",
   "Deadlines",
   "Settings",
@@ -254,34 +252,24 @@ describe("visibleSettingsPages", () => {
   });
 });
 
-describe("Simple view", () => {
+describe("Reports and Year end", () => {
   const filter = {
     permissionCheck: forRole("admin"),
     aiAvailable: true,
     entityType: "limited_company",
-    enabledFeatures: null,
   } as const;
 
-  it("leaves accountant pages out of the menu", () => {
-    const shown = flattenNavItems(
-      filterNavGroups(NAV_GROUPS, { ...filter, simpleView: true }),
-    ).map((i) => i.label);
-    expect(shown).not.toContain("Reports");
-    expect(shown).not.toContain("Year end");
-    expect(shown).toContain("Invoices");
-    expect(shown).toContain("Transactions");
+  it("can be hidden from the menu like any optional page", () => {
+    const enabledFeatures = MENU_FEATURES.filter((f) => f !== "reports" && f !== "yearEnd");
+    const shown = flattenNavItems(filterNavGroups(NAV_GROUPS, { ...filter, enabledFeatures }));
+    expect(shown.map((i) => i.label)).not.toContain("Reports");
+    expect(shown.map((i) => i.label)).not.toContain("Year end");
+    const hidden = flattenNavItems(hiddenNavGroups(NAV_GROUPS, { ...filter, enabledFeatures }));
+    expect(hidden.map((i) => i.label)).toEqual(["Reports", "Year end"]);
   });
 
-  it("keeps them findable as items not in the menu", () => {
-    const hidden = flattenNavItems(
-      hiddenNavGroups(NAV_GROUPS, { ...filter, simpleView: true }),
-    ).map((i) => i.label);
-    expect(hidden).toEqual(expect.arrayContaining(["Reports", "Year end"]));
-  });
-
-  it("changes nothing when it is off", () => {
-    const shown = flattenNavItems(filterNavGroups(NAV_GROUPS, filter)).map((i) => i.label);
-    expect(shown).toEqual(expect.arrayContaining(["Reports", "Year end"]));
-    expect(hiddenNavGroups(NAV_GROUPS, filter)).toEqual([]);
+  it("show for people who never chose their menu", () => {
+    const shown = flattenNavItems(filterNavGroups(NAV_GROUPS, { ...filter, enabledFeatures: null }));
+    expect(shown.map((i) => i.label)).toEqual(expect.arrayContaining(["Reports", "Year end"]));
   });
 });

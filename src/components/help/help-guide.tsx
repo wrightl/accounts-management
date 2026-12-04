@@ -843,10 +843,11 @@ export function HelpGuide({
           <BulletList
             items={[
               <>
-                <strong>Simple view</strong>: hides pages and columns that are
-                mostly for accountants, such as Reports, Year end and the
-                dashboard charts. They keep working and you can still find
-                them with search (⌘K).
+                <strong>Simple view</strong>: hides the dashboard charts and
+                extra columns, such as references, inside pages. It doesn&apos;t
+                change your menu: choose your pages in{" "}
+                <HelpLink href="/settings/menu">Your menu</HelpLink>, where
+                Reports and Year end can be hidden too.
               </>,
               <>
                 <strong>Everyday words</strong>: says things like &ldquo;Money

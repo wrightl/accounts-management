@@ -102,7 +102,6 @@ export default async function AppLayout({
     aiAvailable: aiGatewayConfigured(),
     enabledFeatures,
     vatRegistered: company.vatRegistered,
-    simpleView: parseUiPrefs(uiPrefsRaw).view === "simple",
   };
   const groups = filterNavGroups(NAV_GROUPS, navFilter);
   const hiddenGroups = hiddenNavGroups(NAV_GROUPS, navFilter);

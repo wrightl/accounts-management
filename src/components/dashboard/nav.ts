@@ -56,11 +56,6 @@ export interface NavItem {
     permission: Permission;
     /** Optional item the person can hide from their menu. Omitted = core. */
     feature?: MenuFeature;
-    /**
-     * Core item mostly used by accountants: left out of the menu in Simple
-     * view, but still found through search and links.
-     */
-    advanced?: true;
     /** Everyday words for the label when plain language is on. */
     plainTerm?: PlainWordId;
     /** Only shown when the deployment can call the AI Gateway. */
@@ -430,14 +425,14 @@ export const NAV_GROUPS: NavGroup[] = [
                 label: 'Reports',
                 icon: 'reports',
                 permission: 'filing:read',
-                advanced: true,
+                feature: 'reports',
             },
             {
                 href: '/year-end',
                 label: 'Year end',
                 icon: 'yearEnd',
                 permission: 'filing:read',
-                advanced: true,
+                feature: 'yearEnd',
                 plainTerm: 'yearEnd',
             },
             {
@@ -505,8 +500,6 @@ export interface NavFilter {
     enabledFeatures?: readonly MenuFeature[] | null;
     /** Whether the company is VAT registered; VAT-only items are hidden when false. */
     vatRegistered?: boolean;
-    /** Simple view leaves `advanced` items out of the menu. */
-    simpleView?: boolean;
 }
 
 /** Whether the item exists for this role and entity type, shown or not. */
@@ -550,14 +543,10 @@ export function filterNavGroups(groups: NavGroup[], filter: NavFilter): NavGroup
 
 /** Whether an available item is in the person's menu. */
 function isShown(item: NavItem, filter: NavFilter): boolean {
-    if (item.advanced && filter.simpleView) return false;
     return !item.feature || isFeatureEnabled(item.feature, filter.enabledFeatures);
 }
 
-/**
- * Items the person could open but aren't in their menu: ones they hid, and
- * advanced ones while Simple view is on.
- */
+/** Items the person could open but has hidden from their menu. */
 export function hiddenNavGroups(groups: NavGroup[], filter: NavFilter): NavGroup[] {
     return mapGroups(
         groups,

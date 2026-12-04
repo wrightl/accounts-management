@@ -112,7 +112,7 @@ export function UiPrefsForm({ prefs: rawPrefs }: { prefs: unknown }) {
         id="view"
         name="view"
         label="How much to show"
-        help="Simple hides pages and columns that are mostly for accountants, such as Reports and Year end. You can still open them from search."
+        help="Simple hides charts and extra columns inside pages. To choose which pages are in your sidebar, use Your menu in Settings."
         defaultValue={prefs.view}
         disabled={pending}
         error={fieldErrors.view}
