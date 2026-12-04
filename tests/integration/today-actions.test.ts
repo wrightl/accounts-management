@@ -36,6 +36,20 @@ vi.mock("@clerk/nextjs/server", () => ({
   })),
 }));
 vi.mock("@/lib/email", () => ({ sendEmail: vi.fn(async () => ({ id: "email_1" })) }));
+// Lets a test change the invoice after the reminder is claimed and before the outbox sends it.
+const beforeSend = vi.hoisted(() => ({ run: null as null | (() => Promise<void>) }));
+vi.mock("@/lib/outbox", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/outbox")>();
+  return {
+    ...actual,
+    processSendJob: async (jobId: string) => {
+      const hook = beforeSend.run;
+      beforeSend.run = null;
+      if (hook) await hook();
+      return actual.processSendJob(jobId);
+    },
+  };
+});
 
 const { getTodayCandidates } = await import("@/lib/today/queries");
 const { sendInvoiceReminderNow } = await import("@/actions/invoice-chase");
@@ -217,6 +231,25 @@ describe("Send reminder", () => {
       error: "The reminder didn't go yet. Alfa will try again in a few minutes.",
     });
     expect(await db.select().from(sendJobs).where(eq(sendJobs.invoiceId, id))).toMatchObject([{ status: "pending" }]);
+    const audits = await db
+      .select()
+      .from(auditLog)
+      .where(and(eq(auditLog.companyId, companyId), eq(auditLog.action, "invoice.remind")));
+    expect(audits).toEqual([]);
+  });
+
+  it("reports nothing sent when chasing goes off, or the invoice is paid, just before it sends", async () => {
+    for (const [change, error] of [
+      [{ chaseEnabled: false }, "Chasing is off for this invoice. Turn it on to send a reminder."],
+      [{ status: "paid" as const }, "That invoice has been paid."],
+    ] as const) {
+      const id = await overdue(`INV-${error.length}`);
+      beforeSend.run = async () => {
+        await db.update(invoices).set(change).where(eq(invoices.id, id));
+      };
+      expect(await sendInvoiceReminderNow(id)).toEqual({ ok: false, error });
+    }
+    expect(sendEmail).not.toHaveBeenCalled();
     const audits = await db
       .select()
       .from(auditLog)
