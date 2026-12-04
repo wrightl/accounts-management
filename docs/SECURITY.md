@@ -31,11 +31,10 @@ role goes in a variable of ours:
   `alfa_app:<password>` in place of the owner's user and password. Preview and
   Development leave it unset and use Neon's per-branch `DATABASE_URL`.
 - **Migrations** (`scripts/migrate-on-build.mjs`, `scripts/data-migrate.ts`,
-  `drizzle.config.ts`) use `DATABASE_URL_MIGRATE` first, then
-  `DATABASE_URL_UNPOOLED`, then `DATABASE_URL`, and never `DATABASE_URL_APP`.
-  With the Neon integration, `DATABASE_URL_UNPOOLED` is already the owner, so
-  `DATABASE_URL_MIGRATE` isn't needed in Vercel. It's there for a setup
-  without the integration.
+  `drizzle.config.ts`) use `DATABASE_URL_UNPOOLED`, then `DATABASE_URL`, and
+  never `DATABASE_URL_APP`. The Neon integration sets `DATABASE_URL_UNPOOLED`
+  to the owner, so migrations run as the owner in Vercel and in a `.env.local`
+  that uses Neon's URLs.
 - **Locally**, to run as `alfa_app` against your Neon dev branch, put that
   branch's pooled `alfa_app` URL in `.env.local` as `DATABASE_URL_APP` and leave
   the owner URLs as they are.
@@ -93,8 +92,7 @@ roles too; an older branch doesn't.
   laptop.
 - Local dev and Vercel Preview and Development point at a Neon branch, never at
   production.
-- In Vercel, `DATABASE_URL_APP`, `DATABASE_URL_MIGRATE` (if used),
-  `SECRET_BOX_KEY` and `SECRET_BOX_KEY_PREVIOUS` are Sensitive environment
+- In Vercel, `DATABASE_URL_APP`, `SECRET_BOX_KEY` and `SECRET_BOX_KEY_PREVIOUS` are Sensitive environment
   variables, so they can't be read back from the dashboard. The Neon
   integration's own variables are managed by Neon.
 

@@ -14,12 +14,11 @@ const serverSchema = z.object({
     // the Neon integration and use the owner role. In production the app
     // connects with DATABASE_URL_APP instead: the pooled URL for the alfa_app
     // role, which can only read and write rows (src/db/connection-string.ts,
-    // docs/SECURITY.md). Migrations use DATABASE_URL_MIGRATE if set, else
-    // DATABASE_URL_UNPOOLED, and never DATABASE_URL_APP.
+    // docs/SECURITY.md). Migrations use DATABASE_URL_UNPOOLED (the owner) and
+    // never DATABASE_URL_APP.
     DATABASE_URL: z.string().url().optional(),
     DATABASE_URL_UNPOOLED: z.string().url().optional(),
     DATABASE_URL_APP: z.string().url().optional(),
-    DATABASE_URL_MIGRATE: z.string().url().optional(),
 
     // Clerk authentication.
     CLERK_SECRET_KEY: z.string().optional(),
