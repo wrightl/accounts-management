@@ -4,11 +4,12 @@ import { buttonClasses } from "@/components/ui/button";
 import { Card, CardTitle } from "@/components/ui/card";
 import type { TodayList } from "@/lib/today/queries";
 import { NotNowButton } from "@/components/today/not-now-button";
+import { QuickActionButton } from "@/components/today/quick-action-button";
 
 /**
- * At most three things to do now, the most important first. Each has one
- * button that goes straight to where it's done, and "Not now" to hide it
- * until tomorrow.
+ * At most three things to do now, the most important first. Each has a
+ * button that goes straight to where it's done, one that finishes it here
+ * when Alfa can, and "Not now" to hide it until tomorrow.
  */
 export function TodayCard({ list, className }: { list: TodayList; className?: string }) {
   return (
@@ -36,10 +37,13 @@ export function TodayCard({ list, className }: { list: TodayList; className?: st
                 {item.detail ? <p className="text-sm text-muted">{item.detail}</p> : null}
               </div>
               <div className="flex flex-wrap items-center gap-1">
+                {item.quick ? (
+                  <QuickActionButton action={item.quick} title={item.title} strong={i === 0} />
+                ) : null}
                 <Link
                   href={item.href}
                   // Only the most important gets the strong button, so the three don't compete.
-                  className={buttonClasses(i === 0 ? "secondary" : "ghost", "px-4")}
+                  className={buttonClasses(i === 0 && !item.quick ? "secondary" : "ghost", "px-4")}
                 >
                   {item.actionLabel}
                 </Link>

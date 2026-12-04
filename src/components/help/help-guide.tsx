@@ -866,9 +866,14 @@ export function HelpGuide({
           <p className="mt-4 text-sm text-foreground/90">
             <strong>Today.</strong> The top of the Overview shows up to three things
             to do now, the most important first: an overdue invoice to chase, a
-            deadline coming up, receipts to review. Each has one button that takes
-            you to where it&apos;s done. Choose <strong>Not now</strong> to hide one
-            until tomorrow, and the next one takes its place.
+            deadline coming up, receipts to review. Each has a button that takes
+            you to where it&apos;s done. Some can be finished right there:{" "}
+            <strong>Send reminder</strong> emails the client about an overdue
+            invoice (at most once a day), <strong>Create invoice</strong> makes a
+            draft for an order&apos;s payment milestone and opens it for you to
+            check, and <strong>Already done</strong> ticks off a deadline. Choose{" "}
+            <strong>Not now</strong> to hide one until tomorrow, and the next one
+            takes its place.
           </p>
           <p className="mt-4 text-sm text-foreground/90">
             <strong>Where did this number come from?</strong> Choose the{" "}
