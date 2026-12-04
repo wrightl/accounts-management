@@ -13,7 +13,7 @@ import { ensureLocalUser } from '@/lib/users';
 
 export async function POST() {
     try {
-        const user = await getCurrentUser();
+        const user = await getCurrentUser({ support: false });
 
         if (!user) {
             return NextResponse.json(

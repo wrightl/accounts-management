@@ -9,7 +9,7 @@ import { parseMobilePage } from "@/lib/mobile/paging";
 
 export async function GET(request: NextRequest) {
   try {
-    const user = await getCurrentUser();
+    const user = await getCurrentUser({ support: false });
     if (!user) {
       return NextResponse.json(
         { success: false, error: "Unauthorized" },

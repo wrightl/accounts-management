@@ -222,6 +222,16 @@ describe("opening a support view", () => {
     expect(own.support).toBeNull();
   });
 
+  it("gives the platform admin's own session when asked for it, as the mobile API does", async () => {
+    await grantAsAdminA();
+    await openAsOps(companyA);
+    const own = (await getCurrentUser({ support: false }))!;
+    expect(own.role).toBe("platform_admin");
+    expect(own.companyId).toBeNull();
+    expect(own.support ?? null).toBeNull();
+    expect((await getCurrentUser())!.companyId).toBe(companyA);
+  });
+
   it("exits back to the company in the platform portal", async () => {
     await grantAsAdminA();
     await openAsOps(companyA);
