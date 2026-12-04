@@ -156,7 +156,7 @@ export async function sendReminderNow(
     if (recent) return null;
     // One already waiting to go is sent rather than a second queued beside it.
     const [waiting] = await tx
-      .select({ id: sendJobs.id })
+      .select({ id: sendJobs.id, step: sendJobs.reminderStep })
       .from(sendJobs)
       .where(
         and(
@@ -167,7 +167,8 @@ export async function sendReminderNow(
         ),
       )
       .limit(1);
-    if (waiting) return { jobId: waiting.id, ours: false };
+    // Its step is what goes to the client, so that's the one to record.
+    if (waiting) return { jobId: waiting.id, step: waiting.step };
     const [created] = await tx
       .insert(sendJobs)
       .values({
@@ -179,7 +180,7 @@ export async function sendReminderNow(
         reminderStep: step,
       })
       .returning({ id: sendJobs.id });
-    return { jobId: created!.id, ours: true };
+    return { jobId: created!.id, step };
   });
   if (!claim) {
     return { ok: false, error: "A reminder went to them in the last day. Try again tomorrow." };
@@ -197,5 +198,5 @@ export async function sendReminderNow(
     .limit(1);
   const outcome = reminderOutcome(job);
   if (!outcome.ok) return outcome;
-  return { ok: true, to: detail.client.email, jobId: claim.jobId, step };
+  return { ok: true, to: detail.client.email, jobId: claim.jobId, step: claim.step };
 }

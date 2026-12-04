@@ -221,6 +221,12 @@ describe("Send reminder", () => {
     expect(await db.select().from(sendJobs).where(eq(sendJobs.invoiceId, id))).toMatchObject([
       { status: "sent", reminderStep: 7 },
     ]);
+    // The audit says which reminder went: the waiting job's step.
+    const [entry] = await db
+      .select()
+      .from(auditLog)
+      .where(and(eq(auditLog.companyId, companyId), eq(auditLog.action, "invoice.remind")));
+    expect(entry!.meta).toMatchObject({ step: 7, manual: true });
   });
 
   it("says it will try again when the email fails, and doesn't claim it went", async () => {
