@@ -12,6 +12,7 @@ import { mutate } from "@/lib/mutate";
 import { financialYearEndMonth } from "@/lib/dates";
 import { getOrCreateCompanySettings } from "@/lib/settings/queries";
 import { storeCompanyLogo } from "@/lib/company-logo";
+import { canStoreUtr, sealUtr, UTR_NOT_CONFIGURED_ERROR } from "@/lib/company-utr";
 import { ensureLocalUser } from "@/lib/users";
 import {
   companySettingsRawFromFormData,
@@ -38,6 +39,14 @@ export async function updateCompany(formData: FormData): Promise<ActionResult> {
     async ({ companyId }): Promise<ActionResult> => {
       const { financialYearStartMonth: fyStart, ...rest } = parsed.data;
       const current = await getOrCreateCompanySettings(companyId);
+      // The form comes back with the stored UTR, opened. Only a changed one is
+      // checked and sealed: an unchanged one stays as stored, so saving other
+      // settings never fails for want of a key, re-seals it, or wipes one that
+      // didn't open (its key is gone, so it reads as blank).
+      const utrChanged = (rest.utr ?? null) !== (current.utr ?? null);
+      if (utrChanged && !canStoreUtr(rest.utr)) {
+        return { ok: false as const, error: UTR_NOT_CONFIGURED_ERROR, fieldErrors: { utr: UTR_NOT_CONFIGURED_ERROR } };
+      }
       const patch = {
         name: rest.name,
         legalName: rest.legalName,
@@ -64,7 +73,7 @@ export async function updateCompany(formData: FormData): Promise<ActionResult> {
         companyNumber:
           current.entityType === "limited_company" ? rest.companyNumber : null,
         // A company's UTR for Corporation Tax, or a sole trader's for Self Assessment.
-        utr: rest.utr,
+        ...(utrChanged ? { utr: sealUtr(rest.utr) } : {}),
         fixedAssetThresholdPence: rest.fixedAssetThresholdPence,
       };
       const db = getDb();

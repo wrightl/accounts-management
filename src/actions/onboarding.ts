@@ -1,5 +1,6 @@
 "use server";
 
+import { canStoreUtr, sealUtr, UTR_NOT_CONFIGURED_ERROR } from "@/lib/company-utr";
 import { hasRealCompany } from "@/lib/demo/copy";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -91,6 +92,10 @@ export async function completeOnboarding(
 
   const db = getDb();
   const data = parsed.data;
+  const utr = data.entityType === "sole_trader" ? data.utr : null;
+  if (!canStoreUtr(utr)) {
+    return { ok: false, error: UTR_NOT_CONFIGURED_ERROR, fieldErrors: { utr: UTR_NOT_CONFIGURED_ERROR } };
+  }
 
   const prefix =
     data.name
@@ -109,7 +114,7 @@ export async function completeOnboarding(
       slug,
       companyNumber:
         data.entityType === "limited_company" ? data.companyNumber : null,
-      utr: data.entityType === "sole_trader" ? data.utr : null,
+      utr: sealUtr(utr),
       // The Making Tax Digital check, against the last tax year to finish.
       itsaQualifyingIncome:
         data.entityType === "sole_trader" && data.mtdIncome !== null

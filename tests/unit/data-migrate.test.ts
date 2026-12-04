@@ -1,10 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   assertMigrationRegistry,
   DATA_MIGRATE_LOCK_KEY,
   DataMigrationError,
 } from "@/db/data-migrate";
 import type { DataMigration } from "@/db/data-migrations/types";
+
+// Registered migrations import server modules (0007 uses the secret box).
+vi.mock("server-only", () => ({}));
 
 describe("data-migrate helpers", () => {
   it("exports a stable advisory lock key", () => {

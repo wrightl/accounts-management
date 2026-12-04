@@ -4,10 +4,11 @@
  * drizzle-kit migrate auto-selects @neondatabase/serverless (WebSocket), which
  * fails in Node with the warning the CLI prints and then exits 1.
  *
- * Prefers DATABASE_URL_MIGRATE: the owner role, the only one that may change
- * the schema (docs/SECURITY.md). The app's own DATABASE_URL role can only
- * read and write rows. Falls back to DATABASE_URL_UNPOOLED (required for
- * session-level migrate), then DATABASE_URL, so local dev keeps working.
+ * Uses DATABASE_URL_UNPOOLED (required for session-level migrate), which the
+ * Neon integration sets to the owner role, the only one that may change the
+ * schema (docs/SECURITY.md). Falls back to DATABASE_URL so local dev keeps
+ * working. Never DATABASE_URL_APP: that is the app's alfa_app role, which can
+ * only read and write rows.
  * Skips when neither URL is set (local/CI builds without a database).
  *
  * Postgres will not let you *use* a newly added enum value in the same
@@ -33,10 +34,7 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 config({ path: ".env.local" });
 config({ path: ".env" });
 
-const url =
-  process.env.DATABASE_URL_MIGRATE ||
-  process.env.DATABASE_URL_UNPOOLED ||
-  process.env.DATABASE_URL;
+const url = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
 if (!url) {
   console.log("Skipping migrations (no DATABASE_URL)");
   process.exit(0);
@@ -44,7 +42,7 @@ if (!url) {
 
 if (url.includes("-pooler")) {
   console.warn(
-    "Migrating over a pooled URL can fail. Set DATABASE_URL_MIGRATE or DATABASE_URL_UNPOOLED to the direct Neon connection string.",
+    "Migrating over a pooled URL can fail. Set DATABASE_URL_UNPOOLED to the direct Neon connection string.",
   );
 }
 
@@ -104,7 +102,9 @@ try {
 
 const tsx = join(dirname(fileURLToPath(import.meta.url)), "../node_modules/.bin/tsx");
 console.log("Running install-time data migrations");
-const dataResult = spawnSync(tsx, ["scripts/data-migrate.ts"], {
+// Data migrations may use server modules such as the secret box, which
+// import "server-only"; the stub makes that a no-op outside Next.
+const dataResult = spawnSync(tsx, ["--require", "./scripts/stub-server-only.cjs", "scripts/data-migrate.ts"], {
   stdio: "inherit",
   env: process.env,
 });

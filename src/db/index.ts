@@ -1,8 +1,7 @@
 import { Pool } from "pg";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { attachDatabasePool } from "@vercel/functions";
-import { requireEnv } from "@/env";
-import { postgresConnectionString } from "./connection-string";
+import { appDatabaseUrl, postgresConnectionString } from "./connection-string";
 import { schema } from "./schema";
 
 export type Database = NodePgDatabase<typeof schema>;
@@ -20,7 +19,7 @@ export function setTestDb(db: Database | null) {
 
 /** True when Neon is configured or a test client has been injected. */
 export function hasDatabaseClient(): boolean {
-  return testOverride !== null || Boolean(process.env.DATABASE_URL);
+  return testOverride !== null || Boolean(appDatabaseUrl());
 }
 
 /**
@@ -28,14 +27,18 @@ export function hasDatabaseClient(): boolean {
  *
  * Uses TCP via `pg` rather than the Neon WebSocket driver: concurrent dashboard
  * queries over WebSockets were failing with TLS disconnects ("Failed query"),
- * which surfaced as an empty dashboard. Prefer the pooled `DATABASE_URL`.
- * `attachDatabasePool` lets Vercel Fluid Compute reuse connections safely.
+ * which surfaced as an empty dashboard. Uses a pooled URL: `DATABASE_URL_APP`
+ * (the `alfa_app` role in production), else `DATABASE_URL`; see
+ * {@link appDatabaseUrl}. `attachDatabasePool` lets Vercel Fluid Compute reuse
+ * connections safely.
  */
 export function getDb(): Database {
   if (testOverride) return testOverride;
   if (cached) return cached;
+  const url = appDatabaseUrl();
+  if (!url) throw new Error("Missing required environment variable: DATABASE_URL");
   const pool = new Pool({
-    connectionString: postgresConnectionString(requireEnv("DATABASE_URL")),
+    connectionString: postgresConnectionString(url),
     max: 10,
   });
   attachDatabasePool(pool);

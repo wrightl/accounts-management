@@ -1,5 +1,23 @@
 import { describe, it, expect } from "vitest";
-import { postgresConnectionString } from "@/db/connection-string";
+import { appDatabaseUrl, postgresConnectionString } from "@/db/connection-string";
+
+describe("appDatabaseUrl", () => {
+  const owner = "postgresql://neondb_owner:o@ep-x-pooler.aws.neon.tech/neondb";
+  const app = "postgresql://alfa_app:a@ep-x-pooler.aws.neon.tech/neondb";
+
+  it("prefers DATABASE_URL_APP, so production runs as alfa_app beside Neon's owner URL", () => {
+    expect(appDatabaseUrl({ NODE_ENV: "production", DATABASE_URL: owner, DATABASE_URL_APP: app })).toBe(app);
+  });
+
+  it("falls back to DATABASE_URL when DATABASE_URL_APP is unset or blank", () => {
+    expect(appDatabaseUrl({ NODE_ENV: "development", DATABASE_URL: owner })).toBe(owner);
+    expect(appDatabaseUrl({ NODE_ENV: "development", DATABASE_URL: owner, DATABASE_URL_APP: "" })).toBe(owner);
+  });
+
+  it("is undefined with no database configured", () => {
+    expect(appDatabaseUrl({ NODE_ENV: "test" })).toBeUndefined();
+  });
+});
 
 describe("postgresConnectionString", () => {
   it("upgrades Neon sslmode=require to verify-full without touching credentials", () => {

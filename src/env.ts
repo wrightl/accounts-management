@@ -10,13 +10,15 @@ import { PRODUCT_LOCKUP } from '@/lib/product';
  * and it will throw a clear error if the variable is missing.
  */
 const serverSchema = z.object({
-    // Database (Neon). Pooled URL for the app, unpooled for migrations.
-    // In production both use the alfa_app role, which can only read and write
-    // rows; DATABASE_URL_MIGRATE is the owner role, used only by the build's
-    // migrate step (docs/SECURITY.md). The app itself never reads it.
+    // Database (Neon). DATABASE_URL and DATABASE_URL_UNPOOLED are managed by
+    // the Neon integration and use the owner role. In production the app
+    // connects with DATABASE_URL_APP instead: the pooled URL for the alfa_app
+    // role, which can only read and write rows (src/db/connection-string.ts,
+    // docs/SECURITY.md). Migrations use DATABASE_URL_UNPOOLED (the owner) and
+    // never DATABASE_URL_APP.
     DATABASE_URL: z.string().url().optional(),
     DATABASE_URL_UNPOOLED: z.string().url().optional(),
-    DATABASE_URL_MIGRATE: z.string().url().optional(),
+    DATABASE_URL_APP: z.string().url().optional(),
 
     // Clerk authentication.
     CLERK_SECRET_KEY: z.string().optional(),

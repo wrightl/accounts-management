@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { companies, type Company } from "@/db/schema";
 import { getCompany } from "@/lib/tenant";
+import { openUtr, sealUtr } from "@/lib/company-utr";
 
 /**
  * Load company settings for a tenant. Does not auto-create — missing company
@@ -29,11 +30,11 @@ export async function updateCompanySettings(
   const db = getDb();
   const [updated] = await db
     .update(companies)
-    .set({ ...patch, updatedAt: new Date() })
+    .set({ ...patch, ...("utr" in patch ? { utr: sealUtr(patch.utr) } : {}), updatedAt: new Date() })
     .where(eq(companies.id, companyId))
     .returning();
   if (!updated) {
     throw new Error(`Company not found: ${companyId}`);
   }
-  return updated;
+  return { ...updated, utr: openUtr(updated.utr) };
 }
