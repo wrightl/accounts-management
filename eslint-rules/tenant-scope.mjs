@@ -129,6 +129,7 @@ export const COMPANY_TABLES = [
   "shareholders",
   "supportAccessGrants",
   "taxSubmissions",
+  "todaySnoozes",
   "userNotificationPreferences",
   "users",
   "vatFiledReturns",

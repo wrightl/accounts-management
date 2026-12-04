@@ -2958,6 +2958,26 @@ export const weeklyCloses = pgTable(
   (t) => [index("idx_weekly_closes_company").on(t.companyId, t.closedAt)],
 );
 
+/** A Today list item someone chose "Not now" for, hidden for them until `until`. */
+export const todaySnoozes = pgTable(
+  "today_snoozes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** The item's stable key, such as `chase:<invoice id>` or `bank`. */
+    itemKey: text("item_key").notNull(),
+    /** Shown again from this date. */
+    until: date("until").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("uniq_today_snoozes").on(t.companyId, t.userId, t.itemKey)],
+);
+
 export type DataOnboardingStatus = "active" | "paused" | "completed" | "dismissed";
 
 /** A step someone ticked off by hand, which beats what the data says. */
