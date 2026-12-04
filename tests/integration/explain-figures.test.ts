@@ -169,28 +169,35 @@ describe("limits", () => {
   });
 });
 
-describe("the explain_figure assistant tool", () => {
-  const tool = ASSISTANT_TOOLS.find((t) => t.name === "explain_figure")!;
-  const run = (companyId: string, input: unknown) =>
-    tool.execute(
+describe("the explain assistant tools", () => {
+  const tool = (name: string) => ASSISTANT_TOOLS.find((t) => t.name === name)!;
+  const run = (name: string, companyId: string, input: unknown) =>
+    tool(name).execute(
       { companyId, recordScope: "all", sources: [] },
-      tool.inputSchema.parse(input),
+      tool(name).inputSchema.parse(input),
     ) as Promise<Record<string, unknown>>;
 
-  it("gives the same workings as the panel", async () => {
-    const e = await explainFigure(demoId, "dashboard.profit", { period: "fy" });
-    const out = await run(demoId, { figure: "dashboard.profit", period: "fy" });
-    expect(out.sentence).toBe(e.sentence);
-    expect(out.workings).toHaveLength(e.parts.length);
+  it("give the same workings as the panel", async () => {
+    const profit = await explainFigure(demoId, "dashboard.profit", { period: "fy" });
+    const out = await run("explain_figure", demoId, { figure: "dashboard.profit", period: "fy" });
+    expect(out.sentence).toBe(profit.sentence);
+    expect(out.workings).toHaveLength(profit.parts.length);
+
+    const safe = await explainFigure(demoId, "safe_to_pay.now");
+    const safeOut = await run("explain_safe_to_pay_figure", demoId, { figure: "safe_to_pay.now" });
+    expect(safeOut.sentence).toBe(safe.sentence);
   });
 
-  it("says when a figure doesn't apply", async () => {
-    const out = await run(soleId, { figure: "reserves.available" });
+  it("say when a figure doesn't apply", async () => {
+    const out = await run("explain_safe_to_pay_figure", soleId, { figure: "reserves.available" });
     expect(out.error).toMatch(/limited companies/);
   });
 
-  it("refuses an unknown figure or period", () => {
-    expect(() => tool.inputSchema.parse({ figure: "dashboard.nope" })).toThrow();
-    expect(() => tool.inputSchema.parse({ figure: "dashboard.profit", period: "forever" })).toThrow();
+  it("keep Safe to pay figures out of the Overview tool, and refuse unknown input", () => {
+    const overview = tool("explain_figure").inputSchema;
+    expect(() => overview.parse({ figure: "safe_to_pay.now" })).toThrow();
+    expect(() => overview.parse({ figure: "dashboard.nope" })).toThrow();
+    expect(() => overview.parse({ figure: "dashboard.profit", period: "forever" })).toThrow();
+    expect(() => tool("explain_safe_to_pay_figure").inputSchema.parse({ figure: "dashboard.profit" })).toThrow();
   });
 });

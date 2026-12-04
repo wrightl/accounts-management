@@ -1,22 +1,46 @@
 import type { PlainWordId } from "@/lib/plain-words";
+import type { Permission } from "@/lib/roles";
 
 /**
  * Figures people can ask "where did this come from?" about. Kept apart from
  * the registry so client components can name a figure without loading the
  * queries behind it.
  */
-export const FIGURE_IDS = [
+/** The Overview's headline tiles. */
+export const OVERVIEW_FIGURE_IDS = [
   "dashboard.collected",
   "dashboard.outstanding",
   "dashboard.profit",
   "dashboard.pipeline",
+] as const;
+
+/** Safe to pay yourself and the tax and profit behind it: limited companies only. */
+export const SAFE_TO_PAY_FIGURE_IDS = [
   "safe_to_pay.now",
   "safe_to_pay.vat_owed",
   "safe_to_pay.corporation_tax",
   "reserves.available",
 ] as const;
 
+export const FIGURE_IDS = [...OVERVIEW_FIGURE_IDS, ...SAFE_TO_PAY_FIGURE_IDS] as const;
+
 export type FigureId = (typeof FIGURE_IDS)[number];
+
+/**
+ * The permission of the screen that shows each figure. Every way in to an
+ * explanation (the panel, the assistant) checks it.
+ */
+export const FIGURE_PERMISSIONS: Record<FigureId, Permission> = {
+  "dashboard.collected": "accounts:read",
+  "dashboard.outstanding": "accounts:read",
+  "dashboard.profit": "accounts:read",
+  "dashboard.pipeline": "accounts:read",
+  "safe_to_pay.now": "reports:read",
+  "safe_to_pay.vat_owed": "reports:read",
+  "safe_to_pay.corporation_tax": "reports:read",
+  // Explained where Safe to pay shows it, so it takes that page's permission.
+  "reserves.available": "reports:read",
+};
 
 export function isFigureId(value: unknown): value is FigureId {
   return typeof value === "string" && (FIGURE_IDS as readonly string[]).includes(value);

@@ -15,7 +15,12 @@ import { formatGBP } from "@/lib/money";
 import { getProfitAndLoss } from "@/lib/reports/queries";
 import type { Permission } from "@/lib/roles";
 import { getSafeToPay } from "@/lib/safe-to-pay/queries";
-import type { FigureExplanation, FigureId, FigurePart } from "@/lib/explain/figure-ids";
+import {
+  FIGURE_PERMISSIONS,
+  type FigureExplanation,
+  type FigureId,
+  type FigurePart,
+} from "@/lib/explain/figure-ids";
 
 export type ExplainContext = {
   /** The Overview's `?period=` value, for figures that cover a period. */
@@ -25,8 +30,6 @@ export type ExplainContext = {
 };
 
 type FigureDefinition = {
-  /** The permission that opens the screen showing this figure. */
-  permission: Permission;
   /** Only limited companies have dividends, reserves and corporation tax. */
   ltdOnly?: boolean;
   /** Whether the figure changes with the Overview's period. */
@@ -48,7 +51,6 @@ function shown(parts: FigurePart[]): FigurePart[] {
 
 const FIGURES: Record<FigureId, FigureDefinition> = {
   "dashboard.collected": {
-    permission: "accounts:read",
     usesPeriod: true,
     async explain(companyId, ctx) {
       const { period } = await resolveOverviewPeriod(companyId, ctx.period);
@@ -78,7 +80,6 @@ const FIGURES: Record<FigureId, FigureDefinition> = {
   },
 
   "dashboard.outstanding": {
-    permission: "accounts:read",
     async explain(companyId) {
       const kpis = await getDashboardKpis(companyId);
       const notDuePence = kpis.outstandingPence - kpis.overduePence;
@@ -105,7 +106,6 @@ const FIGURES: Record<FigureId, FigureDefinition> = {
   },
 
   "dashboard.profit": {
-    permission: "accounts:read",
     usesPeriod: true,
     async explain(companyId, ctx) {
       const { period, settings } = await resolveOverviewPeriod(companyId, ctx.period);
@@ -160,7 +160,6 @@ const FIGURES: Record<FigureId, FigureDefinition> = {
   },
 
   "dashboard.pipeline": {
-    permission: "accounts:read",
     async explain(companyId) {
       const [quotedPence, unbilledPence] = await Promise.all([
         getQuotePipelinePence(companyId),
@@ -187,7 +186,6 @@ const FIGURES: Record<FigureId, FigureDefinition> = {
   },
 
   "safe_to_pay.now": {
-    permission: "reports:read",
     ltdOnly: true,
     async explain(companyId, ctx) {
       const data = await getSafeToPay(companyId, ctx.today, ctx.dateFormat);
@@ -239,7 +237,6 @@ const FIGURES: Record<FigureId, FigureDefinition> = {
   },
 
   "safe_to_pay.vat_owed": {
-    permission: "reports:read",
     ltdOnly: true,
     async explain(companyId, ctx) {
       const data = await getSafeToPay(companyId, ctx.today, ctx.dateFormat);
@@ -273,7 +270,6 @@ const FIGURES: Record<FigureId, FigureDefinition> = {
   },
 
   "safe_to_pay.corporation_tax": {
-    permission: "reports:read",
     ltdOnly: true,
     async explain(companyId, ctx) {
       const data = await getSafeToPay(companyId, ctx.today, ctx.dateFormat);
@@ -297,7 +293,6 @@ const FIGURES: Record<FigureId, FigureDefinition> = {
   },
 
   "reserves.available": {
-    permission: "filing:read",
     ltdOnly: true,
     async explain(companyId, ctx) {
       const reserves = await getReservesPosition(companyId, ctx.today);
@@ -341,7 +336,7 @@ export class FigureNotAvailableError extends Error {}
 
 /** Who may see a figure, so callers can check before asking for it. */
 export function figurePermission(id: FigureId): Permission {
-  return FIGURES[id].permission;
+  return FIGURE_PERMISSIONS[id];
 }
 
 /**
