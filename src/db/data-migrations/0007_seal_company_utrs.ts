@@ -10,10 +10,21 @@ import type { DataMigration } from "./types";
  * is left alone.
  *
  * Without SECRET_BOX_KEY nothing can be sealed. In production that fails the
- * deploy, so UTRs are never left in the clear by mistake; elsewhere (local
- * dev, CI, previews) the UTRs stay readable as they are and are sealed when
- * next saved.
+ * deploy, so UTRs are never left in the clear by mistake: once recorded as
+ * applied this migration doesn't run again, even after a key is added.
+ * Elsewhere (local dev, CI, previews) the UTRs stay readable as they are and
+ * are sealed when next saved.
  */
+
+/**
+ * Whether this run is a production deploy: Vercel Production, or any host
+ * outside Vercel running with NODE_ENV=production. Vercel Preview builds also
+ * set NODE_ENV=production, so on Vercel only VERCEL_ENV decides.
+ */
+export function isProductionDeploy(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.VERCEL_ENV) return env.VERCEL_ENV === "production";
+  return env.NODE_ENV === "production";
+}
 export const migration: DataMigration = {
   id: "0007_seal_company_utrs",
   async up(ctx) {
@@ -25,7 +36,7 @@ export const migration: DataMigration = {
     if (pending.length === 0) return;
 
     if (!secretBoxConfigured()) {
-      if (process.env.VERCEL_ENV === "production") {
+      if (isProductionDeploy()) {
         throw new Error(`SECRET_BOX_KEY is not set, so ${pending.length} UTRs can't be sealed`);
       }
       return;

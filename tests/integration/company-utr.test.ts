@@ -10,7 +10,7 @@ import { getCompany } from "@/lib/tenant";
 import { getCompanySettings } from "@/lib/settings/queries";
 import { updateCompany } from "@/actions/settings";
 import { completeOnboarding } from "@/actions/onboarding";
-import { migration as sealCompanyUtrs } from "@/db/data-migrations/0007_seal_company_utrs";
+import { isProductionDeploy, migration as sealCompanyUtrs } from "@/db/data-migrations/0007_seal_company_utrs";
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), unstable_cache: <T,>(fn: T) => fn }));
@@ -266,6 +266,31 @@ describe("data migration 0007_seal_company_utrs", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it("without a key, fails on a production host outside Vercel but not on a Vercel preview", async () => {
+    await db.update(companies).set({ utr: UTR }).where(eq(companies.id, companyId));
+    setKeys(undefined);
+    try {
+      vi.stubEnv("VERCEL_ENV", "");
+      vi.stubEnv("NODE_ENV", "production");
+      await expect(sealCompanyUtrs.up(migrationCtx())).rejects.toThrow(/SECRET_BOX_KEY/);
+
+      // Vercel Preview builds run with NODE_ENV=production too.
+      vi.stubEnv("VERCEL_ENV", "preview");
+      await sealCompanyUtrs.up(migrationCtx());
+      expect(await storedUtr()).toBe(UTR);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("knows a production deploy from its environment", () => {
+    expect(isProductionDeploy({ VERCEL_ENV: "production", NODE_ENV: "production" })).toBe(true);
+    expect(isProductionDeploy({ VERCEL_ENV: "preview", NODE_ENV: "production" })).toBe(false);
+    expect(isProductionDeploy({ NODE_ENV: "production" })).toBe(true);
+    expect(isProductionDeploy({ NODE_ENV: "development" })).toBe(false);
+    expect(isProductionDeploy({ NODE_ENV: "test" })).toBe(false);
   });
 });
 
