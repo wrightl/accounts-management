@@ -3,6 +3,28 @@ import { applyCategoryRules } from "@/lib/bank/category-rules";
 import { importBankRows, suggestMatches, type SuggestedMatch } from "@/lib/bank/queries";
 import type { ParsedBankRow } from "@/lib/bank/types";
 
+/**
+ * The rows are already saved by now, and a retry would skip them as
+ * duplicates, so a failure here mustn't fail the import. The payments stay
+ * uncategorised for the bookkeeper to suggest instead.
+ */
+async function applyRulesSafely(companyId: string, transactionIds: string[]): Promise<number> {
+  try {
+    return await applyCategoryRules(companyId, transactionIds);
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        level: "error",
+        msg: "bank_category_rules_failed",
+        companyId,
+        rows: transactionIds.length,
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
+    return 0;
+  }
+}
+
 /** Rows parsed for one Alfa bank account. */
 export interface IngestBatch {
   accountId: string;
@@ -51,7 +73,7 @@ export async function ingestBankRows(
     accounts.push({ accountId: batch.accountId, ...counts });
   }
 
-  const categorisedByRules = await applyCategoryRules(
+  const categorisedByRules = await applyRulesSafely(
     companyId,
     accounts.flatMap((a) => a.insertedIds),
   );

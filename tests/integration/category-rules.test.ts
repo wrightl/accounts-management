@@ -36,6 +36,12 @@ vi.mock("@clerk/nextjs/server", () => ({
   })),
 }));
 
+// The real rules, wrapped so a test can make applying them fail once.
+vi.mock("@/lib/bank/category-rules", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/bank/category-rules")>();
+  return { ...actual, applyCategoryRules: vi.fn(actual.applyCategoryRules) };
+});
+
 const rules = await import("@/lib/bank/category-rules");
 const { ingestBankRows } = await import("@/lib/bank/ingest");
 const actions = await import("@/actions/category-rules");
@@ -213,6 +219,16 @@ describe("new payments from the bank", () => {
     expect(cat("Adobe Creative", "2026-11-21")).toBeNull();
     expect(cat("Uber", "2026-11-22")).toBeNull();
     expect(cat("Trainline", "2026-11-23")).toBeNull();
+  });
+
+  it("still import when the rules fail, leaving the payments for the bookkeeper", async () => {
+    await db.insert(categoryRules).values({ companyId, payeeKey: "adobe creative", payeeLabel: "Adobe", category: "software" });
+    vi.mocked(rules.applyCategoryRules).mockRejectedValueOnce(new Error("database went away"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const result = await ingestBankRows(companyId, [{ accountId, rows: [parsed("Adobe Creative", "2026-11-20")] }]);
+    expect(result).toMatchObject({ inserted: 1, categorisedByRules: 0 });
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining("bank_category_rules_failed"));
+    logged.mockRestore();
   });
 
   it("keep a category the bank's file already gave them", async () => {
