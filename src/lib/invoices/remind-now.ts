@@ -4,7 +4,7 @@ import { getDb } from "@/db";
 import { clients, companies, invoices, sendJobs } from "@/db/schema";
 import { getInvoiceDetail } from "@/lib/invoices/queries";
 import { storedStatus, todayIsoDate } from "@/lib/invoices/status";
-import { enqueueSendJob, processSendJob } from "@/lib/outbox";
+import { processSendJob } from "@/lib/outbox";
 import { dueReminderStep } from "@/lib/reminders/schedule";
 
 /** At most one reminder a day for an invoice, however it's sent. */
@@ -13,6 +13,19 @@ const REMINDER_GAP_MS = 24 * 60 * 60 * 1000;
 export type RemindNowResult =
   | { ok: true; to: string; jobId: string; step: number | null }
   | { ok: false; error: string };
+
+/** Reminders that actually went to the client in the last day. */
+function sentRecently(companyId: string, invoiceIds: string[], now: Date) {
+  return and(
+    eq(sendJobs.companyId, companyId),
+    inArray(sendJobs.invoiceId, invoiceIds),
+    eq(sendJobs.kind, "invoice_remind"),
+    eq(sendJobs.status, "sent"),
+    // A job closed without sending (paid meanwhile) records why in lastError.
+    isNull(sendJobs.lastError),
+    gt(sendJobs.sentAt, new Date(now.getTime() - REMINDER_GAP_MS)),
+  );
+}
 
 /** The company's invoices sent a reminder in the last day, from this list. */
 export async function recentlyReminded(
@@ -24,17 +37,7 @@ export async function recentlyReminded(
   const rows = await getDb()
     .selectDistinct({ invoiceId: sendJobs.invoiceId })
     .from(sendJobs)
-    .where(
-      and(
-        eq(sendJobs.companyId, companyId),
-        inArray(sendJobs.invoiceId, invoiceIds),
-        eq(sendJobs.kind, "invoice_remind"),
-        eq(sendJobs.status, "sent"),
-        // A job closed without sending (paid meanwhile) records why in lastError.
-        isNull(sendJobs.lastError),
-        gt(sendJobs.sentAt, new Date(now.getTime() - REMINDER_GAP_MS)),
-      ),
-    );
+    .where(sentRecently(companyId, invoiceIds, now));
   return new Set(rows.map((r) => r.invoiceId));
 }
 
@@ -86,9 +89,6 @@ export async function sendReminderNow(
     return { ok: false, error: "Chasing is off for this invoice. Turn it on to send a reminder." };
   }
   if (!detail.client.email) return { ok: false, error: "Client has no email address" };
-  if ((await recentlyReminded(companyId, [invoiceId])).size > 0) {
-    return { ok: false, error: "A reminder went to them in the last day. Try again tomorrow." };
-  }
 
   const db = getDb();
   const [company] = await db
@@ -120,10 +120,57 @@ export async function sendReminderNow(
     if (!done) step = reached;
   }
 
-  const jobId = await enqueueSendJob("invoice_remind", companyId, invoiceId, actorUserId, step);
-  const delivered = await processSendJob(jobId);
+  // Check and claim under a lock on the invoice, so two taps at once (or a
+  // tap and the scheduled reminder) can't both decide to send.
+  const claim = await db.transaction(async (tx) => {
+    await tx
+      .select({ id: invoices.id })
+      .from(invoices)
+      .where(and(eq(invoices.id, invoiceId), eq(invoices.companyId, companyId)))
+      .for("update");
+    const [recent] = await tx
+      .select({ id: sendJobs.id })
+      .from(sendJobs)
+      .where(sentRecently(companyId, [invoiceId], new Date()))
+      .limit(1);
+    if (recent) return null;
+    // One already waiting to go is sent rather than a second queued beside it.
+    const [waiting] = await tx
+      .select({ id: sendJobs.id })
+      .from(sendJobs)
+      .where(
+        and(
+          eq(sendJobs.companyId, companyId),
+          eq(sendJobs.invoiceId, invoiceId),
+          eq(sendJobs.kind, "invoice_remind"),
+          eq(sendJobs.status, "pending"),
+        ),
+      )
+      .limit(1);
+    if (waiting) return { jobId: waiting.id, ours: false };
+    const [created] = await tx
+      .insert(sendJobs)
+      .values({
+        companyId,
+        kind: "invoice_remind",
+        invoiceId,
+        actorUserId,
+        status: "pending",
+        reminderStep: step,
+      })
+      .returning({ id: sendJobs.id });
+    return { jobId: created!.id, ours: true };
+  });
+  if (!claim) {
+    return { ok: false, error: "A reminder went to them in the last day. Try again tomorrow." };
+  }
+
+  const delivered = await processSendJob(claim.jobId);
   if (!delivered.ok) {
+    if (!claim.ours && delivered.error === "Send job is already being processed") {
+      return { ok: false, error: "A reminder is already on its way to them." };
+    }
     return { ok: false, error: delivered.error ?? "The reminder didn't send. Try again later." };
   }
-  return { ok: true, to: detail.client.email, jobId, step };
+  return { ok: true, to: detail.client.email, jobId: claim.jobId, step };
 }

@@ -190,6 +190,25 @@ describe("Send reminder", () => {
     expect(sendEmail).toHaveBeenCalledTimes(1);
   });
 
+  it("sends one email when two taps arrive at once", async () => {
+    const id = await overdue("INV-1");
+    const results = await Promise.all([sendInvoiceReminderNow(id), sendInvoiceReminderNow(id)]);
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    const jobs = await db.select().from(sendJobs).where(eq(sendJobs.invoiceId, id));
+    expect(jobs).toHaveLength(1);
+  });
+
+  it("sends a scheduled reminder that's waiting rather than queuing another", async () => {
+    const id = await overdue("INV-1");
+    await db.insert(sendJobs).values({ companyId, kind: "invoice_remind", invoiceId: id, status: "pending", reminderStep: 7 });
+    expect((await sendInvoiceReminderNow(id)).ok).toBe(true);
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    expect(await db.select().from(sendJobs).where(eq(sendJobs.invoiceId, id))).toMatchObject([
+      { status: "sent", reminderStep: 7 },
+    ]);
+  });
+
   it("doesn't use up a schedule step that has already gone", async () => {
     const id = await overdue("INV-1");
     await db.insert(sendJobs).values({
