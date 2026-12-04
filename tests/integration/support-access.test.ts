@@ -12,6 +12,8 @@ const req = vi.hoisted(() => ({
   email: "admin@a.example",
   cookies: new Map<string, string>(),
   path: "/reports",
+  /** Extra request headers, such as the ones a prefetch carries. */
+  headers: {} as Record<string, string>,
 }));
 
 vi.mock("server-only", () => ({}));
@@ -27,7 +29,7 @@ vi.mock("next/headers", () => ({
     set: (name: string, value: string) => void req.cookies.set(name, value),
     delete: (name: string) => void req.cookies.delete(name),
   }),
-  headers: async () => new Headers({ "x-alfa-path": req.path }),
+  headers: async () => new Headers({ ...req.headers, "x-alfa-path": req.path }),
 }));
 vi.mock("@clerk/nextjs/server", () => ({
   auth: vi.fn(async () => ({ userId: req.clerkUserId, sessionClaims: {} })),
@@ -61,6 +63,7 @@ const { SUPPORT_COOKIE, SUPPORT_READ_ONLY_ERROR, sealSupportCookie } = await imp
 const { exitSupportView, grantSupportAccessAction, openSupportView, revokeSupportAccessAction } = await import(
   "@/actions/support"
 );
+const { requireMobileAuth } = await import("@/lib/mobile-auth");
 const { createInvoice } = await import("@/actions/invoices");
 const { updateCompany } = await import("@/actions/settings");
 const { submitVatReturnAction } = await import("@/actions/vat-returns");
@@ -110,6 +113,7 @@ beforeEach(async () => {
   vi.stubEnv("SECRET_BOX_KEY", Buffer.alloc(32, 5).toString("base64"));
   req.cookies.clear();
   req.path = "/reports";
+  req.headers = {};
   ctx = await createTestDb();
   db = ctx.db;
   setTestDb(db as unknown as Database);
@@ -233,6 +237,60 @@ describe("opening a support view", () => {
     req.path = "/year-end";
     await getCurrentUser();
     expect(await used()).toHaveLength(1);
+  });
+
+  it("logs a request that says it is a prefetch, since the browser sets that header", async () => {
+    await grantAsAdminA();
+    await openAsOps(companyA);
+    req.path = "/bank";
+    req.headers = { "next-router-prefetch": "1", purpose: "prefetch" };
+    await getCurrentUser();
+    const views = await db
+      .select()
+      .from(auditLog)
+      .where(and(eq(auditLog.companyId, companyA), eq(auditLog.action, "support.view")));
+    expect(views.map((v) => v.meta)).toContainEqual({ path: "/bank" });
+    const [grant] = await db.select().from(supportAccessGrants).where(eq(supportAccessGrants.companyId, companyA));
+    expect(grant!.firstUsedAt).not.toBeNull();
+  });
+
+  it("logs a path once within a few minutes, and each different path", async () => {
+    await grantAsAdminA();
+    await openAsOps(companyA);
+    const paths = async () =>
+      (
+        await db
+          .select()
+          .from(auditLog)
+          .where(and(eq(auditLog.companyId, companyA), eq(auditLog.action, "support.view")))
+      ).map((v) => (v.meta as { path: string }).path);
+
+    await getCurrentUser();
+    await getCurrentUser();
+    req.path = "/api/company/logo";
+    await getCurrentUser();
+    await getCurrentUser();
+    expect((await paths()).filter((p) => p === "/reports")).toHaveLength(1);
+    expect((await paths()).filter((p) => p === "/api/company/logo")).toHaveLength(1);
+
+    // Outside the window the same path is logged again.
+    await db
+      .update(auditLog)
+      .set({ createdAt: new Date(Date.now() - 10 * 60 * 1000) })
+      .where(and(eq(auditLog.companyId, companyA), eq(auditLog.action, "support.view")));
+    req.path = "/reports";
+    await getCurrentUser();
+    expect((await paths()).filter((p) => p === "/reports")).toHaveLength(2);
+  });
+
+  it("refuses the mobile API in a support view", async () => {
+    await grantAsAdminA();
+    await openAsOps(companyA);
+    const result = await requireMobileAuth("records:read");
+    expect(result.ok).toBe(false);
+    const response = (result as { ok: false; response: Response }).response;
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ success: false, code: "support_view" });
   });
 
   it("sees only view permissions", async () => {

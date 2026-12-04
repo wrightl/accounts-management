@@ -1,9 +1,9 @@
 import "server-only";
 import { cache } from "react";
-import { and, desc, eq, gt, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { cookies, headers } from "next/headers";
 import { getDb } from "@/db";
-import { companies, supportAccessGrants, type EntityType } from "@/db/schema";
+import { auditLog, companies, supportAccessGrants, type EntityType } from "@/db/schema";
 import { writeAudit } from "@/lib/audit";
 import { open, seal, SecretBoxError, secretBoxConfigured } from "@/lib/crypto/secret-box";
 
@@ -20,9 +20,10 @@ import { open, seal, SecretBoxError, secretBoxConfigured } from "@/lib/crypto/se
  * SUPPORT_VIEW_PERMISSIONS and every server action refuses it, so nothing can
  * be changed, sent or exported. Nothing is written to `users.companyId`.
  *
- * Every request in support mode is written to the company's audit log
- * (`support.view`, with the path), and the company's admins are told the first
- * time a grant is used.
+ * Every path opened in support mode is written to the company's audit log
+ * (`support.view`, with the path; once per path every few minutes, see
+ * SUPPORT_VIEW_DEDUPE_MS), and the company's admins are told the first time a
+ * grant is used.
  */
 
 export const SUPPORT_COOKIE = "alfa_support_view";
@@ -260,23 +261,34 @@ export async function resolveSupportView(clerkUserId: string): Promise<SupportVi
   return findLiveSupportView(ref);
 }
 
-/** The path this request is for, set by proxy.ts, and whether it is only a prefetch. */
-async function requestPath(): Promise<{ path: string | null; prefetch: boolean }> {
+/**
+ * The path this request is for. proxy.ts sets it and replaces any value the
+ * browser sent, so it can be trusted.
+ */
+async function requestPath(): Promise<string | null> {
   try {
-    const h = await headers();
-    return {
-      path: h.get("x-alfa-path"),
-      prefetch: h.has("next-router-prefetch") || h.get("purpose") === "prefetch",
-    };
+    return (await headers()).get("x-alfa-path");
   } catch {
-    return { path: null, prefetch: false };
+    return null;
   }
 }
 
 /**
+ * A support view of the same path within this long writes no second
+ * `support.view` row, so repeated loads, prefetches and asset fetches don't
+ * flood the company's audit log.
+ */
+export const SUPPORT_VIEW_DEDUPE_MS = 5 * 60 * 1000;
+
+/**
  * Write the request to the company's audit log, and tell its admins the first
- * time the grant is used. Once per request and path (React's per-request cache);
- * prefetches aren't views, so they aren't logged.
+ * time the grant is used.
+ *
+ * Every request counts, prefetches included: whether a request is a prefetch
+ * comes from headers the browser sets, so skipping on them would let the
+ * person being audited hide their views. Instead, a path already logged for
+ * this grant in the last {@link SUPPORT_VIEW_DEDUPE_MS} isn't logged again.
+ * React's per-request cache also runs this once per render.
  */
 export async function recordSupportView(view: SupportView, actorUserId: string | null): Promise<void> {
   await recordSupportViewOnce(view.grantId, view.companyId, actorUserId);
@@ -284,18 +296,45 @@ export async function recordSupportView(view: SupportView, actorUserId: string |
 
 // Keyed by plain values: React's cache compares arguments by identity.
 const recordSupportViewOnce = cache(async (grantId: string, companyId: string, actorUserId: string | null) => {
-  const { path, prefetch } = await requestPath();
-  if (prefetch) return;
-  await writeAudit({
-    companyId,
-    actorUserId,
-    action: SUPPORT_ACTIONS.view,
-    entityType: "support_access_grant",
-    entityId: grantId,
-    meta: { path },
-  });
+  const path = await requestPath();
+  if (!(await viewLoggedRecently(grantId, companyId, path))) {
+    await writeAudit({
+      companyId,
+      actorUserId,
+      action: SUPPORT_ACTIONS.view,
+      entityType: "support_access_grant",
+      entityId: grantId,
+      meta: { path },
+    });
+  }
+  // Runs even when the row was de-duplicated, so a notice that failed earlier
+  // is retried on the next request.
   await noteFirstUse({ grantId, companyId });
 });
+
+/** Whether this grant already has a `support.view` row for this path inside the de-duplication window. */
+async function viewLoggedRecently(
+  grantId: string,
+  companyId: string,
+  path: string | null,
+  now: Date = new Date(),
+): Promise<boolean> {
+  const [row] = await getDb()
+    .select({ id: auditLog.id })
+    .from(auditLog)
+    .where(
+      and(
+        eq(auditLog.companyId, companyId),
+        eq(auditLog.action, SUPPORT_ACTIONS.view),
+        eq(auditLog.entityType, "support_access_grant"),
+        eq(auditLog.entityId, grantId),
+        path === null ? sql`${auditLog.meta}->>'path' is null` : sql`${auditLog.meta}->>'path' = ${path}`,
+        gt(auditLog.createdAt, new Date(now.getTime() - SUPPORT_VIEW_DEDUPE_MS)),
+      ),
+    )
+    .limit(1);
+  return Boolean(row);
+}
 
 async function noteFirstUse(
   view: Pick<SupportView, "grantId" | "companyId">,
