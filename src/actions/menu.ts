@@ -81,12 +81,6 @@ export async function updateMenuFeatures(formData: FormData): Promise<ActionResu
   if (formData.has("language") && !language.success) {
     return { ok: false, error: "Choose which words to use.", fieldErrors: { language: "Choose an option" } };
   }
-  if (view.success || language.success) {
-    await saveOwnUiPrefs(ctx.localUserId, {
-      ...(view.success ? { view: view.data } : {}),
-      ...(language.success ? { language: language.data } : {}),
-    });
-  }
 
   const requested = featuresFromFormData(formData);
   if (!aiGatewayConfigured()) {
@@ -97,10 +91,16 @@ export async function updateMenuFeatures(formData: FormData): Promise<ActionResu
       ...aiOnlyFeatures(NAV_GROUPS).filter((f) => enabled === null || enabled.includes(f)),
     );
   }
-  return saveFeatures(ctx, requested, "user.menu.update", {
+  const prefs = {
     ...(view.success ? { view: view.data } : {}),
     ...(language.success ? { language: language.data } : {}),
-  });
+  };
+  const result = await saveFeatures(ctx, requested, "user.menu.update", prefs);
+  // Only once the menu is saved, so a failure never leaves half the form saved.
+  if (result.ok && (view.success || language.success)) {
+    await saveOwnUiPrefs(ctx.localUserId, prefs);
+  }
+  return result;
 }
 
 /**
