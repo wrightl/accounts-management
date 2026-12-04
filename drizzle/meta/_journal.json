@@ -883,6 +883,13 @@
       "when": 1796387800629,
       "tag": "0125_support_access_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 126,
+      "version": "7",
+      "when": 1796414841518,
+      "tag": "0126_assistant_model",
+      "breakpoints": true
     }
   ]
 }

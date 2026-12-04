@@ -20,6 +20,11 @@ import {
   type ReceiptOcrModelOption,
 } from "@/lib/expenses/receipt-ocr-models";
 import {
+  assistantModelOptions,
+  DEFAULT_ASSISTANT_MODEL,
+  type AssistantModelOption,
+} from "@/lib/ai/assistant-models";
+import {
   parsePlatformSettingsInput,
   platformSettingsRawFromFormData,
 } from "@/lib/platform/schema";
@@ -43,18 +48,21 @@ type CatalogPreview = {
 export function PlatformSettingsForm({
   initial,
   ocrModels = [],
+  assistantModels = [],
   catalogPreview,
 }: {
   initial: {
     maintenanceBanner: string | null;
     defaultReceiptOcrProvider: string;
     defaultReceiptOcrModel: string;
+    assistantModel: string;
     stripePriceEssentialsMonthly: string | null;
     stripePriceEssentialsYearly: string | null;
     stripePricePremiumMonthly: string | null;
     stripePricePremiumYearly: string | null;
   };
   ocrModels?: ReceiptOcrModelOption[];
+  assistantModels?: AssistantModelOption[];
   catalogPreview: CatalogPreview;
 }) {
   const router = useRouter();
@@ -80,6 +88,19 @@ export function PlatformSettingsForm({
   );
   const [customModel, setCustomModel] = useState(savedInCatalog ? "" : savedModel);
   const gatewaySelected = ocrProvider === "ai_gateway";
+  const savedAssistant = initial.assistantModel || DEFAULT_ASSISTANT_MODEL;
+  const assistantOptions = assistantModelOptions(assistantModels, savedAssistant);
+  const assistantInCatalog = assistantOptions.some((item) => item.id === savedAssistant);
+  const [assistantChoice, setAssistantChoice] = useState(
+    assistantInCatalog ? savedAssistant : CUSTOM_RECEIPT_OCR_MODEL,
+  );
+  const [customAssistant, setCustomAssistant] = useState(
+    assistantInCatalog ? "" : savedAssistant,
+  );
+  const resolvedAssistant =
+    assistantChoice === CUSTOM_RECEIPT_OCR_MODEL
+      ? customAssistant.trim()
+      : assistantChoice;
   const resolvedModel =
     modelChoice === CUSTOM_RECEIPT_OCR_MODEL
       ? customModel.trim()
@@ -97,6 +118,7 @@ export function PlatformSettingsForm({
           "defaultReceiptOcrModel",
           resolvedModel || DEFAULT_RECEIPT_OCR_MODEL,
         );
+        formData.set("assistantModel", resolvedAssistant);
         const clientParsed = parsePlatformSettingsInput(
           platformSettingsRawFromFormData(formData),
         );
@@ -243,6 +265,66 @@ export function PlatformSettingsForm({
         name="defaultReceiptOcrModel"
         value={resolvedModel || DEFAULT_RECEIPT_OCR_MODEL}
       />
+
+      <div className="border-t border-border pt-5">
+        <h2 className="font-display text-base font-semibold">AI bookkeeper</h2>
+        <p className="mt-1 text-xs text-muted">
+          Applies to every company, on the web and the phone app.
+        </p>
+      </div>
+
+      <div>
+        <Label htmlFor="assistantModelChoice" required>
+          AI Gateway model
+        </Label>
+        <Select
+          id="assistantModelChoice"
+          value={assistantChoice}
+          onChange={(e) => {
+            setAssistantChoice(e.target.value);
+            clearField("assistantModel");
+          }}
+          disabled={pending}
+          aria-invalid={Boolean(fieldErrors.assistantModel)}
+          aria-describedby={
+            fieldErrors.assistantModel ? "assistantModel-error" : undefined
+          }
+        >
+          {assistantOptions.map((model) => (
+            <option key={model.id} value={model.id}>
+              {model.name} ({model.id})
+            </option>
+          ))}
+          <option value={CUSTOM_RECEIPT_OCR_MODEL}>Custom model ID…</option>
+        </Select>
+        {assistantChoice === CUSTOM_RECEIPT_OCR_MODEL ? (
+          <Input
+            id="assistantModelCustom"
+            className="mt-2"
+            value={customAssistant}
+            onChange={(e) => {
+              setCustomAssistant(e.target.value);
+              clearField("assistantModel");
+            }}
+            disabled={pending}
+            placeholder={DEFAULT_ASSISTANT_MODEL}
+            autoComplete="off"
+            aria-invalid={Boolean(fieldErrors.assistantModel)}
+            aria-describedby={
+              fieldErrors.assistantModel ? "assistantModel-error" : undefined
+            }
+          />
+        ) : null}
+        <p className="mt-1 text-xs text-muted">
+          Answers questions about each company&apos;s books. It must support
+          tool calls, so only those models are listed.
+        </p>
+        <FieldError id="assistantModel-error">
+          {fieldErrors.assistantModel}
+        </FieldError>
+      </div>
+
+      <input type="hidden" name="assistantModel" value={resolvedAssistant} />
 
       <div className="border-t border-border pt-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
