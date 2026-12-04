@@ -84,3 +84,24 @@ describe("Simple view on the Menu and view page", () => {
     expect(pageBox("Quotes").checked).toBe(false);
   });
 });
+
+describe("default choices", () => {
+  it("selects Full and Accounting terms when nothing has been saved", () => {
+    render(
+      <MenuSettingsForm
+        bundles={bundlesFor("limited_company")}
+        options={[]}
+        initialEnabled={null}
+        entityType="limited_company"
+        alwaysShown={["Overview"]}
+        initialView={undefined}
+        initialLanguage={null}
+      />,
+    );
+    const radio = (name: RegExp) => screen.getByRole("radio", { name }) as HTMLInputElement;
+    expect(radio(/^Full/).checked).toBe(true);
+    expect(radio(/^Simple/).checked).toBe(false);
+    expect(radio(/^Accounting terms/).checked).toBe(true);
+    expect(radio(/^Everyday words/).checked).toBe(false);
+  });
+});

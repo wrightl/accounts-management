@@ -154,8 +154,9 @@ export function MenuSettingsForm({
   /** Null when they have never chosen (everything shows). */
   initialEnabled: MenuFeature[] | null;
   entityType: string;
-  initialView: UiPrefs["view"];
-  initialLanguage: UiPrefs["language"];
+  /** Saved settings; anything missing or unknown shows as Full and accounting terms. */
+  initialView?: UiPrefs["view"] | null;
+  initialLanguage?: UiPrefs["language"] | null;
 }) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
@@ -164,8 +165,14 @@ export function MenuSettingsForm({
   const [enabled, setEnabled] = useState<Set<MenuFeature>>(
     () => new Set(initialEnabled ?? options.map((o) => o.feature)),
   );
-  const [view, setView] = useState(initialView);
-  const [language, setLanguage] = useState(initialLanguage);
+  // Each group always has one choice selected: Simple and everyday words only
+  // when saved as such, otherwise the defaults.
+  const [view, setView] = useState<UiPrefs["view"]>(
+    initialView === "simple" ? "simple" : "full",
+  );
+  const [language, setLanguage] = useState<UiPrefs["language"]>(
+    initialLanguage === "plain" ? "plain" : "standard",
+  );
   // What was ticked before choosing Simple, so choosing Full again puts it back.
   const [beforeSimple, setBeforeSimple] = useState<Set<MenuFeature> | null>(null);
   const [showQuestions, setShowQuestions] = useState(false);
