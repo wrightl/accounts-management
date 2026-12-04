@@ -5,7 +5,7 @@ export const LEGAL_JURISDICTION = "England and Wales";
 export const LEGAL_REGISTERED_OFFICE =
   "Apartment 8, Whiteley Wood House, 50 Woofindin Avenue, Sheffield, England, S11 7FG";
 export const LEGAL_CONTACT_EMAIL = "support@dotanddashconsulting.com";
-export const LEGAL_LAST_UPDATED = "3 December 2026";
+export const LEGAL_LAST_UPDATED = "4 December 2026";
 /**
  * Version of the Terms (with the data processing terms) and Privacy Notice that people agree to.
  * Bump only for a material change: everyone is asked to agree again. Leave it for typo fixes.
