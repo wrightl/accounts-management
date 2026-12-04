@@ -856,6 +856,13 @@ export function HelpGuide({
             ]}
           />
           <p className="mt-4 text-sm text-foreground/90">
+            <strong>Today.</strong> The top of the Overview shows up to three things
+            to do now, the most important first: an overdue invoice to chase, a
+            deadline coming up, receipts to review. Each has one button that takes
+            you to where it&apos;s done. Choose <strong>Not now</strong> to hide one
+            until tomorrow, and the next one takes its place.
+          </p>
+          <p className="mt-4 text-sm text-foreground/90">
             <strong>Where did this number come from?</strong> Choose the{" "}
             <strong>?</strong> beside a figure on the Overview, Safe to pay
             yourself, the cash forecast, Reports or VAT returns. It says what the figure means in one sentence, shows the

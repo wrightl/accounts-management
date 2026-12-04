@@ -30,6 +30,8 @@ import { DataOnboardingCard } from "@/components/data-onboarding/data-onboarding
 import { getDataOnboarding, type DataOnboardingView } from "@/lib/data-onboarding/queries";
 import { stepsFor } from "@/lib/data-onboarding/steps";
 import { PageHeader } from "@/components/ui/page-header";
+import { TodayCard } from "@/components/today/today-card";
+import { getTodayList, type TodayList } from "@/lib/today/queries";
 
 type MenuPrompt =
   | { kind: "questions" }
@@ -93,6 +95,7 @@ export default async function DashboardOverview({
   let loadError: string | null = null;
   let safeToPay: Awaited<ReturnType<typeof getSafeToPay>> | null = null;
   let menuPrompt: MenuPrompt | null = null;
+  let todayList: TodayList | null = null;
 
   if (!allowed(user, "accounts:read")) {
     loadError = "no_permission";
@@ -107,6 +110,17 @@ export default async function DashboardOverview({
       }
       // Secondary too: a failed suggestion must not break the dashboard.
       menuPrompt = await loadMenuPrompt(user).catch(() => null);
+      todayList = await getTodayList(user.companyId, user.localUserId, (p) => allowed(user, p)).catch(
+        (err) => {
+          void reportError({
+            source: "dashboard.today",
+            error: err,
+            companyId: user.companyId,
+            actorUserId: user.localUserId,
+          });
+          return null;
+        },
+      );
     } catch (err) {
       loadError = "query_failed";
       console.warn(
@@ -207,6 +221,7 @@ export default async function DashboardOverview({
               labels={menuPrompt.labels}
             />
           ) : null}
+          {todayList ? <TodayCard list={todayList} className="mt-6" /> : null}
           <HeroKpis heroes={overview.heroes} period={overview.periodKey} />
 
           <section
