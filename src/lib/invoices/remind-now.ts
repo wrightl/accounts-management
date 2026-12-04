@@ -65,6 +65,26 @@ export async function remindableInvoiceIds(companyId: string, invoiceIds: string
 }
 
 /**
+ * What to tell the person once the outbox has had the job. Only a job marked
+ * sent with no note actually emailed the client. A job still pending failed
+ * this time and the outbox will try it again, so say so rather than "didn't
+ * send", which would be wrong once the retry goes.
+ */
+export function reminderOutcome(
+  job: { status: string; lastError: string | null } | undefined,
+): { ok: true } | { ok: false; error: string } {
+  // The outbox deletes a job when chasing was turned off before it went.
+  if (!job) return { ok: false, error: "Chasing is off for this invoice. Turn it on to send a reminder." };
+  if (job.status === "sent") {
+    return job.lastError === null ? { ok: true } : { ok: false, error: "That invoice has been paid." };
+  }
+  if (job.status === "pending") {
+    return { ok: false, error: "The reminder didn't go yet. Alfa will try again in a few minutes." };
+  }
+  return { ok: false, error: "The reminder couldn't be sent. Try again later or contact support." };
+}
+
+/**
  * Email the client a payment reminder now, rather than waiting for the next
  * step of the company's schedule. When the schedule's latest step hasn't gone
  * yet, this counts as it, so the client doesn't get the same reminder twice.
@@ -166,11 +186,16 @@ export async function sendReminderNow(
   }
 
   const delivered = await processSendJob(claim.jobId);
-  if (!delivered.ok) {
-    if (!claim.ours && delivered.error === "Send job is already being processed") {
-      return { ok: false, error: "A reminder is already on its way to them." };
-    }
-    return { ok: false, error: delivered.error ?? "The reminder didn't send. Try again later." };
+  if (!delivered.ok && delivered.error === "Send job is already being processed") {
+    return { ok: false, error: "A reminder is already on its way to them." };
   }
+  // The outbox says ok for a job it closed without emailing, so go by the job itself.
+  const [job] = await db
+    .select({ status: sendJobs.status, lastError: sendJobs.lastError })
+    .from(sendJobs)
+    .where(and(eq(sendJobs.id, claim.jobId), eq(sendJobs.companyId, companyId)))
+    .limit(1);
+  const outcome = reminderOutcome(job);
+  if (!outcome.ok) return outcome;
   return { ok: true, to: detail.client.email, jobId: claim.jobId, step };
 }

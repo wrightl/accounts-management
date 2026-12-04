@@ -40,7 +40,7 @@ vi.mock("@/lib/email", () => ({ sendEmail: vi.fn(async () => ({ id: "email_1" })
 const { getTodayCandidates } = await import("@/lib/today/queries");
 const { sendInvoiceReminderNow } = await import("@/actions/invoice-chase");
 const { getUpcomingDeadlines } = await import("@/lib/deadlines/queries");
-const { recentlyReminded } = await import("@/lib/invoices/remind-now");
+const { recentlyReminded, reminderOutcome } = await import("@/lib/invoices/remind-now");
 
 let ctx: Awaited<ReturnType<typeof createTestDb>>;
 let db: TestDatabase;
@@ -207,6 +207,31 @@ describe("Send reminder", () => {
     expect(await db.select().from(sendJobs).where(eq(sendJobs.invoiceId, id))).toMatchObject([
       { status: "sent", reminderStep: 7 },
     ]);
+  });
+
+  it("says it will try again when the email fails, and doesn't claim it went", async () => {
+    const id = await overdue("INV-1");
+    vi.mocked(sendEmail).mockRejectedValueOnce(new Error("mail server down"));
+    expect(await sendInvoiceReminderNow(id)).toEqual({
+      ok: false,
+      error: "The reminder didn't go yet. Alfa will try again in a few minutes.",
+    });
+    expect(await db.select().from(sendJobs).where(eq(sendJobs.invoiceId, id))).toMatchObject([{ status: "pending" }]);
+    const audits = await db
+      .select()
+      .from(auditLog)
+      .where(and(eq(auditLog.companyId, companyId), eq(auditLog.action, "invoice.remind")));
+    expect(audits).toEqual([]);
+  });
+
+  it("only reports success for a job that actually emailed the client", () => {
+    expect(reminderOutcome({ status: "sent", lastError: null })).toEqual({ ok: true });
+    expect(reminderOutcome({ status: "sent", lastError: "Skipped: invoice no longer outstanding" })).toEqual({
+      ok: false,
+      error: "That invoice has been paid.",
+    });
+    expect(reminderOutcome(undefined)).toMatchObject({ ok: false, error: expect.stringContaining("Chasing is off") });
+    expect(reminderOutcome({ status: "failed", lastError: "bounced" })).toMatchObject({ ok: false });
   });
 
   it("doesn't use up a schedule step that has already gone", async () => {
