@@ -28,9 +28,15 @@ export function isPlatformAdmin(session: SessionUser | null | undefined): boolea
   });
 }
 
+/**
+ * The platform portal acts as the platform admin, never inside a company, so
+ * it ignores any support view (src/lib/support/access.ts) the admin has open.
+ */
+const OWN_SESSION = { support: false } as const;
+
 /** Require platform admin; redirect non-admins to the tenant dashboard. */
 export async function requirePlatformAdmin(): Promise<SessionUser> {
-  const user = await requireUser();
+  const user = await requireUser(OWN_SESSION);
   if (!isPlatformAdmin(user)) {
     redirect("/dashboard");
   }
@@ -39,7 +45,7 @@ export async function requirePlatformAdmin(): Promise<SessionUser> {
 
 /** Soft check for layouts that need a boolean without redirecting. */
 export async function getPlatformAdminOrNull(): Promise<SessionUser | null> {
-  const user = await getCurrentUser();
+  const user = await getCurrentUser(OWN_SESSION);
   if (!user || !isPlatformAdmin(user)) return null;
   return user;
 }
@@ -58,7 +64,7 @@ export async function platformMutate(
     paths?: string[];
   },
 ): Promise<ActionResult> {
-  const authz = await requireActionUser();
+  const authz = await requireActionUser(OWN_SESSION);
   if (!authz.ok) return authz;
   const session = authz.user;
   if (!isPlatformAdmin(session)) {
@@ -86,7 +92,7 @@ export async function platformMutate(
 
 /** Throw if the caller is not a platform admin (for non-action helpers). */
 export async function assertPlatformAdmin(): Promise<SessionUser> {
-  const user = await requireUser();
+  const user = await requireUser(OWN_SESSION);
   if (!isPlatformAdmin(user)) {
     throw new ForbiddenError("platform admin required");
   }

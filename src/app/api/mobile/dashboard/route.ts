@@ -9,7 +9,7 @@ import { getUpcomingDeadlines, HORIZON_DAYS } from "@/lib/deadlines/queries";
 
 export async function GET(request: NextRequest) {
   try {
-    const user = await getCurrentUser();
+    const user = await getCurrentUser({ support: false });
 
     if (!user) {
       return NextResponse.json(

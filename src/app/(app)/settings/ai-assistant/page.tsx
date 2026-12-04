@@ -6,7 +6,6 @@ import { getDb } from "@/db";
 import { companies } from "@/db/schema";
 import { guardTenantPage } from "@/lib/auth";
 import { ensureLocalUser } from "@/lib/users";
-import { can } from "@/lib/roles";
 import { assistantToolsFor } from "@/lib/assistant/tools/catalog";
 import { DRAFT_TOOLS } from "@/lib/assistant/tools/drafts";
 import { listAssistantConnections } from "@/lib/assistant/connections";
@@ -60,8 +59,8 @@ export default async function AiAssistantSettingsPage() {
   ]);
   const companyName = company?.name ?? "this company";
   const enabled = company?.enabled === true;
-  const isAdmin = can(session.role, "settings:manage");
-  const canDraft = can(session.role, "accounts:write");
+  const isAdmin = session.allows("settings:manage");
+  const canDraft = session.allows("accounts:write");
   const tools = assistantToolsFor({ role: session.role, isLtd: session.entityType === "limited_company" });
   const screens = [
     ...new Set(
@@ -73,7 +72,7 @@ export default async function AiAssistantSettingsPage() {
   const draftsAllowed = connections.some((c) => c.allowDrafts && c.disconnectedAt == null);
   const toolNames = new Set([
     ...tools.map((t) => t.name),
-    ...(draftsAllowed ? DRAFT_TOOLS.filter((t) => can(session.role, t.permission)) : []).map((t) => t.name),
+    ...(draftsAllowed ? DRAFT_TOOLS.filter((t) => session.allows(t.permission)) : []).map((t) => t.name),
   ]);
   const prompts = STARTER_PROMPTS.filter((p) => toolNames.has(p.needs));
   const now = new Date();

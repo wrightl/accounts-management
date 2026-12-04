@@ -32,6 +32,7 @@ const PUBLIC_ACTIONS: Record<string, string> = {
   "demo-intent.ts:rememberDemoIntent": "only sets the caller's own sign-up cookie",
   "demo-intent.ts:chooseOwnBusiness": "only clears the caller's own sign-up cookie",
   "platform.ts:reportClientError": "error pages call it signed out; it only logs, and checks the session itself",
+  "support.ts:exitSupportView": "only clears the caller's own support view cookie",
 };
 
 const ACTIONS_DIR = join(process.cwd(), "src/actions");

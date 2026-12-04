@@ -9,7 +9,6 @@ import { isUuid } from "@/lib/labels/params";
 import { getQueryDetail } from "@/lib/queries/queries";
 import { findQueryRecord } from "@/lib/queries/records";
 import type { QueryRecordKind } from "@/lib/queries/status";
-import { can } from "@/lib/roles";
 import { PageHeader } from "@/components/ui/page-header";
 
 export default async function QueryDetailPage({
@@ -17,7 +16,7 @@ export default async function QueryDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const { companyId, role } = await guardTenantPage("queries:read");
+  const { companyId, role, allows } = await guardTenantPage("queries:read");
   const { id } = await params;
 
   const detail = isUuid(id) ? await getQueryDetail(companyId, id) : null;
@@ -67,7 +66,7 @@ export default async function QueryDetailPage({
       <QueryThreadActions
         queryId={query.id}
         closed={query.status === "closed"}
-        canClose={can(role, "queries:raise")}
+        canClose={allows("queries:raise")}
       />
     </div>
   );

@@ -9,7 +9,6 @@ import {
 import { ListPagination } from "@/components/ui/list-pagination";
 import { listPageHref, parseListPaging } from "@/lib/list-paging";
 import { recordScopeFor } from "@/lib/accountant/record-scope";
-import { can } from "@/lib/roles";
 import { RecordQueryIcon } from "@/components/queries/record-query-icon";
 import { recordQueriesFor } from "@/lib/queries/queries";
 import { DeleteDividendDeclarationButton } from "@/components/dividends/dividends-form";
@@ -28,9 +27,9 @@ export default async function DividendsPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
-  const { companyId, entityType, role } = await guardTenantPage("records:read");
+  const { companyId, entityType, role, allows } = await guardTenantPage("records:read");
   const inPack = recordScopeFor(role) === "pack";
-  const canRaiseQuery = can(role, "queries:raise");
+  const canRaiseQuery = allows("queries:raise");
   if (entityType !== "limited_company") {
     redirect("/dashboard");
   }

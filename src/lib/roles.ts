@@ -59,7 +59,9 @@ export type Permission =
   /** Mark a VAT return as prepared, ready for an admin to check and submit. */
   | "tax:prepare"
   /** Submit a return to HMRC. Admins only: it is a legal declaration for the business. */
-  | "tax:submit";
+  | "tax:submit"
+  /** Let Alfa support see the books for a while, or stop it. Admins only. */
+  | "support:grant";
 
 const PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
   admin: new Set<Permission>([
@@ -77,6 +79,7 @@ const PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     "tax:connect",
     "tax:prepare",
     "tax:submit",
+    "support:grant",
   ]),
   user: new Set<Permission>([
     "accounts:read",
@@ -102,6 +105,19 @@ const PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
   pending: new Set<Permission>(),
   platform_admin: new Set<Permission>(),
 };
+
+/**
+ * What Alfa support may use when a company has let it look at the books
+ * (src/lib/support/access.ts). Support sees the company as an accountant
+ * would, but only these view permissions: nothing that changes, sends or
+ * exports anything.
+ */
+export const SUPPORT_VIEW_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
+  "records:read",
+  "filing:read",
+  "workspace:read",
+  "queries:read",
+]);
 
 /** Whether a role is granted a permission. Unknown roles are denied. */
 export function can(role: Role | undefined | null, permission: Permission): boolean {

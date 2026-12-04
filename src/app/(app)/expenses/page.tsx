@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { Link2, Plus } from "lucide-react";
 import { guardTenantPage, hasPermission, requireUser } from "@/lib/auth";
-import { can } from "@/lib/roles";
 import { recordScopeFor, forAccountant } from "@/lib/accountant/record-scope";
 import {
   findPossibleDuplicates,
@@ -59,10 +58,10 @@ export default async function ExpensesPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
-  const { companyId, role, entityType } = await guardTenantPage("records:read");
+  const { companyId, role, entityType, allows } = await guardTenantPage("records:read");
   const scope = recordScopeFor(role);
   const canWrite = await hasPermission("accounts:write");
-  const canRaiseQuery = can(role, "queries:raise");
+  const canRaiseQuery = allows("queries:raise");
   const user = await requireUser();
   const sp = await searchParams;
   const parsed = parseExpenseListParams(sp);

@@ -2,7 +2,6 @@ import { Plus } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { guardTenantPage, hasPermission } from "@/lib/auth";
-import { can } from "@/lib/roles";
 import { QueryCell, QueryHeaderCell } from "@/components/queries/query-cells";
 import { recordQueriesFor } from "@/lib/queries/queries";
 import { getShareRegisterSummary, listShareholderPage } from "@/lib/shareholders/queries";
@@ -20,9 +19,9 @@ export default async function ShareholdersPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
-  const { companyId, entityType, role } = await guardTenantPage("records:read");
+  const { companyId, entityType, role, allows } = await guardTenantPage("records:read");
   const sp = await searchParams;
-  const canRaiseQuery = can(role, "queries:raise");
+  const canRaiseQuery = allows("queries:raise");
   if (entityType !== "limited_company") {
     redirect("/dashboard");
   }

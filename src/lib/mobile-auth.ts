@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { getCurrentUser, type SessionUser } from "@/lib/auth";
 import { can, type Permission } from "@/lib/roles";
+import { SUPPORT_READ_ONLY_ERROR } from "@/lib/support/access";
 import { companies } from "@/db/schema";
 import { getDb } from "@/db";
 import {
@@ -33,6 +34,17 @@ export async function requireMobileAuth(
       response: NextResponse.json(
         { success: false, error: "Unauthorized" },
         { status: 401 },
+      ),
+    };
+  }
+
+  // Support views are read-only and web-only (src/lib/support/access.ts).
+  if (user.support) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { success: false, error: SUPPORT_READ_ONLY_ERROR, code: "support_view" },
+        { status: 403 },
       ),
     };
   }

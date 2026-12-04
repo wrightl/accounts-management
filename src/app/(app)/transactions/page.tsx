@@ -1,6 +1,5 @@
 import { guardTenantPage, hasPermission } from "@/lib/auth";
 import { recordScopeFor, forAccountant } from "@/lib/accountant/record-scope";
-import { can } from "@/lib/roles";
 import { countBankAccounts, listBankTransactions } from "@/lib/bank/queries";
 import { listBankAccountCards } from "@/lib/bank/company-cards";
 import { getBankTransactionSummary } from "@/lib/bank/summary";
@@ -39,9 +38,9 @@ export default async function TransactionsPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
-  const { companyId, role, entityType } = await guardTenantPage("records:read");
+  const { companyId, role, entityType, allows } = await guardTenantPage("records:read");
   const inPack = recordScopeFor(role) === "pack";
-  const canRaiseQuery = can(role, "queries:raise");
+  const canRaiseQuery = allows("queries:raise");
   const canWrite = await hasPermission("accounts:write");
   const sp = await searchParams;
   const parsed = parseBankListParams(sp);

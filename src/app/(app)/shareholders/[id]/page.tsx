@@ -12,7 +12,7 @@ export default async function ShareholderDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const { companyId, role } = await guardTenantPage("records:read");
+  const { companyId, role, allows } = await guardTenantPage("records:read");
   const inPack = recordScopeFor(role) === "pack";
   const canWrite = await hasPermission("accounts:write");
   const { id } = await params;
@@ -52,7 +52,7 @@ export default async function ShareholderDetailPage({
           />
         </div>
       )}
-      <RecordQueries companyId={companyId} role={role} kind="shareholder" recordId={shareholder.id} />
+      <RecordQueries companyId={companyId} allows={allows} kind="shareholder" recordId={shareholder.id} />
     </div>
   );
 }

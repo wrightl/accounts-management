@@ -21,7 +21,7 @@ export default async function ReimbursementDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const { companyId, role } = await guardTenantPage("records:read");
+  const { companyId, role, allows } = await guardTenantPage("records:read");
   const canWrite = await hasPermission("accounts:write");
   const { id } = await params;
 
@@ -130,7 +130,7 @@ export default async function ReimbursementDetailPage({
 
       <RecordQueries
         companyId={companyId}
-        role={role}
+        allows={allows}
         kind="reimbursement"
         recordId={detail.reimbursement.id}
       />

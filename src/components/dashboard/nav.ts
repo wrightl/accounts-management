@@ -9,6 +9,7 @@ export const NAV_COLLAPSED_COOKIE = 'dd-nav-collapsed';
 
 export type NavIcon =
     | 'overview'
+    | 'security'
     | 'close'
     | 'bookkeeper'
     | 'help'
@@ -222,6 +223,14 @@ export const SETTINGS_PAGES: SettingsPage[] = [
         description: 'Receipts emailed in, and any that could not be read.',
         icon: 'inboundEmail',
         permission: 'users:manage',
+        section: 'team',
+    },
+    {
+        href: '/settings/security',
+        label: 'Security',
+        description: 'Let Alfa support see your books for a while, or turn it off.',
+        icon: 'security',
+        permission: 'support:grant',
         section: 'team',
     },
     {

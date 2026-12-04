@@ -1,10 +1,18 @@
 import { listAuditPage } from "@/lib/audit";
+import { SUPPORT_ACTIONS } from "@/lib/support/access";
 import { guardTenantPage } from "@/lib/auth";
 import { listPageHref, parseListPaging } from "@/lib/list-paging";
 import { ListPagination } from "@/components/ui/list-pagination";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
 import { SettingsPageHeader } from "@/components/settings/settings-page-header";
 import { EmptyState } from "@/components/ui/empty-state";
+
+/** For a page Alfa support opened (src/lib/support/access.ts): which one. */
+function supportViewPath(row: { action: string; meta: unknown }): string | null {
+  if (row.action !== SUPPORT_ACTIONS.view) return null;
+  const path = (row.meta as { path?: unknown } | null)?.path;
+  return `Support opened ${typeof path === "string" ? path : "a page"}`;
+}
 
 export default async function AuditLogPage({
   searchParams,
@@ -44,8 +52,12 @@ export default async function AuditLogPage({
                   <TD>{r.actorName || r.actorEmail || "—"}</TD>
                   <TD className="font-mono text-xs">{r.action}</TD>
                   <TD className="text-muted text-xs">
-                    {r.entityType ?? "—"}
-                    {r.entityId ? ` · ${r.entityId.slice(0, 8)}` : ""}
+                    {supportViewPath(r) ?? (
+                      <>
+                        {r.entityType ?? "—"}
+                        {r.entityId ? ` · ${r.entityId.slice(0, 8)}` : ""}
+                      </>
+                    )}
                   </TD>
                 </TR>
               ))}

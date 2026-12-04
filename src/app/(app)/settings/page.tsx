@@ -3,7 +3,6 @@ import { bankFeedsEnabled } from "@/lib/bank/feeds/config";
 import { hmrcConnectEnabled } from "@/lib/hmrc/config";
 import { ChevronRight } from "lucide-react";
 import { guardTenantPage } from "@/lib/auth";
-import { can } from "@/lib/roles";
 import { visibleSettingsPages, type SettingsPage } from "@/components/dashboard/nav";
 import { NAV_ICONS } from "@/components/dashboard/nav-icons";
 import { ReopenDataOnboardingButton } from "@/components/data-onboarding/reopen-data-onboarding-button";
@@ -19,12 +18,12 @@ const SECTIONS: { id: SettingsPage["section"]; label: string }[] = [
 
 export default async function SettingsHubPage() {
   const session = await guardTenantPage("workspace:read");
-  const pages = visibleSettingsPages((permission) => can(session.role, permission), {
+  const pages = visibleSettingsPages(session.allows, {
     hmrc: hmrcConnectEnabled(),
     bankFeeds: bankFeedsEnabled(),
   });
   // Once hidden, the history checklist comes back from here.
-  const onboarding = can(session.role, "accounts:write")
+  const onboarding = session.allows("accounts:write")
     ? await getDataOnboardingRow(session.companyId)
     : null;
   const canReopen = onboarding?.status === "dismissed" || onboarding?.status === "completed";

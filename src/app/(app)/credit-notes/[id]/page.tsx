@@ -28,7 +28,7 @@ export default async function CreditNoteDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const { companyId, role } = await guardTenantPage("records:read");
+  const { companyId, role, allows } = await guardTenantPage("records:read");
   const scope = recordScopeFor(role);
   const canWrite = await hasPermission("accounts:write");
   const { id } = await params;
@@ -158,7 +158,7 @@ export default async function CreditNoteDetailPage({
         </p>
       ) : null}
 
-      <RecordQueries companyId={companyId} role={role} kind="credit_note" recordId={creditNote.id} />
+      <RecordQueries companyId={companyId} allows={allows} kind="credit_note" recordId={creditNote.id} />
     </div>
   );
 }

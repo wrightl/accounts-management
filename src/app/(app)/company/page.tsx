@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { guardTenantPage } from "@/lib/auth";
-import { can } from "@/lib/roles";
 import { formatIsoDate, monthName } from "@/lib/dates";
 import { getOrCreateCompanySettings } from "@/lib/settings/queries";
 import { Card } from "@/components/ui/card";
@@ -30,8 +29,8 @@ function Field({
  * (co-founders and accountants). Admins edit the same details there.
  */
 export default async function CompanyPage() {
-  const { companyId, role } = await guardTenantPage("filing:read");
-  if (can(role, "settings:manage")) redirect("/settings/business");
+  const { companyId, allows } = await guardTenantPage("filing:read");
+  if (allows("settings:manage")) redirect("/settings/business");
   const settings = await getOrCreateCompanySettings(companyId);
 
   const entityLabel =

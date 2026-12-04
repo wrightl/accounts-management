@@ -1,5 +1,4 @@
 import { guardTenantPage } from "@/lib/auth";
-import { can } from "@/lib/roles";
 import { ensureLocalUser } from "@/lib/users";
 import { bundlesFor } from "@/lib/menu/features";
 import { getMenuFeatures } from "@/lib/menu/queries";
@@ -14,7 +13,7 @@ export default async function MenuSettingsPage() {
   const enabled = await getMenuFeatures(localUserId, session.companyId);
 
   const options = optionalNavItems(NAV_GROUPS, {
-    permissionCheck: (permission) => can(session.role, permission),
+    permissionCheck: session.allows,
     entityType: session.entityType,
     aiAvailable: aiGatewayConfigured(),
   }).map((item) => ({ feature: item.feature, label: item.label }));

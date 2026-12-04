@@ -27,6 +27,8 @@ import { stripeDashboardUrl } from "@/lib/billing/stripe-dashboard";
 import { DisplayDate } from "@/components/date-format-provider";
 import { cardClasses } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { getActiveSupportGrant } from "@/lib/support/access";
+import { OpenSupportViewButton } from "@/components/platform/open-support-view";
 
 export default async function PlatformCompanyDetailPage({
   params,
@@ -52,13 +54,14 @@ export default async function PlatformCompanyDetailPage({
   if (!detail) notFound();
 
   const { company, demoOwner, members, recentAudit, inboundCounts, sendCounts } = detail;
-  const [{ billing, entitlements }, { rows: notes, ...notesPaging }] = await Promise.all([
+  const [{ billing, entitlements }, { rows: notes, ...notesPaging }, supportGrant] = await Promise.all([
     getCompanyBillingDetail(id),
     fetchPage(
       parseListPaging(sp, "notes"),
       () => countCompanySupportNotes(id),
       (window) => listCompanySupportNotes(id, window),
     ),
+    getActiveSupportGrant(id),
   ]);
 
   return (
@@ -90,6 +93,28 @@ export default async function PlatformCompanyDetailPage({
       </div>
 
       <div className="mt-8 grid gap-6 lg:grid-cols-2">
+        <section className={cardClasses()}>
+          <h2 className="font-display text-lg font-semibold">Support access</h2>
+          {supportGrant ? (
+            <div className="mt-3 space-y-3 text-sm">
+              <p>
+                The company&apos;s admin has let support see the books, read-only, until{" "}
+                <DisplayDate value={supportGrant.expiresAt} withTime />.
+                {supportGrant.reason ? <> They said: &ldquo;{supportGrant.reason}&rdquo;</> : null}
+              </p>
+              <p className="text-muted">
+                Every page you open is written to the company&apos;s audit log, and its admins
+                are told the first time you open it.
+              </p>
+              <OpenSupportViewButton companyId={company.id} />
+            </div>
+          ) : (
+            <p className="mt-3 text-sm text-muted">
+              No support access. The company&apos;s admin can turn it on in Settings, Security.
+            </p>
+          )}
+        </section>
+
         <section className={cardClasses()}>
           <h2 className="font-display text-lg font-semibold">Profile</h2>
           <dl className="mt-3 space-y-2 text-sm">

@@ -9,7 +9,6 @@ import {
 } from "@/lib/notifications";
 import { LockScreenPrivacy } from "@/components/notifications/lock-screen-privacy";
 import { NotificationPrefsForm } from "@/components/notifications/notification-prefs-form";
-import { can } from "@/lib/roles";
 import Link from "next/link";
 import { buttonClasses } from "@/components/ui/button";
 import { SettingsPageHeader, SETTINGS_FORM_WIDTH } from "@/components/settings/settings-page-header";
@@ -18,7 +17,7 @@ export default async function NotificationSettingsPage() {
   const session = await guardTenantPage("workspace:read");
   const userId =
     session.localUserId ?? (await ensureLocalUser(session));
-  const canManageCompany = can(session.role, "settings:manage");
+  const canManageCompany = session.allows("settings:manage");
 
   const [companyDefaults, userOverrides, hidePushDetails] = await Promise.all([
     loadCompanyChannelDefaults(session.companyId),

@@ -6,6 +6,7 @@ import {
   type Role,
   type Permission,
   DEFAULT_ROLE,
+  SUPPORT_VIEW_PERMISSIONS,
   can,
 } from "./roles";
 import { hasDatabaseClient, getDb } from "@/db";
@@ -14,6 +15,12 @@ import { findLocalUser } from "@/lib/users";
 import { resolvePlatformAdmin } from "@/lib/bootstrap";
 import { clerkErrorMessage } from "@/lib/clerk-invite";
 import { DEMO_BLOCKED_PERMISSIONS, DEMO_REFUSAL } from "@/lib/demo/guard";
+import {
+  recordSupportView,
+  resolveSupportView,
+  SUPPORT_READ_ONLY_ERROR,
+  type SupportView,
+} from "@/lib/support/access";
 
 type ClerkUser = Awaited<ReturnType<typeof currentUser>>;
 
@@ -34,6 +41,22 @@ export interface SessionUser {
   entityType: EntityType | null;
   /** The active company is a demo (`companies.is_demo`): outward actions are refused. */
   isDemo: boolean;
+  /**
+   * Set when a platform admin is looking at a company with its admin's
+   * permission (src/lib/support/access.ts). The session is then that
+   * company's, as an accountant, but read-only: see {@link allowed} and
+   * {@link requireActionUser}.
+   */
+  support?: SupportView | null;
+}
+
+export interface CurrentUserOptions {
+  /**
+   * False to ignore any support view and return the person's own session.
+   * Only for the platform portal, which acts as the platform admin, never
+   * inside the company.
+   */
+  support?: boolean;
 }
 
 export type ActionAuth =
@@ -70,7 +93,7 @@ function clerkDisplayName(user: ClerkUser): string | null {
  * company come from the local `users` row. Clerk metadata is never used for
  * authorisation.
  */
-export async function getCurrentUser(): Promise<SessionUser | null> {
+export async function getCurrentUser(options: CurrentUserOptions = {}): Promise<SessionUser | null> {
   const { userId } = await auth();
   if (!userId) return null;
 
@@ -87,6 +110,7 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
   let isDemo = false;
   let localEmail: string | null = null;
   let localName: string | null = null;
+  let support: SupportView | null = null;
 
   if (hasDatabaseClient()) {
     try {
@@ -107,6 +131,20 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
           entityType = company?.entityType ?? null;
           isDemo = company?.isDemo ?? false;
         }
+        // A platform admin with a live support view sees that company, read-only.
+        if (
+          options.support !== false &&
+          resolvePlatformAdmin({ role: local.role, email: clerkEmail ?? local.email })
+        ) {
+          support = await resolveSupportView(userId);
+          if (support) {
+            role = "accountant";
+            companyId = support.companyId;
+            entityType = support.entityType;
+            isDemo = support.isDemo;
+            await recordSupportView(support, local.id);
+          }
+        }
       }
     } catch (error) {
       // Fail safe (no permissions), but make the outage visible: otherwise a
@@ -119,6 +157,8 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
         }),
       );
       role = DEFAULT_ROLE;
+      support = null;
+      companyId = null;
     }
   }
 
@@ -132,24 +172,29 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
     companyId,
     entityType,
     isDemo,
+    support,
   };
 }
 
 /** Require an authenticated session, redirecting to sign-in otherwise. */
-export async function requireUser(): Promise<SessionUser> {
-  const user = await getCurrentUser();
+export async function requireUser(options: CurrentUserOptions = {}): Promise<SessionUser> {
+  const user = await getCurrentUser(options);
   if (!user) redirect("/sign-in");
   return user;
 }
 
-/** Whether the current user holds a permission. */
 /**
- * Whether this user may use a permission here: their role allows it, and it
- * isn't one a demo company refuses (DEMO_BLOCKED_PERMISSIONS). Pages and
- * actions both go through this, so a demo never shows a button it refuses.
+ * Whether this user may use a permission here: their role allows it, it
+ * isn't one a demo company refuses (DEMO_BLOCKED_PERMISSIONS), and in a
+ * support view it is one of SUPPORT_VIEW_PERMISSIONS. Pages and actions both
+ * go through this, so neither shows a button it refuses.
  */
-function allowed(user: Pick<SessionUser, "role" | "isDemo"> | null, permission: Permission): boolean {
+export function allowed(
+  user: Pick<SessionUser, "role" | "isDemo" | "support"> | null,
+  permission: Permission,
+): boolean {
   if (!user || !can(user.role, permission)) return false;
+  if (user.support && !SUPPORT_VIEW_PERMISSIONS.has(permission)) return false;
   return !(user.isDemo && DEMO_BLOCKED_PERMISSIONS.has(permission));
 }
 
@@ -182,10 +227,15 @@ export const SESSION_EXPIRED_ERROR =
  * Server-action guard for a signed-in user. Returns a failure instead of
  * redirecting to sign-in: a redirect unmounts the form and loses what the
  * user typed, when all they need is to try again.
+ *
+ * Refuses a support view outright: support is read-only, and every server
+ * action that changes, sends or exports anything comes through here (or
+ * {@link requireActionPermission}, which calls it), so none is missed.
  */
-export async function requireActionUser(): Promise<ActionAuth> {
-  const user = await getCurrentUser();
+export async function requireActionUser(options: CurrentUserOptions = {}): Promise<ActionAuth> {
+  const user = await getCurrentUser(options);
   if (!user) return { ok: false, error: SESSION_EXPIRED_ERROR };
+  if (user.support) return { ok: false, error: SUPPORT_READ_ONLY_ERROR };
   return { ok: true, user };
 }
 
@@ -222,7 +272,18 @@ export async function guardPage(permission: Permission): Promise<SessionUser> {
 /** Page guard that also requires a completed company (fail closed). */
 export async function guardTenantPage(
   permission: Permission,
-): Promise<SessionUser & { companyId: string; entityType: NonNullable<SessionUser["entityType"]> }> {
+): Promise<
+  SessionUser & {
+    companyId: string;
+    entityType: NonNullable<SessionUser["entityType"]>;
+    /**
+     * Whether this user may use a permission here, through {@link allowed}.
+     * Pages use this rather than `can(role, …)`, so a support view or a demo
+     * company never shows a link or button the server would refuse.
+     */
+    allows: (permission: Permission) => boolean;
+  }
+> {
   const user = await guardPage(permission);
   if (!user.companyId || !user.entityType) {
     if (
@@ -239,6 +300,7 @@ export async function guardTenantPage(
     ...user,
     companyId: user.companyId,
     entityType: user.entityType,
+    allows: (p) => allowed(user, p),
   };
 }
 
