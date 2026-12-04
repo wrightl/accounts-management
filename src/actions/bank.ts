@@ -314,7 +314,7 @@ export async function importBankCsv(formData: FormData): Promise<
         accountProvider,
         accountProvider === resolved.provider ? resolved.bankName : null,
       );
-      const { inserted, skipped, skippedNonGbp, suggestions } = await ingestBankRows(
+      const { inserted, skipped, skippedNonGbp, categorisedByRules, suggestions } = await ingestBankRows(
         companyId,
         [{ accountId: account.id, rows }],
       );
@@ -344,6 +344,7 @@ export async function importBankCsv(formData: FormData): Promise<
           inserted,
           skipped,
           skippedNonGbp,
+          categorisedByRules,
           suggested: suggestions.length,
         },
       });

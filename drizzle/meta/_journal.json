@@ -897,6 +897,13 @@
       "when": 1796419076706,
       "tag": "0127_today_snoozes",
       "breakpoints": true
+    },
+    {
+      "idx": 128,
+      "version": "7",
+      "when": 1796419758677,
+      "tag": "0128_category_rules",
+      "breakpoints": true
     }
   ]
 }

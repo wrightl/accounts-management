@@ -197,6 +197,14 @@ export const SETTINGS_PAGES: SettingsPage[] = [
         requiresBankFeeds: true,
     },
     {
+        href: '/settings/category-rules',
+        label: 'Category rules',
+        description: 'Payees Alfa puts in the same category every time.',
+        icon: 'spending',
+        permission: 'accounts:write',
+        section: 'business',
+    },
+    {
         href: '/settings/reminders',
         label: 'Payment reminders',
         description: 'Automatic reminders for unpaid invoices.',

@@ -2962,6 +2962,32 @@ export const weeklyCloses = pgTable(
   (t) => [index("idx_weekly_closes_company").on(t.companyId, t.closedAt)],
 );
 
+/**
+ * "Always put this payee in this category": applied to new bank rows as they
+ * arrive, before the bookkeeper suggests anything. A null category means the
+ * person said "Not for this payee", so Alfa stops offering a rule for it.
+ */
+export const categoryRules = pgTable(
+  "category_rules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    /** From `payeeKey` in src/lib/bookkeeper/learn.ts, e.g. "adobe creative". */
+    payeeKey: text("payee_key").notNull(),
+    /** The payee as it appeared when the rule was made, for showing it. */
+    payeeLabel: text("payee_label").notNull(),
+    category: text("category"),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("uniq_category_rules_payee").on(t.companyId, t.payeeKey)],
+);
+
 /** A Today list item someone chose "Not now" for, hidden for them until `until`. */
 export const todaySnoozes = pgTable(
   "today_snoozes",

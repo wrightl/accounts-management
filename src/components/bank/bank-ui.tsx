@@ -27,6 +27,9 @@ import {
   type SuggestedMatch,
 } from "@/actions/bank";
 import { BankImportForm } from "@/components/bank/bank-import-form";
+import { CategoryRuleOfferPrompt } from "@/components/bank/category-rule-offer";
+import { getCategoryRuleOfferAction } from "@/actions/category-rules";
+import type { CategoryRuleOffer } from "@/lib/bank/category-rules";
 import { AttachExpenseDialog } from "@/components/bank/expense-link-dialog";
 import { OwnerExplainDialog } from "@/components/bank/owner-explain-dialog";
 import { useNewExpenseFromBankList } from "@/components/bank/bank-list-position";
@@ -387,6 +390,7 @@ export function CategoryCell({
   const [mode, setMode] = useState<"select" | "custom">("select");
   const [customValue, setCustomValue] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [offer, setOffer] = useState<CategoryRuleOffer | null>(null);
 
   if (!canWrite) {
     return (
@@ -405,6 +409,14 @@ export function CategoryCell({
       setMode("select");
       setCustomValue("");
       router.refresh();
+      // Offer to do the same for this payee every time. Secondary: a failure
+      // here leaves the category saved and simply asks nothing.
+      if (value === null) {
+        setOffer(null);
+        return;
+      }
+      const offered = await getCategoryRuleOfferAction(transactionId).catch(() => null);
+      setOffer(offered?.ok ? offered.offer : null);
     });
   };
 
@@ -490,6 +502,7 @@ export function CategoryCell({
         <option value="__new__">Custom…</option>
       </Select>
       {errorText}
+      {offer ? <CategoryRuleOfferPrompt offer={offer} onDone={() => setOffer(null)} /> : null}
     </div>
   );
 }
