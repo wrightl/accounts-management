@@ -41,15 +41,28 @@ CREATE ROLE alfa_app WITH LOGIN PASSWORD '<generated>';
 CREATE ROLE alfa_readonly WITH LOGIN PASSWORD '<generated>';
 ```
 
-Generate each password with `openssl rand -base64 32`. Then run the migrations
-(or rerun `drizzle/0124_app_roles.sql` by hand) so the grants apply.
+Generate each password with `openssl rand -hex 32`. Hex is safe in a connection
+URL; base64 can contain `+`, `/` and `=`, which break it unless percent-encoded.
+Then run the migrations (or rerun `drizzle/0124_app_roles.sql` by hand) so the
+grants apply.
+
+To check a role exists on the branch you're connected to and can log in:
+
+```sql
+SELECT rolname, rolcanlogin FROM pg_roles WHERE rolname IN ('alfa_app', 'alfa_readonly');
+```
+
+Neon answers "password authentication failed" both for a wrong password and for
+a role that isn't on that branch, so check this first.
 
 Roles live on a branch. A branch created from production after this has the
 roles too; an older branch doesn't.
 
 ### Rotating `alfa_app`'s password
 
-1. Connected as the owner: `ALTER ROLE alfa_app WITH PASSWORD '<new>';`
+1. Connected as the owner, on the branch the app uses:
+   `ALTER ROLE alfa_app WITH LOGIN PASSWORD '<new>';` (`LOGIN` is kept by a
+   plain `WITH PASSWORD`, but stating it also fixes a role created without it.)
 2. Straight away, update `DATABASE_URL` and `DATABASE_URL_UNPOOLED` in Vercel
    Production and redeploy. Requests fail between the two steps, so do them
    together at a quiet time.
