@@ -25,6 +25,7 @@ import { updateBankCategory } from "@/actions/bank";
 import { addDays } from "@/lib/ledger/corporation-tax";
 import { todayIsoDate } from "@/lib/dates";
 import { questionsAskedToday } from "@/lib/bookkeeper/ask";
+import { updatePlatformSettings } from "@/lib/platform-settings";
 
 const generateText = vi.fn();
 let aiOn = true;
@@ -34,7 +35,6 @@ vi.mock("ai", async (importOriginal) => ({
   generateText: (opts: unknown) => generateText(opts),
 }));
 vi.mock("@/lib/ai/models", () => ({
-  ASSISTANT_MODEL: "test/assistant",
   BULK_MODEL: "test/bulk",
   aiGatewayConfigured: () => aiOn,
 }));
@@ -342,6 +342,20 @@ describe("asking questions", () => {
       .from(auditLog)
       .where(and(eq(auditLog.companyId, companyId), eq(auditLog.action, "ai.ask")));
     expect(entry!.meta).toMatchObject({ question: "What's our profit today?", ok: true });
+  });
+
+  it("asks the model chosen in platform settings", async () => {
+    generateText.mockResolvedValue({ text: "Fine." });
+    await askBookkeeper("What's our profit today?");
+    expect(generateText).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "anthropic/claude-sonnet-5.5" }),
+    );
+
+    await updatePlatformSettings({ assistantModel: "google/gemini-3.8-flash" });
+    await askBookkeeper("What's our profit today?");
+    expect(generateText).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "google/gemini-3.8-flash" }),
+    );
   });
 
   it("doesn't count a failed answer towards the daily limit", async () => {

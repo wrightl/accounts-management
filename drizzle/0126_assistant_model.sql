@@ -1,0 +1,1 @@
+ALTER TABLE "platform_settings" ADD COLUMN "assistant_model" text DEFAULT 'anthropic/claude-sonnet-5.5' NOT NULL;

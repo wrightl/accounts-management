@@ -1,5 +1,5 @@
 {
-  "id": "1cb894ba-5e98-437d-807d-3adaf1e5bde3",
+  "id": "43091223-7969-4bf9-a661-517e56186c86",
   "prevId": "d9383731-b6a5-4dca-bf5b-ea9a5f319aa2",
   "version": "7",
   "dialect": "postgresql",
@@ -8836,6 +8836,13 @@
           "notNull": true,
           "default": "'google/gemini-2.5-flash'"
         },
+        "assistant_model": {
+          "name": "assistant_model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'anthropic/claude-sonnet-5.5'"
+        },
         "last_cron_daily_at": {
           "name": "last_cron_daily_at",
           "type": "timestamp with time zone",
@@ -11316,112 +11323,6 @@
             "id"
           ],
           "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.today_snoozes": {
-      "name": "today_snoozes",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "company_id": {
-          "name": "company_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "item_key": {
-          "name": "item_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "until": {
-          "name": "until",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "uniq_today_snoozes": {
-          "name": "uniq_today_snoozes",
-          "columns": [
-            {
-              "expression": "company_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "item_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "today_snoozes_company_id_companies_id_fk": {
-          "name": "today_snoozes_company_id_companies_id_fk",
-          "tableFrom": "today_snoozes",
-          "tableTo": "companies",
-          "columnsFrom": [
-            "company_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "today_snoozes_user_id_users_id_fk": {
-          "name": "today_snoozes_user_id_users_id_fk",
-          "tableFrom": "today_snoozes",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },

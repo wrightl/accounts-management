@@ -3,7 +3,8 @@ import { generateText, isStepCount } from "ai";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { auditLog, companies } from "@/db/schema";
-import { ASSISTANT_MODEL, aiGatewayConfigured } from "@/lib/ai/models";
+import { aiGatewayConfigured } from "@/lib/ai/models";
+import { getAssistantModel } from "@/lib/platform-settings";
 import { writeAudit } from "@/lib/audit";
 import { assistantToolsFor } from "@/lib/assistant/tools/catalog";
 import { toAiSdkTools } from "@/lib/assistant/tools/ai-sdk";
@@ -59,7 +60,7 @@ export async function answerQuestion(
   const isLtd = company.entityType === "limited_company";
   const sources: string[] = [];
   const { text } = await generateText({
-    model: ASSISTANT_MODEL,
+    model: await getAssistantModel(),
     tools: toAiSdkTools(assistantToolsFor({ role, isLtd }), {
       companyId,
       recordScope: recordScopeFor(role),

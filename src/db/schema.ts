@@ -2231,6 +2231,10 @@ export const platformSettings = pgTable("platform_settings", {
   defaultReceiptOcrModel: text("default_receipt_ocr_model")
     .notNull()
     .default("google/gemini-2.5-flash"),
+  /** AI Gateway model the bookkeeper answers questions with. */
+  assistantModel: text("assistant_model")
+    .notNull()
+    .default("anthropic/claude-sonnet-5.5"),
   lastCronDailyAt: timestamp("last_cron_daily_at", { withTimezone: true }),
   lastCronInboundAt: timestamp("last_cron_inbound_at", { withTimezone: true }),
   /** Stripe Price IDs for paid plans (managed in Platform → Settings). */

@@ -4,6 +4,7 @@ import {
   isGatewayModelId,
   RECEIPT_OCR_MODEL_MAX,
 } from "@/lib/expenses/receipt-ocr-models";
+import { DEFAULT_ASSISTANT_MODEL } from "@/lib/ai/assistant-models";
 import {
   parseWithFieldErrors,
   type ParseFail,
@@ -65,6 +66,15 @@ export const platformSettingsSchema = z
       .transform((v) =>
         v === "" || v == null ? DEFAULT_RECEIPT_OCR_MODEL : v,
       ),
+    assistantModel: z
+      .string()
+      .trim()
+      .optional()
+      .or(z.literal(""))
+      .transform((v) => (v === "" || v == null ? DEFAULT_ASSISTANT_MODEL : v))
+      .refine(isGatewayModelId, {
+        message: "Enter a model as provider/model, e.g. anthropic/claude-sonnet-5.5",
+      }),
     stripePriceEssentialsMonthly: optionalStripePriceId,
     stripePriceEssentialsYearly: optionalStripePriceId,
     stripePricePremiumMonthly: optionalStripePriceId,
@@ -93,6 +103,7 @@ export function platformSettingsRawFromFormData(
       formData.get("defaultReceiptOcrProvider") ?? "local",
     defaultReceiptOcrModel:
       formData.get("defaultReceiptOcrModel") ?? DEFAULT_RECEIPT_OCR_MODEL,
+    assistantModel: formData.get("assistantModel") ?? DEFAULT_ASSISTANT_MODEL,
     stripePriceEssentialsMonthly:
       formData.get("stripePriceEssentialsMonthly") ?? "",
     stripePriceEssentialsYearly:

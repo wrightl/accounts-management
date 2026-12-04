@@ -1,7 +1,10 @@
 import { requirePlatformAdmin } from "@/lib/platform";
 import { hasDatabaseClient } from "@/db";
 import { getPlatformSettings } from "@/lib/platform-settings";
-import { listReceiptOcrGatewayModels } from "@/lib/expenses/receipt-ocr-models-catalog";
+import {
+  listAssistantGatewayModels,
+  listReceiptOcrGatewayModels,
+} from "@/lib/expenses/receipt-ocr-models-catalog";
 import { PlatformSettingsForm } from "@/components/platform/settings-form";
 import {
   formatCatalogPounds,
@@ -20,9 +23,10 @@ export default async function PlatformSettingsPage() {
     );
   }
 
-  const [settings, ocrModels, catalog] = await Promise.all([
+  const [settings, ocrModels, assistantModels, catalog] = await Promise.all([
     getPlatformSettings(),
     listReceiptOcrGatewayModels(),
+    listAssistantGatewayModels(),
     getStripeCatalog(),
   ]);
 
@@ -50,19 +54,21 @@ export default async function PlatformSettingsPage() {
       <h1 className="font-display text-2xl font-semibold">System settings</h1>
       <p className="mt-1 text-muted">
         Non-secret platform knobs. API keys stay in environment variables.
-        Receipt OCR applies to every company. Stripe price IDs live here.
+        Receipt OCR and the AI bookkeeper model apply to every company. Stripe price IDs live here.
       </p>
       <PlatformSettingsForm
         initial={{
           maintenanceBanner: settings.maintenanceBanner,
           defaultReceiptOcrProvider: settings.defaultReceiptOcrProvider,
           defaultReceiptOcrModel: settings.defaultReceiptOcrModel,
+          assistantModel: settings.assistantModel,
           stripePriceEssentialsMonthly: settings.stripePriceEssentialsMonthly,
           stripePriceEssentialsYearly: settings.stripePriceEssentialsYearly,
           stripePricePremiumMonthly: settings.stripePricePremiumMonthly,
           stripePricePremiumYearly: settings.stripePricePremiumYearly,
         }}
         ocrModels={ocrModels}
+        assistantModels={assistantModels}
         catalogPreview={catalogPreview}
       />
     </div>
