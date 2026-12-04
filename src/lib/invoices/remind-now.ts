@@ -14,14 +14,19 @@ export type RemindNowResult =
   | { ok: true; to: string; jobId: string; step: number | null }
   | { ok: false; error: string };
 
-/** Invoices sent a reminder in the last day, from this list. */
-export async function recentlyReminded(invoiceIds: string[], now = new Date()): Promise<Set<string>> {
+/** The company's invoices sent a reminder in the last day, from this list. */
+export async function recentlyReminded(
+  companyId: string,
+  invoiceIds: string[],
+  now = new Date(),
+): Promise<Set<string>> {
   if (invoiceIds.length === 0) return new Set();
   const rows = await getDb()
     .selectDistinct({ invoiceId: sendJobs.invoiceId })
     .from(sendJobs)
     .where(
       and(
+        eq(sendJobs.companyId, companyId),
         inArray(sendJobs.invoiceId, invoiceIds),
         eq(sendJobs.kind, "invoice_remind"),
         eq(sendJobs.status, "sent"),
@@ -52,7 +57,7 @@ export async function remindableInvoiceIds(companyId: string, invoiceIds: string
         isNotNull(clients.email),
       ),
     );
-  const recent = await recentlyReminded(rows.map((r) => r.id));
+  const recent = await recentlyReminded(companyId, rows.map((r) => r.id));
   return new Set(rows.map((r) => r.id).filter((id) => !recent.has(id)));
 }
 
@@ -81,7 +86,7 @@ export async function sendReminderNow(
     return { ok: false, error: "Chasing is off for this invoice. Turn it on to send a reminder." };
   }
   if (!detail.client.email) return { ok: false, error: "Client has no email address" };
-  if ((await recentlyReminded([invoiceId])).size > 0) {
+  if ((await recentlyReminded(companyId, [invoiceId])).size > 0) {
     return { ok: false, error: "A reminder went to them in the last day. Try again tomorrow." };
   }
 
@@ -104,6 +109,7 @@ export async function sendReminderNow(
       .from(sendJobs)
       .where(
         and(
+          eq(sendJobs.companyId, companyId),
           eq(sendJobs.invoiceId, invoiceId),
           eq(sendJobs.kind, "invoice_remind"),
           eq(sendJobs.reminderStep, reached),

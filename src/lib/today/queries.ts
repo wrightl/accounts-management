@@ -75,7 +75,7 @@ export async function getTodayCandidates(
   const write = can("accounts:write");
   const overdueIds = overdue.map((inv) => inv.id);
   const [reminded, remindable] = await Promise.all([
-    recentlyReminded(overdueIds),
+    recentlyReminded(companyId, overdueIds),
     write ? remindableInvoiceIds(companyId, overdueIds) : new Set<string>(),
   ]);
 

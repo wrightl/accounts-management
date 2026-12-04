@@ -40,6 +40,7 @@ vi.mock("@/lib/email", () => ({ sendEmail: vi.fn(async () => ({ id: "email_1" })
 const { getTodayCandidates } = await import("@/lib/today/queries");
 const { sendInvoiceReminderNow } = await import("@/actions/invoice-chase");
 const { getUpcomingDeadlines } = await import("@/lib/deadlines/queries");
+const { recentlyReminded } = await import("@/lib/invoices/remind-now");
 
 let ctx: Awaited<ReturnType<typeof createTestDb>>;
 let db: TestDatabase;
@@ -220,6 +221,14 @@ describe("Send reminder", () => {
       expect(await sendInvoiceReminderNow(id)).toEqual({ ok: false, error });
     }
     expect(sendEmail).not.toHaveBeenCalled();
+  });
+
+  it("only counts the company's own reminder history", async () => {
+    const id = await overdue("INV-1");
+    expect((await sendInvoiceReminderNow(id)).ok).toBe(true);
+    expect(await recentlyReminded(companyId, [id])).toEqual(new Set([id]));
+    const other = (await seedCompany(db, { name: "Other Co" })).id;
+    expect(await recentlyReminded(other, [id])).toEqual(new Set());
   });
 
   it("refuses someone who can't change the books", async () => {
