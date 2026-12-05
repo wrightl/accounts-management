@@ -21,6 +21,7 @@ import { periodLockError } from "@/lib/period-lock";
 import { checkPayerInCompany } from "@/lib/expenses/payer";
 import { getOrCreateCompanySettings } from "@/lib/settings/queries";
 import type { ActionResult } from "@/actions/result";
+import type { PaymentSource, PaymentSourceVia } from "@/lib/expenses/payment-source";
 
 /**
  * Create an expense from validated input. Shared by the web action, the
@@ -33,7 +34,12 @@ import type { ActionResult } from "@/actions/result";
 export async function createExpenseRecord(
   ctx: ReviewContext,
   input: ExpenseParsed,
-  opts: { pending?: boolean; clientRequestId?: string | null } = {},
+  opts: {
+    pending?: boolean;
+    clientRequestId?: string | null;
+    /** How the person said it was paid, for the reviewer, written with the expense. */
+    statedPaymentSource?: { source: PaymentSource; via: PaymentSourceVia };
+  } = {},
 ): Promise<ActionResult> {
   const { companyId, localUserId } = ctx;
   if (input.foreignCurrency && !isAllowedExpenseCurrency(input.foreignCurrency)) {
@@ -124,6 +130,12 @@ export async function createExpenseRecord(
       createdByUserId: localUserId,
       submittedByUserId: opts.pending ? localUserId : null,
       clientRequestId: opts.clientRequestId ?? null,
+      ...(opts.statedPaymentSource
+        ? {
+            statedPaymentSource: opts.statedPaymentSource.source,
+            statedPaymentSourceVia: opts.statedPaymentSource.via,
+          }
+        : {}),
     })
     .returning({ id: expenses.id });
 

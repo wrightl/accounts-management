@@ -39,7 +39,8 @@ Use only figures the tools return; never make up or estimate a number. Say which
 Calendar quarters: Q1 is January to March, unless the person says financial quarter (company_overview gives the financial year).
 Write in plain UK English. Put the figure first, keep answers short, and explain any accounting word in a few plain words the first time you use it.
 Each result has an openInAlfa link to the screen showing the same figures; offer it when someone may want to check.
-Read tools can't change the books. Where offered, create_draft_invoice, create_draft_quote and create_draft_expense only make drafts for the person to review in Alfa: nothing is sent, paid or approved. Before creating one, show the person exactly what you'll create and wait for them to say yes. Afterwards, give them the openInAlfa link.
+Read tools can't change the books. Where offered, create_draft_invoice, create_draft_quote, create_draft_expense and create_draft_reimbursement only make drafts for the person to review in Alfa, create_client adds a client, and categorise_bank_payments sets categories the person accepted from suggest_bank_categories: nothing is sent, paid or approved. Before calling any of these, show the person exactly what you'll do and wait for them to say yes. Afterwards, give them the openInAlfa link.
+Credit notes and director's loan entries can't be made through an assistant: they're final once saved, so the person adds them in Alfa itself.
 Don't give tax or legal advice beyond the figures.`;
 
 function text(message: string, isError = false): CallToolResult {
@@ -261,7 +262,7 @@ async function runDraftTool(
   // If this throws, the record may already exist, so the claim is kept and
   // simply expires after the retry window rather than inviting a duplicate.
   const result = await tool.execute(owner, input);
-  await finishDraftRequest(company.id, claim.claimId, result.ok ? result.id : null);
+  await finishDraftRequest(company.id, claim.claimId, result.ok ? (result.id ?? null) : null);
   if (!result.ok) return text(`Nothing was created. ${result.error}`, true);
   await writeAudit({
     companyId: company.id,
@@ -269,7 +270,7 @@ async function runDraftTool(
     action: tool.audit.action,
     entityType: tool.audit.entityType,
     entityId: result.id,
-    meta: { via: "assistant", requestKey },
+    meta: { ...result.auditMeta, via: "assistant", requestKey },
   });
   return text(
     JSON.stringify({

@@ -2,9 +2,13 @@ import "server-only";
 import { TAX_CODES, defaultLineTax } from "@/lib/tax-codes";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { and, eq, ilike } from "drizzle-orm";
+import { and, eq, ilike, or } from "drizzle-orm";
 import { getDb } from "@/db";
-import { clients, invoices, quotes } from "@/db/schema";
+import { clients, companies, invoices, quotes } from "@/db/schema";
+import { formatBankCategory } from "@/lib/bank/categories";
+import { fuzzySimilarity } from "@/lib/bank/fuzzy";
+import { PROPOSAL_LIMIT, applyBankCategories } from "@/lib/bookkeeper/propose";
+import { parseClientInput } from "@/lib/clients/schema";
 import { formatIsoDateUk, todayIsoDate } from "@/lib/dates";
 import { EXPENSE_CATEGORIES } from "@/lib/expenses/categories";
 import { createExpenseRecord } from "@/lib/expenses/create";
@@ -19,7 +23,13 @@ import { DOCUMENT_CURRENCIES, describeDocumentRate, isDocumentCurrency, STERLING
 import { formatDocumentAmount, formatGBP } from "@/lib/money";
 import { getOrCreateCompanySettings } from "@/lib/settings/queries";
 import type { ActionResult } from "@/actions/result";
-import { defineDraftTool, isoDate, type AssistantDraftTool, type DraftResult } from "./define";
+import {
+  defineDraftTool,
+  isoDate,
+  type AssistantDraftTool,
+  type DraftResult,
+  type DraftToolContext,
+} from "./define";
 
 function failed(result: Extract<ActionResult, { ok: false }>): DraftResult {
   const details = Object.values(result.fieldErrors ?? {});
@@ -36,18 +46,34 @@ async function findClient(
 > {
   const wanted = name.trim();
   const escaped = wanted.replace(/[\\%_]/g, (c) => `\\${c}`);
+  // list_clients shows the business name where there is one, so match either.
   const rows = await getDb()
-    .select({ id: clients.id, name: clients.name, defaultCurrency: clients.defaultCurrency })
+    .select({
+      id: clients.id,
+      contact: clients.name,
+      business: clients.companyName,
+      defaultCurrency: clients.defaultCurrency,
+    })
     .from(clients)
-    .where(and(eq(clients.companyId, companyId), ilike(clients.name, `%${escaped}%`)))
+    .where(
+      and(
+        eq(clients.companyId, companyId),
+        or(ilike(clients.name, `%${escaped}%`), ilike(clients.companyName, `%${escaped}%`)),
+      ),
+    )
     .limit(10);
-  const exact = rows.filter((r) => r.name.trim().toLowerCase() === wanted.toLowerCase());
-  const matches = exact.length > 0 ? exact : rows;
+  const same = (v: string | null) => (v ?? "").trim().toLowerCase() === wanted.toLowerCase();
+  const exact = rows.filter((r) => same(r.contact) || same(r.business));
+  const matches = (exact.length > 0 ? exact : rows).map((r) => ({
+    id: r.id,
+    name: r.business || r.contact,
+    defaultCurrency: r.defaultCurrency,
+  }));
   if (matches.length === 1) return { ok: true, ...matches[0]! };
   if (matches.length === 0) {
     return {
       ok: false,
-      error: `No client called "${wanted}". Check list_clients, or add the client in Alfa first.`,
+      error: `No client called "${wanted}". Check list_clients, or create the client first.`,
     };
   }
   return {
@@ -167,6 +193,95 @@ function documentLines(lines: LineInput[], company: Parameters<typeof defaultLin
       ? { taxCode: l.taxCode, vatRate: l.vatRate }
       : { taxCode: fallback.taxCode, vatRate: fallback.vatRate }),
   }));
+}
+
+const expenseInput = z.object({
+  description: z.string().trim().min(1).max(500).describe("What it was for, and who from"),
+  amount: pounds(10_000_000)
+    .refine((v) => v > 0, "Enter an amount above zero")
+    .describe("Total paid in pounds, including any VAT"),
+  spentOn: isoDate.optional().describe("Defaults to today"),
+  category: z.enum(EXPENSE_CATEGORIES).optional(),
+  taxCode: z
+    .enum(TAX_CODES)
+    .optional()
+    .describe("VAT tax code on the receipt, if known, e.g. standard, reduced, zero_rated, exempt or reverse_charge"),
+  vatRate: z
+    .number()
+    .int()
+    .min(0)
+    .max(100)
+    .optional()
+    .describe("VAT % on the receipt (0, 5 or 20), if known and no taxCode is given"),
+});
+
+/**
+ * File an expense for review, as an emailed receipt is. With `paidPersonally`
+ * it records that the person said they paid, so approving it defaults to
+ * paying them back; the reviewer still confirms.
+ */
+async function queueExpense(
+  { companyId, localUserId }: DraftToolContext,
+  input: z.infer<typeof expenseInput>,
+  { paidPersonally }: { paidPersonally: boolean },
+): Promise<DraftResult> {
+  const parsed = parseExpenseInput({
+    description: input.description,
+    category: input.category ?? "",
+    spentAt: input.spentOn ?? todayIsoDate(),
+    amountPounds: input.amount.toFixed(2),
+    currency: "GBP",
+    // Placeholder: a pending expense's status is chosen when it's approved.
+    status: "recorded",
+    taxCode: input.taxCode,
+    vatRate: input.vatRate ?? 0,
+  });
+  if (!parsed.ok) return failed(parsed);
+
+  const created = await createExpenseRecord({ companyId, localUserId }, parsed.data, {
+    pending: true,
+    ...(paidPersonally ? { statedPaymentSource: { source: "personal", via: "assistant" } } : {}),
+  });
+  if (!created.ok) return failed(created);
+  revalidatePath("/expenses");
+
+  return {
+    ok: true,
+    id: created.id!,
+    draft: {
+      status: paidPersonally
+        ? "Waiting for review in Alfa, marked as paid with your own money. Once it's approved, the company owes it to you. Add the receipt when you approve it."
+        : "Waiting for review in Alfa. Add the receipt and say who paid when you approve it.",
+      description: parsed.data.description,
+      amount: formatGBP(parsed.data.amountPence),
+      spentOn: formatIsoDateUk(parsed.data.spentAt),
+      category: parsed.data.category || null,
+    },
+  };
+}
+
+/** How alike two names must be (0 to 100) before Alfa asks if they're the same client. */
+const SIMILAR_NAME = 90;
+
+/** Existing clients a new one might duplicate: the same email, or a very similar name. */
+async function similarClients(
+  db: Pick<ReturnType<typeof getDb>, "select">,
+  companyId: string,
+  wanted: { name: string; companyName: string | null; email: string | null },
+): Promise<string[]> {
+  const rows = await db
+    .select({ name: clients.name, companyName: clients.companyName, email: clients.email })
+    .from(clients)
+    .where(eq(clients.companyId, companyId));
+  const names = [wanted.name, wanted.companyName].filter((n): n is string => !!n && n.trim().length >= 3);
+  return rows
+    .filter((r) => {
+      if (wanted.email && r.email && r.email.toLowerCase() === wanted.email.toLowerCase()) return true;
+      const theirs = [r.name, r.companyName].filter((n): n is string => !!n && n.trim().length >= 3);
+      return names.some((n) => theirs.some((t) => fuzzySimilarity(n, t) >= SIMILAR_NAME));
+    })
+    .slice(0, 5)
+    .map((r) => [r.companyName || r.name, r.companyName ? r.name : null, r.email].filter(Boolean).join(", "));
 }
 
 /**
@@ -302,56 +417,122 @@ export const DRAFT_TOOLS: readonly AssistantDraftTool[] = [
     audit: { action: "expense.create", entityType: "expense" },
     href: (id) => `/expenses/${id}`,
     description:
-      "Add an expense to Alfa's review queue, like an emailed receipt. It isn't recorded until someone approves it in Alfa, where they add the receipt and say who paid. Confirm the details with the person before calling, and call once per expense.",
+      "Add an expense to Alfa's review queue, like an emailed receipt. It isn't recorded until someone approves it in Alfa, where they add the receipt and say who paid. If the person paid with their own money and wants it back, use create_draft_reimbursement instead. Confirm the details with the person before calling, and call once per expense.",
+    permission: "accounts:write",
+    inputSchema: expenseInput,
+    execute: (ctx, input) => queueExpense(ctx, input, { paidPersonally: false }),
+  }),
+  defineDraftTool({
+    name: "create_draft_reimbursement",
+    audit: { action: "expense.create", entityType: "expense" },
+    href: (id) => `/expenses/${id}`,
+    description:
+      "For something the person paid for with their own money, such as \"I paid for the hotel myself\": adds it to Alfa's review queue marked as paid personally, so when it's approved the company owes them it back. Only for the person you're talking to. Nothing is paid. Confirm the details with the person before calling, and call once per expense.",
+    permission: "accounts:write",
+    inputSchema: expenseInput,
+    execute: (ctx, input) => queueExpense(ctx, input, { paidPersonally: true }),
+  }),
+  defineDraftTool({
+    name: "categorise_bank_payments",
+    audit: { action: "ai.accept_categories", entityType: "bank_transaction" },
+    href: () => "/transactions",
+    description:
+      "Set categories on uncategorised bank payments, as the person accepted or changed them from suggest_bank_categories. Use the ids it gave and one of its categories. Payments already categorised or in a locked period are left alone. Show the person the list and wait for their yes before calling.",
     permission: "accounts:write",
     inputSchema: z.object({
-      description: z.string().trim().min(1).max(500).describe("What it was for, and who from"),
-      amount: pounds(10_000_000)
-        .refine((v) => v > 0, "Enter an amount above zero")
-        .describe("Total paid in pounds, including any VAT"),
-      spentOn: isoDate.optional().describe("Defaults to today"),
-      category: z.enum(EXPENSE_CATEGORIES).optional(),
-      taxCode: z
-        .enum(TAX_CODES)
-        .optional()
-        .describe("VAT tax code on the receipt, if known, e.g. standard, reduced, zero_rated, exempt or reverse_charge"),
-      vatRate: z
-        .number()
-        .int()
-        .min(0)
-        .max(100)
-        .optional()
-        .describe("VAT % on the receipt (0, 5 or 20), if known and no taxCode is given"),
+      payments: z
+        .array(
+          z.object({
+            id: z.string().uuid().describe("The payment's id from suggest_bank_categories"),
+            category: z.string().trim().min(1).max(120).describe("A category value or label from suggest_bank_categories"),
+          }),
+        )
+        .min(1)
+        .max(PROPOSAL_LIMIT),
     }),
-    execute: async ({ companyId, localUserId }, input) => {
-      const parsed = parseExpenseInput({
-        description: input.description,
-        category: input.category ?? "",
-        spentAt: input.spentOn ?? todayIsoDate(),
-        amountPounds: input.amount.toFixed(2),
-        currency: "GBP",
-        // Placeholder: a pending expense's status is chosen when it's approved.
-        status: "recorded",
-        taxCode: input.taxCode,
-        vatRate: input.vatRate ?? 0,
+    execute: async ({ companyId }, input) => {
+      const outcome = await applyBankCategories(companyId, input.payments);
+      if (outcome.changed.length === 0) {
+        return {
+          ok: false,
+          error: `None of the payments could be changed. ${outcome.skipped.map((s) => s.why).join(" ")}`.trim(),
+        };
+      }
+      revalidatePath("/transactions");
+      revalidatePath("/spending");
+      revalidatePath("/bookkeeper");
+      return {
+        ok: true,
+        draft: {
+          status: `Categorised ${outcome.changed.length} payment${outcome.changed.length === 1 ? "" : "s"}. You can change any of them on Transactions.`,
+          changed: outcome.changed.map((c) => ({ id: c.id, category: formatBankCategory(c.category) })),
+          ...(outcome.skipped.length > 0 ? { notChanged: outcome.skipped } : {}),
+        },
+        auditMeta: { count: outcome.changed.length, ids: outcome.changed.map((c) => c.id) },
+      };
+    },
+  }),
+  defineDraftTool({
+    name: "create_client",
+    audit: { action: "client.create", entityType: "client" },
+    href: (id) => (id ? `/clients/${id}` : "/clients"),
+    description:
+      "Add a client, so invoices and quotes can be made for them. If Alfa already has a client with a similar name or the same email, nothing is created and the matches are returned: ask the person, and only call again with notADuplicate true if they say it's someone different. Confirm the details with the person before calling.",
+    permission: "accounts:write",
+    inputSchema: z.object({
+      name: z.string().trim().min(1).max(200).describe("The contact person's name, or the business name if there's no contact"),
+      companyName: z.string().trim().max(200).optional().describe("The client's business name, if different from the contact"),
+      email: z.string().trim().email().max(320).optional(),
+      address: z.string().trim().max(1000).optional().describe("Postal address, one line per line"),
+      currency: documentCurrency,
+      notADuplicate: z
+        .boolean()
+        .optional()
+        .describe("Only true once the person has said a similar existing client is someone else"),
+    }),
+    execute: async ({ companyId }, input) => {
+      const parsed = parseClientInput({
+        name: input.name,
+        companyName: input.companyName ?? "",
+        email: input.email ?? "",
+        addressLines: input.address ?? "",
+        notes: "",
+        defaultCurrency: input.currency ?? "",
       });
       if (!parsed.ok) return failed(parsed);
 
-      const created = await createExpenseRecord({ companyId, localUserId }, parsed.data, {
-        pending: true,
+      // Check and add under a lock on the company, so two calls at once
+      // can't both find no match and add the same client twice.
+      const added = await getDb().transaction(async (tx) => {
+        await tx.select({ id: companies.id }).from(companies).where(eq(companies.id, companyId)).for("update");
+        if (!input.notADuplicate) {
+          const similar = await similarClients(tx, companyId, parsed.data);
+          if (similar.length > 0) return { kind: "similar" as const, similar };
+        }
+        const [row] = await tx
+          .insert(clients)
+          .values({ companyId, ...parsed.data })
+          .returning({ id: clients.id });
+        return { kind: "added" as const, id: row!.id };
       });
-      if (!created.ok) return failed(created);
-      revalidatePath("/expenses");
-
+      if (added.kind === "similar") {
+        return {
+          ok: false,
+          error: `Alfa already has a client like this: ${added.similar.join("; ")}. Ask the person whether it's the same client. Only if it isn't, call again with notADuplicate true.`,
+        };
+      }
+      const row = { id: added.id };
+      revalidatePath("/clients");
+      revalidatePath("/dashboard");
       return {
         ok: true,
-        id: created.id!,
+        id: row.id,
         draft: {
-          status: "Waiting for review in Alfa. Add the receipt and say who paid when you approve it.",
-          description: parsed.data.description,
-          amount: formatGBP(parsed.data.amountPence),
-          spentOn: formatIsoDateUk(parsed.data.spentAt),
-          category: parsed.data.category || null,
+          status: "Client added. You can change their details in Alfa.",
+          name: parsed.data.companyName || parsed.data.name,
+          contact: parsed.data.companyName ? parsed.data.name : null,
+          email: parsed.data.email,
+          currency: parsed.data.defaultCurrency ?? STERLING,
         },
       };
     },

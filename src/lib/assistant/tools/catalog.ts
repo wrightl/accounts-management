@@ -35,6 +35,7 @@ import {
 } from "@/lib/explain/figure-ids";
 import { FigureNotAvailableError, explainFigure } from "@/lib/explain/figures";
 import { getTopSpending } from "@/lib/spending/queries";
+import { PROPOSAL_LIMIT, proposeBankCategories } from "@/lib/bookkeeper/propose";
 import { can, type Role } from "@/lib/roles";
 import { defineTool, isoDate, period, periodLabel, type AssistantTool } from "./define";
 
@@ -193,6 +194,29 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
         count: row?.count ?? 0,
         moneyOut: formatGBP(row?.out ?? 0),
         moneyIn: formatGBP(row?.in ?? 0),
+      };
+    },
+  }),
+  defineTool({
+    name: "suggest_bank_categories",
+    description:
+      "Uncategorised bank payments (money out), newest first, each with the category Alfa suggests and why, plus the categories the company uses. Changes nothing. Show the person the suggestions, let them accept, change or skip each, then pass what they accept to categorise_bank_payments.",
+    permission: "accounts:write",
+    href: "/transactions",
+    inputSchema: z.object({
+      limit: z.number().int().min(1).max(PROPOSAL_LIMIT).default(20).describe("How many payments to look at"),
+    }),
+    execute: async ({ companyId, sources }, { limit }) => {
+      sources.push("Uncategorised bank payments");
+      const proposal = await proposeBankCategories(companyId, limit);
+      return {
+        uncategorised: proposal.uncategorised,
+        showing: proposal.payments.length,
+        ...(proposal.locked > 0
+          ? { lockedPeriod: `${proposal.locked} more are in a locked period and can't be changed.` }
+          : {}),
+        payments: proposal.payments,
+        categories: proposal.categories,
       };
     },
   }),

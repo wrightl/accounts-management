@@ -46,6 +46,18 @@ export const STARTER_PROMPTS = [
     title: "Draft a quote",
     text: "Help me draft a quote. Ask me who it's for and what the work is, one question at a time, then show me the quote before you create it as a draft in Alfa.",
   },
+  {
+    name: "sort_bank_categories",
+    needs: "categorise_bank_payments",
+    title: "Sort out my bank categories",
+    text: "Help me categorise my uncategorised bank payments. Show me what Alfa suggests for each, a few at a time, and let me accept, change or skip each one before you save anything.",
+  },
+  {
+    name: "claim_back_expense",
+    needs: "create_draft_reimbursement",
+    title: "Claim back something I paid for",
+    text: "I paid for something for the business with my own money. Ask me what it was, how much and when, one question at a time, then show me the claim before you add it to Alfa for review.",
+  },
 ] as const;
 
 /** A starter question worded to paste into any chat, so the assistant knows to use Alfa. */
