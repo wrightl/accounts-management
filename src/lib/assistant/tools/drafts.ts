@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { and, eq, ilike, or } from "drizzle-orm";
 import { getDb } from "@/db";
-import { clients, expenses, invoices, quotes } from "@/db/schema";
+import { clients, invoices, quotes } from "@/db/schema";
 import { formatBankCategory } from "@/lib/bank/categories";
 import { fuzzySimilarity } from "@/lib/bank/fuzzy";
 import { PROPOSAL_LIMIT, applyBankCategories } from "@/lib/bookkeeper/propose";
@@ -240,14 +240,9 @@ async function queueExpense(
 
   const created = await createExpenseRecord({ companyId, localUserId }, parsed.data, {
     pending: true,
+    ...(paidPersonally ? { statedPaymentSource: { source: "personal", via: "assistant" } } : {}),
   });
   if (!created.ok) return failed(created);
-  if (paidPersonally) {
-    await getDb()
-      .update(expenses)
-      .set({ statedPaymentSource: "personal", statedPaymentSourceVia: "assistant" })
-      .where(and(eq(expenses.id, created.id!), eq(expenses.companyId, companyId)));
-  }
   revalidatePath("/expenses");
 
   return {
