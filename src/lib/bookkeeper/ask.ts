@@ -1,6 +1,6 @@
 import "server-only";
 import { generateText, isStepCount } from "ai";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { auditLog, companies } from "@/db/schema";
 import { aiGatewayConfigured } from "@/lib/ai/models";
@@ -16,7 +16,10 @@ import type { Role } from "@/lib/roles";
 export const DAILY_QUESTION_LIMIT = 40;
 export const QUESTION_MAX_LENGTH = 500;
 
-/** Questions asked today (London calendar day), from the audit log. */
+/**
+ * AI questions used today (London calendar day), from the audit log. Asking a
+ * question and telling Alfa something share the one daily allowance.
+ */
 export async function questionsAskedToday(companyId: string): Promise<number> {
   const [row] = await getDb()
     .select({ n: sql<number>`count(*)`.mapWith(Number) })
@@ -24,7 +27,7 @@ export async function questionsAskedToday(companyId: string): Promise<number> {
     .where(
       and(
         eq(auditLog.companyId, companyId),
-        eq(auditLog.action, "ai.ask"),
+        inArray(auditLog.action, ["ai.ask", "ai.tell"]),
         sql`(${auditLog.createdAt} at time zone 'Europe/London')::date = ${todayIsoDate()}`,
       ),
     );
@@ -85,7 +88,7 @@ If the data can't answer the question, say so and suggest where in the app to lo
 
 /**
  * Check, answer and record one question, for the web page and the phone.
- * Only `ai.ask` counts towards the daily limit, so a failed call to the model
+ * Only `ai.ask` and `ai.tell` count towards the daily limit, so a failed call to the model
  * doesn't use up one of the company's questions.
  */
 export async function askBookkeeperFor(
