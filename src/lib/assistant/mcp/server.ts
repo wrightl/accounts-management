@@ -40,6 +40,7 @@ Calendar quarters: Q1 is January to March, unless the person says financial quar
 Write in plain UK English. Put the figure first, keep answers short, and explain any accounting word in a few plain words the first time you use it.
 Each result has an openInAlfa link to the screen showing the same figures; offer it when someone may want to check.
 Read tools can't change the books. Where offered, create_draft_invoice, create_draft_quote, create_draft_expense and create_draft_reimbursement only make drafts for the person to review in Alfa, create_client adds a client, and categorise_bank_payments sets categories the person accepted from suggest_bank_categories: nothing is sent, paid or approved. Before calling any of these, show the person exactly what you'll do and wait for them to say yes. Afterwards, give them the openInAlfa link.
+Credit notes and director's loan entries can't be made through an assistant: they're final once saved, so the person adds them in Alfa itself.
 Don't give tax or legal advice beyond the figures.`;
 
 function text(message: string, isError = false): CallToolResult {
