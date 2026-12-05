@@ -1,5 +1,5 @@
 import "server-only";
-import { and, count, eq, exists, inArray, sql } from "drizzle-orm";
+import { and, count, eq, exists, inArray, notExists, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { auditLog, bankAccounts, bankTransactions, companies, companyMemberships } from "@/db/schema";
 import { rowOfCompany } from "@/lib/tenant-scope";
@@ -53,44 +53,64 @@ export async function offerFirstWin(companyId: string): Promise<boolean> {
 }
 
 /**
- * Records the first win of a bank path, only if the company has bank
- * payments: the check is in the same statement as the insert, so the button
- * being disabled in the page isn't what stops it. Returns whether it was recorded.
+ * Records the first win of a bank path, once per company and only if the
+ * company has bank payments. Both checks are in the insert itself, made under
+ * a lock on the company's row, so a double click or two tabs finishing
+ * together write one row, and the button being disabled in the page isn't
+ * what stops it.
+ *
+ * Returns "recorded", "already" when a first win was recorded before, or
+ * "no_payments" when there is nothing from the bank yet.
  */
 export async function recordBankFirstWin(params: {
   companyId: string;
   localUserId: string;
   path: string;
-}): Promise<boolean> {
+}): Promise<"recorded" | "already" | "no_payments"> {
   const { companyId, localUserId, path } = params;
-  const db = getDb();
-  const inserted = await db
-    .insert(auditLog)
-    .select(
-      db
-        .select({
-          id: sql`gen_random_uuid()`.as("id"),
-          companyId: sql`${companyId}::uuid`.as("company_id"),
-          actorUserId: sql`${localUserId}::uuid`.as("actor_user_id"),
-          action: sql`'onboarding.first_win'`.as("action"),
-          entityType: sql`'company'`.as("entity_type"),
-          entityId: sql`${companyId}`.as("entity_id"),
-          meta: sql`${JSON.stringify({ path })}::jsonb`.as("meta"),
-          createdAt: sql`now()`.as("created_at"),
-        })
-        .from(companies)
-        .where(
-          and(
-            eq(companies.id, companyId),
-            exists(
-              db
-                .select({ one: sql`1` })
-                .from(bankTransactions)
-                .where(rowOfCompany(bankTransactions.bankAccountId, bankAccounts, companyId)),
+  return getDb().transaction(async (tx) => {
+    // Waits for any other finish for this company, so the check below sees its row.
+    const [company] = await tx
+      .select({ id: companies.id })
+      .from(companies)
+      .where(eq(companies.id, companyId))
+      .for("update");
+    if (!company) return "no_payments";
+    const alreadyWon = tx
+      .select({ one: sql`1` })
+      .from(auditLog)
+      .where(and(eq(auditLog.companyId, companyId), eq(auditLog.action, "onboarding.first_win")));
+    const inserted = await tx
+      .insert(auditLog)
+      .select(
+        tx
+          .select({
+            id: sql`gen_random_uuid()`.as("id"),
+            companyId: sql`${companyId}::uuid`.as("company_id"),
+            actorUserId: sql`${localUserId}::uuid`.as("actor_user_id"),
+            action: sql`'onboarding.first_win'`.as("action"),
+            entityType: sql`'company'`.as("entity_type"),
+            entityId: sql`${companyId}`.as("entity_id"),
+            meta: sql`${JSON.stringify({ path })}::jsonb`.as("meta"),
+            createdAt: sql`now()`.as("created_at"),
+          })
+          .from(companies)
+          .where(
+            and(
+              eq(companies.id, companyId),
+              notExists(alreadyWon),
+              exists(
+                tx
+                  .select({ one: sql`1` })
+                  .from(bankTransactions)
+                  .where(rowOfCompany(bankTransactions.bankAccountId, bankAccounts, companyId)),
+              ),
             ),
           ),
-        ),
-    )
-    .returning({ id: auditLog.id });
-  return inserted.length > 0;
+      )
+      .returning({ id: auditLog.id });
+    if (inserted.length > 0) return "recorded";
+    const [won] = await alreadyWon.limit(1);
+    return won ? "already" : "no_payments";
+  });
 }

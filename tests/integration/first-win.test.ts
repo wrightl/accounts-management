@@ -218,11 +218,20 @@ describe("the bank paths", () => {
     expect(await finishFirstWin("sort_bank")).toMatchObject({ ok: true, href: "/bookkeeper" });
     await setEntityType("sole_trader");
     expect(await finishFirstWin("take_out")).toMatchObject({ ok: true, href: "/income-tax" });
+    // Only the first finish is recorded; finishing again still opens the result.
     expect((await audits("onboarding.first_win")).map((a) => (a.meta as { path: string }).path)).toEqual([
       "take_out",
-      "sort_bank",
-      "take_out",
     ]);
+  });
+
+  it("record one first win when two finishes arrive together", async () => {
+    await addBankPayment(companyId);
+    const results = await Promise.all([finishFirstWin("take_out"), finishFirstWin("sort_bank")]);
+    expect(results).toEqual([
+      expect.objectContaining({ ok: true, href: "/safe-to-pay" }),
+      expect.objectContaining({ ok: true, href: "/bookkeeper" }),
+    ]);
+    expect(await audits("onboarding.first_win")).toHaveLength(1);
   });
 
   it("refuses anything that isn't a bank path", async () => {

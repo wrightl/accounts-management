@@ -99,7 +99,8 @@ export async function finishFirstWin(path: string): Promise<ActionResult & { hre
   return mutateWide(
     "accounts:write",
     async ({ companyId, localUserId, entityType }) => {
-      if (!(await recordBankFirstWin({ companyId, localUserId, path }))) {
+      // Finishing again, from a second tab or by going back, still opens the result.
+      if ((await recordBankFirstWin({ companyId, localUserId, path })) === "no_payments") {
         return { ok: false as const, error: "Bring in your bank first: connect it or upload a statement." };
       }
       return { ok: true as const, id: companyId, href: firstWinDestination(path, entityType) };
