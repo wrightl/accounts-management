@@ -116,6 +116,22 @@ describe("why an item matters now", () => {
     expect(whyNow(big, [big])).not.toContain("biggest");
   });
 
+  it("compares only with overdue invoices still showing", () => {
+    const big = item("chase:big", { kind: "chase", dueInDays: -3, amountPence: 900_000 });
+    const mid = item("chase:mid", { kind: "chase", dueInDays: -10, amountPence: 50_000 });
+    const small = item("chase:small", { kind: "chase", dueInDays: -2, amountPence: 1_000 });
+    // With the bigger one hidden by Not now, the next is the biggest still to chase.
+    const ranked = rankToday([big, mid, small], new Set(["chase:big"]));
+    expect(ranked.find((r) => r.key === "chase:mid")!.why).toContain("biggest overdue invoice");
+    // A bigger invoice that isn't late yet doesn't take the label away.
+    const notLate = item("chase:soon", { kind: "chase", dueInDays: 2, amountPence: 900_000 });
+    expect(whyNow(mid, [mid, small, notLate])).toContain("biggest overdue invoice");
+  });
+
+  it("never says a deadline is due in 0 days", () => {
+    expect(whyNow(item("d", { kind: "deadline", dueInDays: null }), [])).not.toMatch(/due in/);
+  });
+
   it("never says an invoice is 0 days late", () => {
     for (const dueInDays of [null, 0, 3]) {
       expect(whyNow(item("chase:c", { kind: "chase", dueInDays }), [])).not.toMatch(/\d+ days? late/);

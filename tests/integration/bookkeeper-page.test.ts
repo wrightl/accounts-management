@@ -34,6 +34,19 @@ vi.mock("@/lib/today/queries", async (original) => ({
   getTodayList,
 }));
 
+// The page's other reads are mocked too, so a failing Today list can't leave
+// database queries running when the test closes the database.
+vi.mock("@/lib/bookkeeper/categories", () => ({
+  listCategorySuggestions: async () => [],
+  countUncategorisedOutgoing: async () => 0,
+}));
+vi.mock("@/lib/bookkeeper/ask", async (original) => ({
+  ...(await original<typeof import("@/lib/bookkeeper/ask")>()),
+  questionsAskedToday: async () => 0,
+}));
+vi.mock("@/lib/bookkeeper/receipts", () => ({ listAiReceiptMatches: async () => [] }));
+vi.mock("@/lib/settings/queries", () => ({ getCompanySettings: async () => ({ vatRegistered: false }) }));
+
 const { default: BookkeeperPage } = await import("@/app/(app)/bookkeeper/page");
 const { NextStep } = await import("@/components/today/next-step");
 
@@ -86,11 +99,7 @@ describe("the AI bookkeeper page's next step", () => {
   });
 
   it("still renders, without the button, when the Today list fails, and reports it", async () => {
-    // Fails after the page's other reads, so a broken page fails the test
-    // rather than closing the database under queries still running.
-    getTodayList.mockImplementation(
-      () => new Promise((_, reject) => setTimeout(() => reject(new Error("database went away")), 200)),
-    );
+    getTodayList.mockRejectedValue(new Error("database went away"));
     const page = await BookkeeperPage(props);
     expect(findAll(page, NextStep)).toHaveLength(0);
     expect(reportError).toHaveBeenCalledWith(

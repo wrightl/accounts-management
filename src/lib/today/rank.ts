@@ -81,9 +81,9 @@ export function rankToday(
   snoozed: ReadonlySet<string> = new Set(),
   limit: number = TODAY_LIMIT,
 ): TodayItem[] {
-  return candidates
-    .filter((c) => !snoozed.has(c.key))
-    .map((c) => ({ ...c, score: scoreCandidate(c), why: whyNow(c, candidates) }))
+  const visible = candidates.filter((c) => !snoozed.has(c.key));
+  return visible
+    .map((c) => ({ ...c, score: scoreCandidate(c), why: whyNow(c, visible) }))
     .sort(
       (a, b) =>
         b.score - a.score ||
@@ -102,8 +102,9 @@ function days(n: number): string {
 
 /**
  * Why this item matters now, in one sentence, from what its score weighs: how
- * late or soon, the money at stake and the size of the pile. `all` is every
- * candidate, so an invoice can be called the biggest unpaid one.
+ * late or soon, the money at stake and the size of the pile. `all` is the
+ * candidates still showing (not hidden with Not now), so an invoice can be
+ * called the biggest overdue one still to chase.
  */
 export function whyNow(item: TodayCandidate, all: readonly TodayCandidate[]): string {
   const d = item.dueInDays;
@@ -111,9 +112,9 @@ export function whyNow(item: TodayCandidate, all: readonly TodayCandidate[]): st
     case "chase": {
       // Not late yet, or no due date: nothing to say about lateness.
       if (d === null || d >= 0) return d === 0 ? "It's due today." : "A short reminder now helps it get paid on time.";
-      // Only overdue invoices not reminded today are candidates, so this is
-      // the biggest of those, not of every unpaid invoice.
-      const chases = all.filter((c) => c.kind === "chase");
+      // Compared only with other overdue invoices still showing, so it is the
+      // biggest of those, not of every unpaid invoice.
+      const chases = all.filter((c) => c.kind === "chase" && c.dueInDays !== null && c.dueInDays < 0);
       const biggest =
         chases.length > 1 && chases.every((c) => c.key === item.key || c.amountPence < item.amountPence);
       return `It's ${days(-d)} late${biggest ? " and it's the biggest overdue invoice still to chase" : ""}. A short reminder is often all it takes.`;
@@ -121,7 +122,8 @@ export function whyNow(item: TodayCandidate, all: readonly TodayCandidate[]): st
     case "deadline":
       if (d !== null && d < 0) return `It's ${days(-d)} overdue, so the sooner it's done the better.`;
       if (d === 0) return "It's due today.";
-      return `It's due in ${days(d ?? 0)}. Starting now leaves time if anything turns out to be missing.`;
+      if (d === null) return "Starting now leaves time if anything turns out to be missing.";
+      return `It's due in ${days(d)}. Starting now leaves time if anything turns out to be missing.`;
     case "bank":
       return `Your figures are only right once the bank is matched. It takes about ${item.minutes} minutes.`;
     case "receipts":
