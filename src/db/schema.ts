@@ -21,6 +21,7 @@ import type { GenericCsvMapping } from "@/lib/bank/types";
 import type { ParsedInvoice } from "@/lib/invoices/import/parse";
 import { TAX_CODES } from "@/lib/tax-codes";
 import { VAT_ACCOUNTING_SCHEMES } from "@/lib/vat-schemes";
+import type { BusinessProfile } from "@/lib/onboarding/business";
 
 /**
  * Currency columns shared by client documents (invoices, quotes, orders).
@@ -304,6 +305,11 @@ export const companies = pgTable("companies", {
    * check on when Making Tax Digital for Income Tax applies to them.
    */
   itsaQualifyingIncome: jsonb("itsa_qualifying_income").$type<Record<string, number>>(),
+  /**
+   * What the owner said about the business at sign-up, in everyday words
+   * (src/lib/onboarding/business.ts). Null for companies set up before it was asked.
+   */
+  businessProfile: jsonb("business_profile").$type<BusinessProfile>(),
   /** Sole trader only: the member who owns the business. Null means the earliest admin. */
   ownerUserId: uuid("owner_user_id").references((): AnyPgColumn => users.id, {
     onDelete: "set null",

@@ -9,12 +9,12 @@ import { companies } from "@/db/schema";
 import { saveOwnUiPrefs } from "@/lib/ui-prefs.server";
 import { requireActionUser } from "@/lib/auth";
 import { writeAudit } from "@/lib/audit";
-import { storeCompanyLogo } from "@/lib/company-logo";
 import { uniquifyCompanySlug } from "@/lib/expenses/inbound-mailbox";
 import { isPlatformAdmin } from "@/lib/platform";
 import { ensureLocalUser, assignUserCompany, findLocalUser } from "@/lib/users";
 import { TERMS_NOT_ACCEPTED_ERROR, hasAcceptedCurrentTerms } from "@/lib/terms";
 import {
+  businessProfileOf,
   onboardingRawFromFormData,
   parseOnboardingInput,
 } from "@/lib/onboarding/schema";
@@ -132,38 +132,17 @@ export async function completeOnboarding(
             directorNames: data.directorNames,
           }
         : {}),
+      // The address comes from Companies House when it was looked up. The
+      // logo and bank details are added later, from the getting-started checklist.
       addressLines: data.addressLines,
       email: data.email ?? session.email,
-      bankProvider: data.bankProvider,
-      bankName: data.bankName,
-      bankAccountName: (() => {
-        const v = formData.get("bankAccountName");
-        return typeof v === "string" && v.trim() ? v.trim() : null;
-      })(),
-      sortCode: (() => {
-        const v = formData.get("sortCode");
-        return typeof v === "string" && v.trim() ? v.trim() : null;
-      })(),
-      accountNumber: (() => {
-        const v = formData.get("accountNumber");
-        return typeof v === "string" && v.trim() ? v.trim() : null;
-      })(),
+      vatRegistered: data.vatRegistered,
+      vatNumber: data.vatNumber,
+      businessProfile: businessProfileOf(data),
       financialYearEndMonth: data.financialYearEndMonth,
       invoiceNumberPrefix: prefix.slice(0, 10) || "INV",
     })
     .returning();
-
-  const logo = formData.get("logo");
-  if (logo instanceof File && logo.size > 0) {
-    const uploaded = await storeCompanyLogo(company.id, logo);
-    if (!uploaded.ok) {
-      return {
-        ok: false,
-        error: uploaded.error,
-        fieldErrors: { logo: uploaded.error },
-      };
-    }
-  }
 
   await assignUserCompany(localUserId, company.id, {
     role: "admin",

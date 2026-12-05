@@ -63,6 +63,7 @@ function onboardingForm(easier: "yes" | "no" | null): FormData {
   form.set("name", "Easier Trading");
   form.set("legalName", "Owner Easier");
   form.set("financialYearEndMonth", "3");
+  form.set("vatRegistered", "no");
   if (easier) form.set("easier", easier);
   return form;
 }

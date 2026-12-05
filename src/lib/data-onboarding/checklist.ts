@@ -22,6 +22,8 @@ export interface OnboardingFacts {
   totalShares: number | null;
   activeShareSum: number;
   financialYearEndMonth: number;
+  /** What's filled in of the details that go on invoices. */
+  businessDetails: { address: boolean; bank: boolean; logo: boolean };
 }
 
 export interface OnboardingRecord {
@@ -92,6 +94,19 @@ function bankStep(facts: OnboardingFacts, start: string | null, fmt: DateFormat)
   return auto("done", `${plural(accounts.length, "account")} · from ${formatIsoDate(earliest, fmt)}`);
 }
 
+/** Done once the address and bank details are in; the logo is optional. */
+function businessDetailsStep(facts: OnboardingFacts): Auto {
+  const { address, bank, logo } = facts.businessDetails;
+  const missing = [!address && "address", !bank && "bank details", !logo && "logo"].filter(
+    (m): m is string => Boolean(m),
+  );
+  if (address && bank) {
+    return auto("done", logo ? null : "You can still add a logo");
+  }
+  if (address || bank || logo) return auto("in_progress", `Still to add: ${missing.join(", ")}`);
+  return auto("todo");
+}
+
 function invoicesStep(facts: OnboardingFacts): Auto {
   const draft = facts.draftInvoiceBatchId
     ? { label: "Review the import in progress", href: `/invoices/import/${facts.draftInvoiceBatchId}?from=setup` }
@@ -133,6 +148,8 @@ function autoState(id: StepId, facts: OnboardingFacts, start: string | null, fmt
       return bankStep(facts, start, fmt);
     case "clients":
       return facts.clientCount > 0 ? auto("done", plural(facts.clientCount, "client")) : auto("todo");
+    case "business_details":
+      return businessDetailsStep(facts);
     case "invoices":
       return invoicesStep(facts);
     case "expenses":

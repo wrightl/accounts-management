@@ -5,6 +5,7 @@ export const STEP_IDS = [
   "start_date",
   "bank",
   "clients",
+  "business_details",
   "invoices",
   "expenses",
   "opening_balances",
@@ -51,6 +52,14 @@ export const STEPS: readonly StepDef[] = [
     tip: "Only the clients you still work with. A contacts export from Xero or QuickBooks works as it is.",
     href: "/clients?import=1&from=setup",
     permission: "accounts:write",
+  },
+  {
+    id: "business_details",
+    title: "Add your logo, address and bank details",
+    why: "They go on your invoices, so clients know who you are and where to pay you.",
+    tip: "Your sort code and account number are in your bank's app or on a statement. The logo is optional.",
+    href: "/settings/business?from=setup#details",
+    permission: "settings:manage",
   },
   {
     id: "invoices",

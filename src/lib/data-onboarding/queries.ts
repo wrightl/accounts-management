@@ -84,6 +84,10 @@ export async function getOnboardingFacts(
           invoiceCutoverDate: companies.invoiceCutoverDate,
           totalShares: companies.totalShares,
           financialYearEndMonth: companies.financialYearEndMonth,
+          addressLines: companies.addressLines,
+          sortCode: companies.sortCode,
+          accountNumber: companies.accountNumber,
+          logoUrl: companies.logoUrl,
         })
         .from(companies)
         .where(eq(companies.id, companyId))
@@ -107,6 +111,11 @@ export async function getOnboardingFacts(
     totalShares: company?.totalShares ?? null,
     activeShareSum: Number(shareRow?.total ?? 0),
     financialYearEndMonth: company?.financialYearEndMonth ?? 3,
+    businessDetails: {
+      address: Boolean(company?.addressLines?.trim()),
+      bank: Boolean(company?.sortCode?.trim() && company?.accountNumber?.trim()),
+      logo: Boolean(company?.logoUrl),
+    },
   };
 }
 

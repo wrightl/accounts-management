@@ -4,6 +4,7 @@ import { companiesHouseConfigured } from "@/lib/companies-house/client";
 import { listIncomeCategoriesWithUsage } from "@/lib/bank/income-category-catalog";
 import { getOrCreateCompanySettings } from "@/lib/settings/queries";
 import { SettingsForm } from "@/components/settings/settings-form";
+import { SetupStepBanner } from "@/components/data-onboarding/setup-step-banner";
 import { CompaniesHouseForm } from "@/components/company/companies-house-form";
 import { Card } from "@/components/ui/card";
 import { IncomeCategoriesPanel } from "@/components/settings/income-categories-panel";
@@ -16,8 +17,13 @@ import { asc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { bankAccounts, users } from "@/db/schema";
 
-export default async function BusinessSettingsPage() {
+export default async function BusinessSettingsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>;
+}) {
   const { companyId, isDemo } = await guardTenantPage("settings:manage");
+  const sp = await searchParams;
 
   const db = getDb();
   const [settings, incomeCategories, accounts, members] = await Promise.all([
@@ -65,6 +71,7 @@ export default async function BusinessSettingsPage() {
           />
         }
       >
+        <SetupStepBanner stepId="business_details" entityType={settings.entityType} from={sp.from} />
         <SettingsForm
           settings={settings}
           members={members.map((m) => ({ id: m.id, name: m.name?.trim() || m.email }))}
