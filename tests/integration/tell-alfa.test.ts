@@ -4,7 +4,7 @@ import { createTestDb, type TestDatabase } from "@/db/pglite";
 import { setTestDb, type Database } from "@/db";
 import { auditLog, bankAccounts, bankTransactions, clients, expenses, invoices, users } from "@/db/schema";
 import { seedCompany } from "@/lib/test/seed-company";
-import { confirmTellAlfa, tellAlfa } from "@/actions/bookkeeper";
+import { askBookkeeper, confirmTellAlfa, tellAlfa } from "@/actions/bookkeeper";
 import { DAILY_QUESTION_LIMIT, questionsAskedToday } from "@/lib/bookkeeper/ask";
 import { todayIsoDate } from "@/lib/dates";
 
@@ -198,5 +198,32 @@ describe("Tell Alfa", () => {
     const refused = await tellAlfa("I bought paper");
     expect(refused).toMatchObject({ ok: false, error: expect.stringMatching(/used its 40 AI questions/) });
     expect(generateText).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets only one of several messages sent together take the last AI question", async () => {
+    await db.insert(auditLog).values(
+      Array.from({ length: DAILY_QUESTION_LIMIT - 1 }, () => ({ companyId, action: "ai.ask" })),
+    );
+    generateText.mockResolvedValue({ text: "How much was it?" });
+    const results = await Promise.all([
+      tellAlfa("I bought pens"),
+      tellAlfa("I bought paper"),
+      tellAlfa("I bought ink"),
+      askBookkeeper("What's our profit today?"),
+    ]);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(generateText).toHaveBeenCalledTimes(1);
+    expect(await questionsAskedToday(companyId)).toBe(DAILY_QUESTION_LIMIT);
+  });
+
+  it("gives the question back when the model call fails", async () => {
+    generateText.mockRejectedValue(new Error("Model unavailable"));
+    expect(await tellAlfa("I bought pens")).toMatchObject({ ok: false });
+    expect(await questionsAskedToday(companyId)).toBe(0);
+    const [failed] = await db
+      .select()
+      .from(auditLog)
+      .where(and(eq(auditLog.companyId, companyId), eq(auditLog.action, "ai.tell_failed")));
+    expect(failed!.meta).toMatchObject({ text: "I bought pens", ok: false });
   });
 });

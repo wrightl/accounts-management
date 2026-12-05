@@ -5,7 +5,6 @@ import { getDb } from "@/db";
 import { auditLog, companies } from "@/db/schema";
 import { aiGatewayConfigured } from "@/lib/ai/models";
 import { getAssistantModel } from "@/lib/platform-settings";
-import { writeAudit } from "@/lib/audit";
 import { assistantToolsFor } from "@/lib/assistant/tools/catalog";
 import { toAiSdkTools } from "@/lib/assistant/tools/ai-sdk";
 import { financialYearEndDate, financialYearStartDate, todayIsoDate } from "@/lib/dates";
@@ -32,6 +31,56 @@ export async function questionsAskedToday(companyId: string): Promise<number> {
       ),
     );
   return row?.n ?? 0;
+}
+
+/**
+ * Take one of today's AI questions for the company, or null when they're all
+ * used. The count and the row that uses one up are made together under a lock
+ * on the company row, so messages sent at once can't go over the limit. The
+ * row is written before the model is called; `settleAiQuestion` fills it in.
+ */
+export async function claimAiQuestion(params: {
+  companyId: string;
+  actorUserId: string | null;
+  action: "ai.ask" | "ai.tell";
+  meta: Record<string, unknown>;
+}): Promise<string | null> {
+  const { companyId } = params;
+  return getDb().transaction(async (tx) => {
+    await tx.select({ id: companies.id }).from(companies).where(eq(companies.id, companyId)).for("update");
+    const [row] = await tx
+      .select({ n: sql<number>`count(*)`.mapWith(Number) })
+      .from(auditLog)
+      .where(
+        and(
+          eq(auditLog.companyId, companyId),
+          inArray(auditLog.action, ["ai.ask", "ai.tell"]),
+          sql`(${auditLog.createdAt} at time zone 'Europe/London')::date = ${todayIsoDate()}`,
+        ),
+      );
+    if ((row?.n ?? 0) >= DAILY_QUESTION_LIMIT) return null;
+    const [claimed] = await tx
+      .insert(auditLog)
+      .values({ companyId, actorUserId: params.actorUserId, action: params.action, meta: params.meta })
+      .returning({ id: auditLog.id });
+    return claimed!.id;
+  });
+}
+
+/**
+ * Record how a claimed question went. A call to the model that failed is
+ * renamed `<action>_failed`, which gives the company its question back.
+ */
+export async function settleAiQuestion(params: {
+  companyId: string;
+  claimId: string;
+  failedAction?: "ai.ask_failed" | "ai.tell_failed";
+  meta: Record<string, unknown>;
+}): Promise<void> {
+  await getDb()
+    .update(auditLog)
+    .set({ meta: params.meta, ...(params.failedAction ? { action: params.failedAction } : {}) })
+    .where(and(eq(auditLog.id, params.claimId), eq(auditLog.companyId, params.companyId)));
 }
 
 export type AnswerResult =
@@ -104,7 +153,13 @@ export async function askBookkeeperFor(
   if (!aiGatewayConfigured()) {
     return { ok: false, error: "AI isn't set up on this deployment yet." };
   }
-  if ((await questionsAskedToday(companyId)) >= DAILY_QUESTION_LIMIT) {
+  const claimId = await claimAiQuestion({
+    companyId,
+    actorUserId: ctx.localUserId,
+    action: "ai.ask",
+    meta: { question: trimmed, pending: true },
+  });
+  if (!claimId) {
     return {
       ok: false,
       error: `Your company has asked ${DAILY_QUESTION_LIMIT} questions today. Try again tomorrow.`,
@@ -112,18 +167,18 @@ export async function askBookkeeperFor(
   }
 
   let result: AnswerResult;
-  let action = "ai.ask";
+  let failed = false;
   try {
     result = await answerQuestion(companyId, trimmed, ctx.role);
   } catch (e) {
     console.error("[bookkeeper] answer failed", e);
-    action = "ai.ask_failed";
+    failed = true;
     result = { ok: false, error: "Couldn't answer that just now. Try again in a moment." };
   }
-  await writeAudit({
+  await settleAiQuestion({
     companyId,
-    actorUserId: ctx.localUserId,
-    action,
+    claimId,
+    failedAction: failed ? "ai.ask_failed" : undefined,
     meta: { question: trimmed, ok: result.ok, sources: result.ok ? result.sources : [] },
   });
   return result;

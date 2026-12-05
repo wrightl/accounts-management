@@ -9,8 +9,7 @@ import { toAiSdkTools } from "@/lib/assistant/tools/ai-sdk";
 import { assistantToolsFor } from "@/lib/assistant/tools/catalog";
 import { DRAFT_TOOLS } from "@/lib/assistant/tools/drafts";
 import type { AssistantDraftTool } from "@/lib/assistant/tools/define";
-import { writeAudit } from "@/lib/audit";
-import { DAILY_QUESTION_LIMIT, QUESTION_MAX_LENGTH, questionsAskedToday } from "@/lib/bookkeeper/ask";
+import { claimAiQuestion, DAILY_QUESTION_LIMIT, QUESTION_MAX_LENGTH, settleAiQuestion } from "@/lib/bookkeeper/ask";
 import { formatIsoDateUk, todayIsoDate } from "@/lib/dates";
 import { formatGBP } from "@/lib/money";
 import { getAssistantModel } from "@/lib/platform-settings";
@@ -112,8 +111,8 @@ Reply in plain UK English, in one or two short sentences, saying what you've put
 }
 
 /**
- * Check, run and record one Tell Alfa message. It counts towards the same
- * daily limit as questions, as it uses the AI model the same way.
+ * Check, run and record one Tell Alfa message. It takes one of the same
+ * daily AI questions as asking, claimed before the model is called.
  */
 export async function tellAlfaFor(
   ctx: { companyId: string; localUserId: string | null; role: Role },
@@ -129,7 +128,13 @@ export async function tellAlfaFor(
     return { ok: false, error: "Your role can't add records, so Tell Alfa isn't available." };
   }
   if (!aiGatewayConfigured()) return { ok: false, error: "AI isn't set up on this deployment yet." };
-  if ((await questionsAskedToday(companyId)) >= DAILY_QUESTION_LIMIT) {
+  const claimId = await claimAiQuestion({
+    companyId,
+    actorUserId: ctx.localUserId,
+    action: "ai.tell",
+    meta: { text: trimmed, pending: true },
+  });
+  if (!claimId) {
     return {
       ok: false,
       error: `Your company has used its ${DAILY_QUESTION_LIMIT} AI questions for today. Try again tomorrow, or add it in Alfa yourself.`,
@@ -137,18 +142,18 @@ export async function tellAlfaFor(
   }
 
   let result: TellResult;
-  let action = "ai.tell";
+  let failed = false;
   try {
     result = { ok: true, ...(await proposeFromText(ctx, trimmed)) };
   } catch (e) {
     console.error("[tell-alfa] proposal failed", e);
-    action = "ai.tell_failed";
+    failed = true;
     result = { ok: false, error: "Couldn't work that out just now. Try again in a moment." };
   }
-  await writeAudit({
+  await settleAiQuestion({
     companyId,
-    actorUserId: ctx.localUserId,
-    action,
+    claimId,
+    failedAction: failed ? "ai.tell_failed" : undefined,
     meta: {
       text: trimmed,
       ok: result.ok,
