@@ -92,7 +92,7 @@ export type CategoriseOutcome = {
 
 /**
  * Set the categories the person accepted. Each must be one of the company's
- * categories, and the payment must be the company's, uncategorised and in an
+ * categories, and the payment must be the company's money out, uncategorised and in an
  * open period at the moment it's written: the update itself checks both, so a
  * category someone sets meanwhile, or a lock date moved meanwhile, wins. A
  * payment that can't be saved is reported as skipped rather than stopping the rest.
@@ -108,7 +108,7 @@ export async function applyBankCategories(
     ids.length === 0
       ? []
       : db
-          .select({ id: bankTransactions.id, bookedAt: bankTransactions.bookedAt, category: bankTransactions.spendingCategory })
+          .select({ id: bankTransactions.id, amountPence: bankTransactions.amountPence })
           .from(bankTransactions)
           .where(and(inArray(bankTransactions.id, ids), ofCompany)),
     listBankSpendingCategoryNames(companyId),
@@ -124,6 +124,10 @@ export async function applyBankCategories(
     const row = byId.get(choice.id);
     if (!row) {
       outcome.skipped.push({ id: choice.id, why: "Not one of this company's bank payments." });
+      continue;
+    }
+    if (row.amountPence >= 0) {
+      outcome.skipped.push({ id: row.id, why: "Money in, so it doesn't take a spending category." });
       continue;
     }
     if (!category) {
@@ -145,6 +149,7 @@ export async function applyBankCategories(
           and(
             eq(bankTransactions.id, row.id),
             ofCompany,
+            lt(bankTransactions.amountPence, 0),
             isNull(bankTransactions.spendingCategory),
             sql`not exists (select 1 from ${companies} where ${companies.id} = ${companyId} and ${companies.booksLockedThrough} >= ${bankTransactions.bookedAt})`,
           ),

@@ -873,6 +873,7 @@ describe("bank categories through the assistant", () => {
       .returning();
     const theirs = await payment("Beta's payee", "2026-06-05", -100, {}, accountB!.id);
     const untouched = await payment("Not chosen", "2026-06-06", -100);
+    const income = await payment("Acme Ltd", "2026-06-07", 50_000);
 
     const { isError, json } = await callTool("admin-token", "categorise_bank_payments", {
       payments: [
@@ -882,6 +883,7 @@ describe("bank categories through the assistant", () => {
         { id: locked, category: "TRAVEL" },
         { id: theirs, category: "TRAVEL" },
         { id: untouched, category: "Not a real category" },
+        { id: income, category: "TRAVEL" },
       ],
     });
     expect(isError).toBe(false);
@@ -889,7 +891,7 @@ describe("bank categories through the assistant", () => {
       { id: train, category: "Travel" },
       { id: adobe, category: "Software and subscriptions" },
     ]);
-    expect(json.created.notChanged.map((n: { id: string }) => n.id)).toEqual([done, locked, theirs, untouched]);
+    expect(json.created.notChanged.map((n: { id: string }) => n.id)).toEqual([done, locked, theirs, untouched, income]);
     expect(json.openInAlfa).toBe("http://localhost/transactions");
 
     const rows = new Map(
@@ -901,6 +903,7 @@ describe("bank categories through the assistant", () => {
     expect(rows.get(locked)).toBeNull();
     expect(rows.get(theirs)).toBeNull();
     expect(rows.get(untouched)).toBeNull();
+    expect(rows.get(income)).toBeNull();
 
     const [audit] = await db
       .select()
