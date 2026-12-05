@@ -33,6 +33,19 @@ vi.mock("next/cache", () => ({
 }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
 
+/** Runs just before a category is saved, to change the payment in between. */
+const beforeCategorySave = vi.hoisted(() => ({ run: null as null | ((value: string) => Promise<void>) }));
+vi.mock("@/lib/bank/spending-categories", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/bank/spending-categories")>();
+  return {
+    ...real,
+    upsertBankSpendingCategory: async (companyId: string, value: string | null | undefined) => {
+      if (beforeCategorySave.run && value) await beforeCategorySave.run(value);
+      return real.upsertBankSpendingCategory(companyId, value);
+    },
+  };
+});
+
 /** Token → who it was issued to. Anything else fails verification, like Clerk. */
 const tokens = vi.hoisted(
   () => new Map<string, { clientId: string; subject: string; expiration?: number }>(),
@@ -179,6 +192,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  beforeCategorySave.run = null;
   setTestDb(null);
   await ctx.client.close();
 });
@@ -893,6 +907,54 @@ describe("bank categories through the assistant", () => {
       .from(auditLog)
       .where(and(eq(auditLog.companyId, companyA), eq(auditLog.action, "ai.accept_categories")));
     expect(audit).toMatchObject({ actorUserId: adminId, meta: { via: "assistant", count: 2, ids: [train, adobe] } });
+  });
+
+  it("never overwrites a category set, or a lock moved, after it looked", async () => {
+    const shop = await payment("Shop", "2026-06-02", -100);
+    const cafe = await payment("Cafe", "2026-06-03", -200);
+    const train = await payment("Trainline", "2026-07-04", -300);
+    beforeCategorySave.run = async (value) => {
+      if (value === "OTHER") {
+        await db.update(bankTransactions).set({ spendingCategory: "FOOD_AND_DRINK" }).where(eq(bankTransactions.id, shop));
+      }
+      if (value === "MARKETING") {
+        await db.update(companies).set({ booksLockedThrough: "2026-06-30" }).where(eq(companies.id, companyA));
+      }
+    };
+    const { json } = await callTool("admin-token", "categorise_bank_payments", {
+      payments: [
+        { id: shop, category: "OTHER" },
+        { id: cafe, category: "MARKETING" },
+        { id: train, category: "TRAVEL" },
+      ],
+    });
+    expect(json.created.changed).toEqual([{ id: train, category: "Travel" }]);
+    expect(json.created.notChanged).toEqual([
+      { id: shop, why: "Already in Food and drink." },
+      { id: cafe, why: "In a locked period, so it can't be changed." },
+    ]);
+    const rows = new Map((await db.select().from(bankTransactions)).map((r) => [r.id, r.spendingCategory]));
+    expect(rows.get(shop)).toBe("FOOD_AND_DRINK");
+    expect(rows.get(cafe)).toBeNull();
+    expect(rows.get(train)).toBe("TRAVEL");
+  });
+
+  it("saves the rest, and audits what it saved, when one payment fails", async () => {
+    const shop = await payment("Shop", "2026-06-02", -100);
+    const train = await payment("Trainline", "2026-06-04", -300);
+    beforeCategorySave.run = async (value) => {
+      if (value === "OTHER") throw new Error("database hiccup");
+    };
+    const { json } = await callTool("admin-token", "categorise_bank_payments", {
+      payments: [
+        { id: shop, category: "OTHER" },
+        { id: train, category: "TRAVEL" },
+      ],
+    });
+    expect(json.created.changed).toEqual([{ id: train, category: "Travel" }]);
+    expect(json.created.notChanged).toEqual([{ id: shop, why: "Couldn't be saved just now. Try this one again." }]);
+    const [audit] = await db.select().from(auditLog).where(eq(auditLog.action, "ai.accept_categories"));
+    expect(audit!.meta).toMatchObject({ count: 1, ids: [train] });
   });
 
   it("changes nothing, and says why, when none of them can be changed", async () => {

@@ -1,10 +1,9 @@
 import "server-only";
-import { and, desc, inArray, isNotNull, isNull, lt } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { getDb } from "@/db";
-import { bankAccounts, bankTransactions } from "@/db/schema";
+import { bankAccounts, bankTransactions, companies } from "@/db/schema";
 import { bankCategorySelectOptions, formatBankCategory, isKnownBankCategory } from "@/lib/bank/categories";
-import { updateTransactionCategory } from "@/lib/bank/queries";
-import { listBankSpendingCategoryNames } from "@/lib/bank/spending-categories";
+import { listBankSpendingCategoryNames, upsertBankSpendingCategory } from "@/lib/bank/spending-categories";
 import { learnCategories, suggestFromHistory } from "@/lib/bookkeeper/learn";
 import { formatGBP } from "@/lib/money";
 import { isDateLocked } from "@/lib/period-lock";
@@ -93,43 +92,88 @@ export type CategoriseOutcome = {
 
 /**
  * Set the categories the person accepted. Each must be one of the company's
- * categories, and the payment must still be the company's, uncategorised and
- * in an open period, so nothing someone set in the meantime is overwritten.
+ * categories, and the payment must be the company's, uncategorised and in an
+ * open period at the moment it's written: the update itself checks both, so a
+ * category someone sets meanwhile, or a lock date moved meanwhile, wins. A
+ * payment that can't be saved is reported as skipped rather than stopping the rest.
  */
 export async function applyBankCategories(
   companyId: string,
   choices: Array<{ id: string; category: string }>,
 ): Promise<CategoriseOutcome> {
   const ids = [...new Set(choices.map((c) => c.id))].slice(0, PROPOSAL_LIMIT);
-  const [rows, custom, lockedThrough] = await Promise.all([
+  const db = getDb();
+  const ofCompany = rowOfCompany(bankTransactions.bankAccountId, bankAccounts, companyId);
+  const [rows, custom] = await Promise.all([
     ids.length === 0
       ? []
-      : getDb()
+      : db
           .select({ id: bankTransactions.id, bookedAt: bankTransactions.bookedAt, category: bankTransactions.spendingCategory })
           .from(bankTransactions)
-          .where(and(inArray(bankTransactions.id, ids), rowOfCompany(bankTransactions.bankAccountId, bankAccounts, companyId))),
+          .where(and(inArray(bankTransactions.id, ids), ofCompany)),
     listBankSpendingCategoryNames(companyId),
-    getBooksLockedThrough(companyId),
   ]);
   const byId = new Map(rows.map((r) => [r.id, r]));
   const outcome: CategoriseOutcome = { changed: [], skipped: [] };
+  const allowed = new Set(ids);
   const seen = new Set<string>();
   for (const choice of choices) {
-    if (seen.has(choice.id)) continue;
+    if (seen.has(choice.id) || !allowed.has(choice.id)) continue;
     seen.add(choice.id);
     const category = canonicalCategory(choice.category, custom);
     const row = byId.get(choice.id);
     if (!row) {
       outcome.skipped.push({ id: choice.id, why: "Not one of this company's bank payments." });
-    } else if (!category) {
+      continue;
+    }
+    if (!category) {
       outcome.skipped.push({ id: choice.id, why: `"${choice.category}" isn't one of the company's categories.` });
-    } else if (row.category) {
-      outcome.skipped.push({ id: choice.id, why: `Already in ${formatBankCategory(row.category)}.` });
-    } else if (isDateLocked(row.bookedAt, lockedThrough)) {
-      outcome.skipped.push({ id: choice.id, why: "In a locked period, so it can't be changed." });
-    } else {
-      await updateTransactionCategory(companyId, row.id, category);
-      outcome.changed.push({ id: row.id, category });
+      continue;
+    }
+    try {
+      const stored = await upsertBankSpendingCategory(companyId, category);
+      const [updated] = await db
+        .update(bankTransactions)
+        // As a manual choice does: replaces any pending suggestion, and teaches future ones.
+        .set({
+          spendingCategory: stored,
+          suggestedCategory: null,
+          suggestedCategoryReason: null,
+          suggestedCategorySource: null,
+        })
+        .where(
+          and(
+            eq(bankTransactions.id, row.id),
+            ofCompany,
+            isNull(bankTransactions.spendingCategory),
+            sql`not exists (select 1 from ${companies} where ${companies.id} = ${companyId} and ${companies.booksLockedThrough} >= ${bankTransactions.bookedAt})`,
+          ),
+        )
+        .returning({ id: bankTransactions.id });
+      if (updated) {
+        outcome.changed.push({ id: row.id, category: stored ?? category });
+        continue;
+      }
+      // Nothing written: say why, from how the payment is now.
+      const [now] = await db
+        .select({ category: bankTransactions.spendingCategory })
+        .from(bankTransactions)
+        .where(and(eq(bankTransactions.id, row.id), ofCompany));
+      outcome.skipped.push({
+        id: row.id,
+        why: now?.category
+          ? `Already in ${formatBankCategory(now.category)}.`
+          : "In a locked period, so it can't be changed.",
+      });
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          level: "error",
+          msg: "assistant_categorise_failed",
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
+      outcome.skipped.push({ id: row.id, why: "Couldn't be saved just now. Try this one again." });
     }
   }
   return outcome;
