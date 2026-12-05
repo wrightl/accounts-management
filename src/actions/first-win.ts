@@ -8,6 +8,7 @@ import { writeAudit } from "@/lib/audit";
 import { requireActionPermission } from "@/lib/auth";
 import { mutate, mutateWide } from "@/lib/mutate";
 import { firstWinDestination, isFirstWinPath } from "@/lib/first-win/paths";
+import { poundsInputToPence } from "@/lib/income-tax/mtd";
 import { parseWithFieldErrors } from "@/lib/validation/field-errors";
 import { inviteUser } from "@/actions/users";
 import type { ActionResult } from "@/actions/result";
@@ -24,16 +25,17 @@ const firstInvoiceSchema = z.object({
     .union([z.literal(""), z.string().trim().email("Enter a valid email address")])
     .transform((v) => v || undefined),
   description: z.string().trim().min(1, "Say what the invoice is for").max(500, "Keep this to 500 characters"),
+  // Strictly pounds and pence ("1,200" or "1200.50"), as whole pence.
   amount: z
     .string()
     .trim()
     .transform((v, ctx) => {
-      const pounds = Number(v.replace(/[£,\s]/g, ""));
-      if (!v || !Number.isFinite(pounds) || pounds <= 0 || pounds > 10_000_000) {
+      const pence = poundsInputToPence(v);
+      if (pence === null || pence <= 0 || pence > 1_000_000_000) {
         ctx.addIssue({ code: "custom", message: "Enter an amount in pounds, like 1,200" });
         return z.NEVER;
       }
-      return Math.round(pounds * 100) / 100;
+      return pence;
     }),
 });
 
@@ -66,7 +68,7 @@ export async function createFirstInvoice(formData: FormData): Promise<FirstInvoi
       const invoice = await runDraftOnce({
         ...owner,
         tool: tool("create_draft_invoice"),
-        input: { client: data.clientName, lines: [{ description: data.description, quantity: 1, unitPrice: data.amount }] },
+        input: { client: data.clientName, lines: [{ description: data.description, quantity: 1, unitPrice: data.amount / 100 }] },
       });
       if (invoice.kind === "error") {
         const why = client.kind === "error" ? client.message : invoice.message;

@@ -138,6 +138,12 @@ describe("Get paid", () => {
     expect(await offerFirstWin(companyId)).toBe(false);
   });
 
+  it("keeps pounds and pence exact", async () => {
+    expect(await createFirstInvoice(form({ ...invoiceForm, amount: "1,234.56" }))).toMatchObject({ ok: true });
+    const [invoice] = await db.select().from(invoices).where(eq(invoices.companyId, companyId));
+    expect(invoice!.netPence).toBe(123_456);
+  });
+
   it("makes one client and one invoice when sent twice", async () => {
     await Promise.all([createFirstInvoice(form(invoiceForm)), createFirstInvoice(form(invoiceForm))]);
     await createFirstInvoice(form(invoiceForm));
@@ -163,7 +169,12 @@ describe("Get paid", () => {
         amount: "Enter an amount in pounds, like 1,200",
       },
     });
-    expect(await createFirstInvoice(form({ ...invoiceForm, amount: "0" }))).toMatchObject({ ok: false });
+    for (const amount of ["0", "1.005", "1e3", "0x10", "-5", "12.3.4"]) {
+      expect(await createFirstInvoice(form({ ...invoiceForm, amount }))).toMatchObject({
+        ok: false,
+        fieldErrors: { amount: "Enter an amount in pounds, like 1,200" },
+      });
+    }
     expect(await db.select().from(clients).where(eq(clients.companyId, companyId))).toHaveLength(0);
     expect(await audits("onboarding.first_win")).toHaveLength(0);
   });
