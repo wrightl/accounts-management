@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { and, eq, ilike, or } from "drizzle-orm";
 import { getDb } from "@/db";
-import { clients, invoices, quotes } from "@/db/schema";
+import { clients, companies, invoices, quotes } from "@/db/schema";
 import { formatBankCategory } from "@/lib/bank/categories";
 import { fuzzySimilarity } from "@/lib/bank/fuzzy";
 import { PROPOSAL_LIMIT, applyBankCategories } from "@/lib/bookkeeper/propose";
@@ -265,10 +265,11 @@ const SIMILAR_NAME = 90;
 
 /** Existing clients a new one might duplicate: the same email, or a very similar name. */
 async function similarClients(
+  db: Pick<ReturnType<typeof getDb>, "select">,
   companyId: string,
   wanted: { name: string; companyName: string | null; email: string | null },
 ): Promise<string[]> {
-  const rows = await getDb()
+  const rows = await db
     .select({ name: clients.name, companyName: clients.companyName, email: clients.email })
     .from(clients)
     .where(eq(clients.companyId, companyId));
@@ -500,25 +501,32 @@ export const DRAFT_TOOLS: readonly AssistantDraftTool[] = [
       });
       if (!parsed.ok) return failed(parsed);
 
-      if (!input.notADuplicate) {
-        const similar = await similarClients(companyId, parsed.data);
-        if (similar.length > 0) {
-          return {
-            ok: false,
-            error: `Alfa already has a client like this: ${similar.join("; ")}. Ask the person whether it's the same client. Only if it isn't, call again with notADuplicate true.`,
-          };
+      // Check and add under a lock on the company, so two calls at once
+      // can't both find no match and add the same client twice.
+      const added = await getDb().transaction(async (tx) => {
+        await tx.select({ id: companies.id }).from(companies).where(eq(companies.id, companyId)).for("update");
+        if (!input.notADuplicate) {
+          const similar = await similarClients(tx, companyId, parsed.data);
+          if (similar.length > 0) return { kind: "similar" as const, similar };
         }
+        const [row] = await tx
+          .insert(clients)
+          .values({ companyId, ...parsed.data })
+          .returning({ id: clients.id });
+        return { kind: "added" as const, id: row!.id };
+      });
+      if (added.kind === "similar") {
+        return {
+          ok: false,
+          error: `Alfa already has a client like this: ${added.similar.join("; ")}. Ask the person whether it's the same client. Only if it isn't, call again with notADuplicate true.`,
+        };
       }
-
-      const [row] = await getDb()
-        .insert(clients)
-        .values({ companyId, ...parsed.data })
-        .returning({ id: clients.id });
+      const row = { id: added.id };
       revalidatePath("/clients");
       revalidatePath("/dashboard");
       return {
         ok: true,
-        id: row!.id,
+        id: row.id,
         draft: {
           status: "Client added. You can change their details in Alfa.",
           name: parsed.data.companyName || parsed.data.name,

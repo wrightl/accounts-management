@@ -1016,6 +1016,15 @@ describe("clients and reimbursements through the assistant", () => {
     expect(other.isError).toBe(false);
   });
 
+  it("adds one client when two calls for the same new client arrive together", async () => {
+    const results = await Promise.all([
+      callTool("admin-token", "create_client", { name: "Orbit Design", email: "hi@orbit.example" }),
+      callTool("admin-token", "create_client", { name: "Orbit Design Ltd", email: "hi@orbit.example" }),
+    ]);
+    expect(results.filter((r) => !r.isError)).toHaveLength(1);
+    expect(await db.select().from(clients).where(eq(clients.email, "hi@orbit.example"))).toHaveLength(1);
+  });
+
   it("files money the person paid themselves for review, set to pay them back", async () => {
     const { isError, json } = await callTool("admin-token", "create_draft_reimbursement", {
       description: "Hotel in Leeds for the Acme workshop",
