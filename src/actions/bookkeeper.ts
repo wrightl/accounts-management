@@ -9,6 +9,8 @@ import {
   dismissCategorySuggestionsFor,
   findBookkeeperSuggestions,
 } from "@/lib/bookkeeper/review";
+import { tellAlfaFor, tellToolsFor, type TellResult } from "@/lib/bookkeeper/tell";
+import { runDraftOnce } from "@/lib/assistant/run-draft";
 import type { ActionResult } from "@/actions/result";
 
 const PATHS = ["/bookkeeper", "/transactions", "/spending"];
@@ -70,5 +72,63 @@ export async function askBookkeeper(question: string): Promise<AnswerResult> {
   return askBookkeeperFor(
     { companyId, localUserId: authz.user.localUserId ?? null, role: authz.user.role },
     question,
+  );
+}
+
+/**
+ * Tell Alfa what happened and get back what it would record. Nothing is
+ * created here: each proposal is confirmed separately. Shares the daily limit
+ * with questions.
+ */
+export async function tellAlfa(text: string): Promise<TellResult> {
+  const authz = await requireActionPermission("accounts:write");
+  if (!authz.ok) return authz;
+  const companyId = authz.user.companyId;
+  if (!companyId) return { ok: false, error: "Complete onboarding first." };
+  return tellAlfaFor(
+    { companyId, localUserId: authz.user.localUserId ?? null, role: authz.user.role },
+    text,
+  );
+}
+
+export type ConfirmTellResult =
+  | { ok: true; href: string; message: string }
+  | { ok: false; error: string };
+
+/**
+ * Create one thing Alfa proposed, once the person has checked it. The input
+ * is checked again here against the tool's own rules and the person's role,
+ * as it came back from the browser. Pressing twice makes one record.
+ */
+export async function confirmTellAlfa(proposal: {
+  tool: string;
+  input: Record<string, unknown>;
+}): Promise<ConfirmTellResult> {
+  return mutateWide(
+    "accounts:write",
+    async (ctx): Promise<ConfirmTellResult> => {
+      const tool = tellToolsFor(ctx.session.role).find((t) => t.name === proposal.tool);
+      if (!tool) return { ok: false, error: "Your role can't add this." };
+      const parsed = tool.inputSchema.safeParse(proposal.input);
+      if (!parsed.success) return { ok: false, error: "Some details didn't look right. Tell Alfa again." };
+      const run = await runDraftOnce({
+        tool,
+        input: parsed.data as Record<string, unknown>,
+        companyId: ctx.companyId,
+        localUserId: ctx.localUserId,
+        via: "tell_alfa",
+      });
+      if (run.kind === "error") return { ok: false, error: run.message };
+      if (run.kind === "already") {
+        return { ok: true, href: tool.href(run.entityId), message: "Already created a moment ago." };
+      }
+      const status = run.result.draft.status;
+      return {
+        ok: true,
+        href: tool.href(run.result.id),
+        message: typeof status === "string" ? status : "Created. Check it in Alfa before you send it.",
+      };
+    },
+    { paths: [...PATHS, "/invoices", "/quotes", "/expenses", "/clients"] },
   );
 }

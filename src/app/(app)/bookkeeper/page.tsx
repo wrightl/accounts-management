@@ -57,6 +57,7 @@ export default async function BookkeeperPage({
             remaining={Math.max(0, DAILY_QUESTION_LIMIT - asked)}
             vatRegistered={company.vatRegistered}
             initialQuestion={initialQuestion}
+            canTell={canWrite}
           />
         </section>
       ) : null}

@@ -1,16 +1,14 @@
 import "server-only";
-import { createHash } from "node:crypto";
 import { McpServer, type CallToolResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { recordScopeFor } from "@/lib/accountant/record-scope";
-import { writeAudit } from "@/lib/audit";
 import { todayIsoDate } from "@/lib/dates";
 import { can, roleLabel } from "@/lib/roles";
 import { ASSISTANT_TOOLS } from "@/lib/assistant/tools/catalog";
 import { STARTER_PROMPTS } from "@/lib/assistant/prompts";
 import { DRAFT_TOOLS } from "@/lib/assistant/tools/drafts";
 import type { AssistantDraftTool, AssistantTool } from "@/lib/assistant/tools/define";
-import { checkCompanyWritable } from "@/lib/mutate";
+import { runDraftOnce } from "@/lib/assistant/run-draft";
 import {
   DAILY_TOOL_CALL_LIMIT,
   MCP_RATE_LIMITS,
@@ -18,8 +16,6 @@ import {
   claimToolCall,
   noCompanyMessage,
   readableCompanies,
-  claimDraftRequest,
-  finishDraftRequest,
   type AssistantCompany,
   type AssistantPerson,
 } from "./access";
@@ -199,24 +195,25 @@ async function withinBurstLimit(localUserId: string, oauthClientId: string): Pro
   return allowed;
 }
 
+function burstLimitText(): string {
+  return `Too many look-ups in a short time (the limit is ${MCP_RATE_LIMITS.toolCallsPerConnection.limit} a minute). Wait a minute and try again.`;
+}
+
 function burstLimitReached(): CallToolResult {
-  return text(
-    `Too many look-ups in a short time (the limit is ${MCP_RATE_LIMITS.toolCallsPerConnection.limit} a minute). Wait a minute and try again.`,
-    true,
-  );
+  return text(burstLimitText(), true);
+}
+
+function limitText(companyName: string): string {
+  return `${companyName} has reached today's limit of ${DAILY_TOOL_CALL_LIMIT} assistant look-ups. It resets at midnight UK time; everything is still in Alfa.`;
 }
 
 function limitReached(companyName: string): CallToolResult {
-  return text(
-    `${companyName} has reached today's limit of ${DAILY_TOOL_CALL_LIMIT} assistant look-ups. It resets at midnight UK time; everything is still in Alfa.`,
-    true,
-  );
+  return text(limitText(companyName), true);
 }
 
 /**
- * Create a draft, once. Calls with the same tool, company, person and details
- * within a few minutes share one draft, whether they're retries or arrive
- * together, so an assistant can't leave duplicates behind.
+ * Create a draft, once, within this assistant's limits. See `runDraftOnce`
+ * for how repeated calls share one draft.
  */
 async function runDraftTool(
   tool: AssistantDraftTool,
@@ -230,53 +227,35 @@ async function runDraftTool(
       true,
     );
   }
-  const writable = await checkCompanyWritable(company.id);
-  if (!writable.ok) return text(writable.error, true);
-
-  const requestKey = createHash("sha256")
-    .update(JSON.stringify({ tool: tool.name, companyId: company.id, input }))
-    .digest("hex");
-  const owner = { companyId: company.id, localUserId: person.localUserId };
-  const claim = await claimDraftRequest({ ...owner, requestKey });
-  if (claim.kind === "done") {
+  const run = await runDraftOnce({
+    tool,
+    input,
+    companyId: company.id,
+    localUserId: person.localUserId,
+    via: "assistant",
+    gate: async () => {
+      if (!(await withinBurstLimit(person.localUserId, oauthClientId))) return burstLimitText();
+      if (!(await claimToolCall({ companyId: company.id, localUserId: person.localUserId, tool: tool.name, oauthClientId }))) {
+        return limitText(company.name);
+      }
+      return null;
+    },
+  });
+  if (run.kind === "error") return text(run.message, true);
+  if (run.kind === "already") {
     return text(
       JSON.stringify({
         company: company.name,
         alreadyCreated: "This was created a moment ago, so nothing new was made.",
-        openInAlfa: new URL(tool.href(claim.entityId), origin).toString(),
+        openInAlfa: new URL(tool.href(run.entityId), origin).toString(),
       }),
     );
   }
-  if (claim.kind === "in_progress") {
-    return text("This is already being created. Check Alfa in a moment rather than trying again.", true);
-  }
-
-  if (!(await withinBurstLimit(person.localUserId, oauthClientId))) {
-    await finishDraftRequest(company.id, claim.claimId, null);
-    return burstLimitReached();
-  }
-  if (!(await claimToolCall({ ...owner, tool: tool.name, oauthClientId }))) {
-    await finishDraftRequest(company.id, claim.claimId, null);
-    return limitReached(company.name);
-  }
-  // If this throws, the record may already exist, so the claim is kept and
-  // simply expires after the retry window rather than inviting a duplicate.
-  const result = await tool.execute(owner, input);
-  await finishDraftRequest(company.id, claim.claimId, result.ok ? (result.id ?? null) : null);
-  if (!result.ok) return text(`Nothing was created. ${result.error}`, true);
-  await writeAudit({
-    companyId: company.id,
-    actorUserId: person.localUserId,
-    action: tool.audit.action,
-    entityType: tool.audit.entityType,
-    entityId: result.id,
-    meta: { ...result.auditMeta, via: "assistant", requestKey },
-  });
   return text(
     JSON.stringify({
       company: company.name,
-      created: result.draft,
-      openInAlfa: new URL(tool.href(result.id), origin).toString(),
+      created: run.result.draft,
+      openInAlfa: new URL(tool.href(run.result.id), origin).toString(),
     }),
   );
 }

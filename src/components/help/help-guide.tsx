@@ -588,7 +588,19 @@ export function HelpGuide({
               <>
                 Answers plain-English questions such as &ldquo;what did we spend
                 on software in Q2?&rdquo; from your reports, and lists where
-                each figure came from. Each company can ask 40 questions a day.
+                each figure came from.
+              </>,
+              <>
+                Tell Alfa what happened, such as &ldquo;invoice Acme £1,200 for
+                March&rdquo; or &ldquo;I paid £45 for train tickets with my own
+                card&rdquo;. It shows a card for each thing it would record, and
+                nothing is made until you press Create draft. Change puts your
+                words back in the box to edit. Credit notes and director&apos;s
+                loan entries are added in Alfa itself.
+              </>,
+              <>
+                Each company gets 40 AI questions a day, shared between asking
+                and telling.
               </>,
             ]}
           />
