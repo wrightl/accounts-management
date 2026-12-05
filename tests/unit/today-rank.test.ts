@@ -117,7 +117,9 @@ describe("why an item matters now", () => {
   });
 
   it("says how a deadline stands", () => {
-    expect(whyNow(item("d", { kind: "deadline", dueInDays: -2 }), [])).toMatch(/^It's 2 days overdue/);
+    expect(whyNow(item("d", { kind: "deadline", dueInDays: -2 }), [])).toBe(
+      "It's 2 days overdue, so the sooner it's done the better.",
+    );
     expect(whyNow(item("d", { kind: "deadline", dueInDays: 0 }), [])).toBe("It's due today.");
     expect(whyNow(item("d", { kind: "deadline", dueInDays: 9 }), [])).toMatch(/^It's due in 9 days\./);
   });
@@ -125,6 +127,15 @@ describe("why an item matters now", () => {
   it("gives the money at stake for bills and pay-backs", () => {
     expect(whyNow(item("m", { kind: "milestone", amountPence: 250_000 }), [])).toMatch(/^£2,500\.00 is ready to bill/);
     expect(whyNow(item("r", { kind: "reimbursement", amountPence: 4_500 }), [])).toMatch(/paid £45\.00/);
+  });
+
+  it("never claims an item is the most pressing, as Something else shows the ones below the top", () => {
+    const kinds = ["chase", "deadline", "bank", "receipts", "milestone", "reimbursement"] as const;
+    for (const kind of kinds) {
+      for (const dueInDays of [-5, 0, 5, null]) {
+        expect(whyNow(item("x", { kind, dueInDays, amountPence: 100 }), [])).not.toMatch(/most|top priority/i);
+      }
+    }
   });
 
   it("comes with every ranked item, so the button and the list agree", () => {

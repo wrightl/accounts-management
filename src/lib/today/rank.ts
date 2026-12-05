@@ -116,7 +116,7 @@ export function whyNow(item: TodayCandidate, all: readonly TodayCandidate[]): st
       return `It's ${days(late)} late${biggest ? " and it's your biggest unpaid invoice" : ""}. A short reminder is often all it takes.`;
     }
     case "deadline":
-      if (d !== null && d < 0) return `It's ${days(-d)} overdue, so it's the most pressing thing you have.`;
+      if (d !== null && d < 0) return `It's ${days(-d)} overdue, so the sooner it's done the better.`;
       if (d === 0) return "It's due today.";
       return `It's due in ${days(d ?? 0)}. Starting now leaves time if anything turns out to be missing.`;
     case "bank":
