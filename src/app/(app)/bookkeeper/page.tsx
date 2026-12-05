@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { guardTenantPage, hasPermission } from "@/lib/auth";
 import { AskBox } from "@/components/bookkeeper/ask-box";
+import { NextStep } from "@/components/today/next-step";
+import { getTodayList } from "@/lib/today/queries";
+import { reportError } from "@/lib/errors/report";
 import {
   CategorySuggestionList,
   FindSuggestionsButton,
@@ -22,7 +25,8 @@ export default async function BookkeeperPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const { companyId } = await guardTenantPage("accounts:read");
+  const user = await guardTenantPage("accounts:read");
+  const { companyId } = user;
   const askRaw = (await searchParams).ask;
   const initialQuestion = typeof askRaw === "string" ? askRaw.slice(0, 500) : "";
   const [canWrite, canAsk] = await Promise.all([
@@ -30,12 +34,22 @@ export default async function BookkeeperPage({
     hasPermission("reports:read"),
   ]);
   const aiReady = aiGatewayConfigured();
-  const [categories, receipts, uncategorised, asked, company] = await Promise.all([
+  const [categories, receipts, uncategorised, asked, company, todayList] = await Promise.all([
     listCategorySuggestions(companyId),
     listAiReceiptMatches(companyId),
     countUncategorisedOutgoing(companyId),
     canAsk ? questionsAskedToday(companyId) : Promise.resolve(0),
     getCompanySettings(companyId),
+    // Secondary: a failure here must not break the page, but is reported.
+    getTodayList(companyId, user.localUserId ?? null, user.allows).catch((err) => {
+      void reportError({
+        source: "bookkeeper.next_step",
+        error: err,
+        companyId,
+        actorUserId: user.localUserId ?? null,
+      });
+      return null;
+    }),
   ]);
 
   return (
@@ -49,6 +63,12 @@ export default async function BookkeeperPage({
           AI isn&apos;t set up on this deployment, so questions and AI suggestions are off.
           Categories learned from your own history still work.
         </Callout>
+      ) : null}
+
+      {todayList ? (
+        <div className="mt-6 max-w-3xl">
+          <NextStep list={todayList} />
+        </div>
       ) : null}
 
       {canAsk && aiReady ? (
