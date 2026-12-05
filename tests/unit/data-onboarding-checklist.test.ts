@@ -69,7 +69,7 @@ describe("buildChecklist", () => {
     expect(details(false, false, false).href).toBe("/settings/business?from=setup#details");
   });
 
-  it("leaves a checklist finished before the business details step was added finished", () => {
+  it("leaves a checklist finished before the business details and accountant steps were added finished", () => {
     // Signed up when the form still asked for the logo, address and bank details.
     const older = { ...empty, businessDetails: null };
     expect(step({ businessDetails: null }, "business_details")).toMatchObject({
@@ -84,6 +84,7 @@ describe("buildChecklist", () => {
     );
     const list = buildChecklist(older, record({ overrides }), "sole_trader", "iso");
     expect(list).toMatchObject({ complete: true, resolvedCount: 7, total: 7, continueStepId: null });
+    expect(list.steps.find((s) => s.id === "accountant")?.state).toBe("not_applicable");
   });
 
   it("offers the accountant invite to new companies until one is invited", () => {

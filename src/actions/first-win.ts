@@ -8,6 +8,7 @@ import { writeAudit } from "@/lib/audit";
 import { requireActionPermission } from "@/lib/auth";
 import { mutate, mutateWide } from "@/lib/mutate";
 import { firstWinDestination, isFirstWinPath } from "@/lib/first-win/paths";
+import { recordBankFirstWin } from "@/lib/first-win/queries";
 import { poundsInputToPence } from "@/lib/income-tax/mtd";
 import { parseWithFieldErrors } from "@/lib/validation/field-errors";
 import { inviteUser } from "@/actions/users";
@@ -98,14 +99,9 @@ export async function finishFirstWin(path: string): Promise<ActionResult & { hre
   return mutateWide(
     "accounts:write",
     async ({ companyId, localUserId, entityType }) => {
-      await writeAudit({
-        companyId,
-        actorUserId: localUserId,
-        action: "onboarding.first_win",
-        entityType: "company",
-        entityId: companyId,
-        meta: { path },
-      });
+      if (!(await recordBankFirstWin({ companyId, localUserId, path }))) {
+        return { ok: false as const, error: "Bring in your bank first: connect it or upload a statement." };
+      }
       return { ok: true as const, id: companyId, href: firstWinDestination(path, entityType) };
     },
     { paths: PATHS },

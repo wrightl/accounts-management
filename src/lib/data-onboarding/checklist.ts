@@ -114,7 +114,12 @@ function businessDetailsStep(facts: OnboardingFacts): Auto {
   return auto("todo");
 }
 
-/** Offered to companies that signed up with the accountant invite; done once one is invited. */
+/**
+ * Done once anyone has the accountant role here. Otherwise it's only offered
+ * to companies that signed up with the new sign-up form (businessDetails is
+ * set from business_profile), so an older company's checklist doesn't gain
+ * a step or reopen.
+ */
 function accountantStep(facts: OnboardingFacts): Auto {
   if (facts.hasAccountant) return auto("done", "Your accountant is invited");
   if (!facts.businessDetails) return auto("not_applicable", "Invite them from Users any time");

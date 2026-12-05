@@ -20,7 +20,7 @@ import {
   inviteAccountant,
   skipFirstWin,
 } from "@/actions/first-win";
-import { bankPaymentCount, offerFirstWin } from "@/lib/first-win/queries";
+import { bankPaymentCount, hasAccountant, offerFirstWin } from "@/lib/first-win/queries";
 import { getDataOnboarding } from "@/lib/data-onboarding/queries";
 
 vi.mock("server-only", () => ({}));
@@ -186,8 +186,34 @@ describe("Get paid", () => {
   });
 });
 
+async function addBankPayment(forCompany: string, externalId = "t1") {
+  const [account] = await db
+    .insert(bankAccounts)
+    .values({ companyId: forCompany, name: `Current ${externalId}`, provider: "starling" })
+    .returning();
+  await db.insert(bankTransactions).values({
+    bankAccountId: account!.id,
+    externalId,
+    bookedAt: "2026-12-01",
+    amountPence: -2_500,
+  });
+}
+
 describe("the bank paths", () => {
+  it("can't be finished before the bank is in, whatever the page shows", async () => {
+    // Another company's payments don't count.
+    const other = await seedCompany(db, { name: "Other Co", slug: "other-co" });
+    await addBankPayment(other.id, "theirs");
+    expect(await finishFirstWin("take_out")).toMatchObject({
+      ok: false,
+      error: "Bring in your bank first: connect it or upload a statement.",
+    });
+    expect(await audits("onboarding.first_win")).toHaveLength(0);
+    expect(await offerFirstWin(companyId)).toBe(true);
+  });
+
   it("end on Safe to pay for a limited company and the Income Tax estimate for a sole trader", async () => {
+    await addBankPayment(companyId);
     expect(await finishFirstWin("take_out")).toMatchObject({ ok: true, href: "/safe-to-pay" });
     expect(await finishFirstWin("sort_bank")).toMatchObject({ ok: true, href: "/bookkeeper" });
     await setEntityType("sole_trader");
@@ -231,6 +257,15 @@ describe("the bank paths", () => {
 });
 
 describe("Skip and the dashboard's way back", () => {
+  it("only counts the company's own first win or skip", async () => {
+    const other = await seedCompany(db, { name: "Other Co", slug: "other-co" });
+    await db.insert(auditLog).values([
+      { companyId: other.id, action: "onboarding.first_win_skipped" },
+      { companyId: other.id, action: "onboarding.first_win" },
+    ]);
+    expect(await offerFirstWin(companyId)).toBe(true);
+  });
+
   it("offers the first step to a new company until it's skipped", async () => {
     expect(await offerFirstWin(companyId)).toBe(true);
     await expect(skipFirstWin()).rejects.toThrow("REDIRECT:/dashboard");
@@ -305,6 +340,17 @@ describe("inviting the accountant", () => {
     await db.update(users).set({ role: "accountant" }).where(eq(users.clerkUserId, "user_clerk_win"));
     expect(await inviteAccountant(form({ email: "books@accountant.example" }))).toMatchObject({ ok: false });
     expect(await db.select().from(users).where(eq(users.email, "books@accountant.example"))).toHaveLength(0);
+  });
+
+  it("doesn't count another company's accountant", async () => {
+    const other = await seedCompany(db, { name: "Other Co", slug: "other-co" });
+    const [theirs] = await db
+      .insert(users)
+      .values({ companyId: other.id, email: "theirs@accountant.example", role: "accountant" })
+      .returning();
+    await db.insert(companyMemberships).values({ userId: theirs!.id, companyId: other.id, role: "accountant" });
+    expect(await hasAccountant(companyId)).toBe(false);
+    expect(await hasAccountant(other.id)).toBe(true);
   });
 
   it("checks the email address", async () => {
