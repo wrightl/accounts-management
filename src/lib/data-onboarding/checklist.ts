@@ -22,8 +22,11 @@ export interface OnboardingFacts {
   totalShares: number | null;
   activeShareSum: number;
   financialYearEndMonth: number;
-  /** What's filled in of the details that go on invoices. */
-  businessDetails: { address: boolean; bank: boolean; logo: boolean };
+  /**
+   * What's filled in of the details that go on invoices. Null for a company
+   * that signed up before they moved out of the sign-up form, which asked for them.
+   */
+  businessDetails: { address: boolean; bank: boolean; logo: boolean } | null;
 }
 
 export interface OnboardingRecord {
@@ -96,6 +99,8 @@ function bankStep(facts: OnboardingFacts, start: string | null, fmt: DateFormat)
 
 /** Done once the address and bank details are in; the logo is optional. */
 function businessDetailsStep(facts: OnboardingFacts): Auto {
+  // Sign-up asked for these before, so the step isn't new work for older companies.
+  if (!facts.businessDetails) return auto("not_applicable", "Asked when you signed up");
   const { address, bank, logo } = facts.businessDetails;
   const missing = [!address && "address", !bank && "bank details", !logo && "logo"].filter(
     (m): m is string => Boolean(m),

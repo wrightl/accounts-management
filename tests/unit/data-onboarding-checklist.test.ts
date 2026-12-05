@@ -67,6 +67,23 @@ describe("buildChecklist", () => {
     expect(details(false, false, false).href).toBe("/settings/business?from=setup#details");
   });
 
+  it("leaves a checklist finished before the business details step was added finished", () => {
+    // Signed up when the form still asked for the logo, address and bank details.
+    const older = { ...empty, businessDetails: null };
+    expect(step({ businessDetails: null }, "business_details")).toMatchObject({
+      state: "not_applicable",
+      detail: "Asked when you signed up",
+    });
+    const overrides = Object.fromEntries(
+      ["bank", "clients", "invoices", "expenses"].map((id) => [
+        id,
+        { state: "skipped" as const, at: "2026-11-06T10:00:00.000Z", byUserId: null },
+      ]),
+    );
+    const list = buildChecklist(older, record({ overrides }), "sole_trader", "iso");
+    expect(list).toMatchObject({ complete: true, resolvedCount: 6, total: 6, continueStepId: null });
+  });
+
   it("ticks off the start date once one is chosen", () => {
     expect(step({}, "start_date", record({ recordsStartDate: null })).state).toBe("todo");
     expect(step({}, "start_date")).toMatchObject({ state: "done", detail: "2025-04-01" });

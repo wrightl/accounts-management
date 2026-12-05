@@ -88,6 +88,7 @@ export async function getOnboardingFacts(
           sortCode: companies.sortCode,
           accountNumber: companies.accountNumber,
           logoUrl: companies.logoUrl,
+          businessProfile: companies.businessProfile,
         })
         .from(companies)
         .where(eq(companies.id, companyId))
@@ -111,11 +112,14 @@ export async function getOnboardingFacts(
     totalShares: company?.totalShares ?? null,
     activeShareSum: Number(shareRow?.total ?? 0),
     financialYearEndMonth: company?.financialYearEndMonth ?? 3,
-    businessDetails: {
-      address: Boolean(company?.addressLines?.trim()),
-      bank: Boolean(company?.sortCode?.trim() && company?.accountNumber?.trim()),
-      logo: Boolean(company?.logoUrl),
-    },
+    // Only companies that signed up after these left the form have the step to do.
+    businessDetails: company?.businessProfile
+      ? {
+          address: Boolean(company.addressLines?.trim()),
+          bank: Boolean(company.sortCode?.trim() && company.accountNumber?.trim()),
+          logo: Boolean(company.logoUrl),
+        }
+      : null,
   };
 }
 
