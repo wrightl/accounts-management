@@ -6,6 +6,8 @@ import { setTestDb, type Database } from "@/db";
 import {
   assistantConnections,
   auditLog,
+  bankAccounts,
+  bankTransactions,
   clients,
   rateLimitBuckets,
   companies,
@@ -22,6 +24,7 @@ import {
 } from "@/db/schema";
 import { seedCompany } from "@/lib/test/seed-company";
 import { todayIsoDate } from "@/lib/dates";
+import { describePaymentSourceEvidence } from "@/lib/expenses/payment-source";
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({
@@ -455,7 +458,14 @@ async function connectionOf(userId: string) {
   return connection!;
 }
 
-const DRAFT_TOOL_NAMES = ["create_draft_invoice", "create_draft_quote", "create_draft_expense"];
+const DRAFT_TOOL_NAMES = [
+  "create_draft_invoice",
+  "create_draft_quote",
+  "create_draft_expense",
+  "create_draft_reimbursement",
+  "create_client",
+  "categorise_bank_payments",
+];
 
 describe("allowing drafts", () => {
   it("is off for a new connection: no draft tools, and a stray draft call is refused", async () => {
@@ -594,9 +604,7 @@ describe("draft tools", () => {
     const prompts = (await rpc("admin-token", "prompts/list")).body.result.prompts as { name: string }[];
     expect(prompts.map((p) => p.name)).toEqual(expect.arrayContaining(["draft_an_invoice", "draft_a_quote"]));
     const accountant = await toolNames("accountant-token");
-    expect(accountant).not.toContain("create_draft_invoice");
-    expect(accountant).not.toContain("create_draft_quote");
-    expect(accountant).not.toContain("create_draft_expense");
+    for (const name of [...DRAFT_TOOL_NAMES, "suggest_bank_categories"]) expect(accountant).not.toContain(name);
   });
 
   it("creates a draft invoice for the client, unsent, and audits it as the assistant's", async () => {
@@ -772,5 +780,199 @@ describe("draft tools", () => {
     expect(await db.select().from(expenses)).toHaveLength(0);
     // Reading still works.
     expect((await callTool("admin-token", "search_invoices")).isError).toBe(false);
+  });
+});
+
+describe("bank categories through the assistant", () => {
+  let accountA: string;
+  async function payment(
+    counterparty: string,
+    bookedAt: string,
+    amountPence: number,
+    extra: Partial<typeof bankTransactions.$inferInsert> = {},
+    account = accountA,
+  ) {
+    const [row] = await db
+      .insert(bankTransactions)
+      .values({ bankAccountId: account, externalId: `${counterparty}-${Math.random()}`, bookedAt, amountPence, counterparty, ...extra })
+      .returning();
+    return row!.id;
+  }
+
+  beforeEach(async () => {
+    await toolNames("admin-token");
+    await db.update(assistantConnections).set({ allowDrafts: true });
+    const [account] = await db
+      .insert(bankAccounts)
+      .values({ companyId: companyA, name: "Current", provider: "starling" })
+      .returning();
+    accountA = account!.id;
+    await db.update(companies).set({ booksLockedThrough: "2026-03-31" }).where(eq(companies.id, companyA));
+  });
+
+  it("suggests from earlier choices and the bookkeeper, leaving out locked periods, money in and other companies", async () => {
+    await payment("Adobe Creative", "2026-05-01", -2000, { spendingCategory: "SOFTWARE_AND_SUBSCRIPTIONS" });
+    const adobe = await payment("Adobe Creative", "2026-06-01", -2000);
+    const train = await payment("Trainline", "2026-06-02", -4200, {
+      suggestedCategory: "TRAVEL",
+      suggestedCategoryReason: "Trainline sells train tickets.",
+    });
+    const unknown = await payment("Mystery Shop", "2026-06-03", -999);
+    await payment("Old Payee", "2026-02-01", -500); // Locked.
+    await payment("Acme Ltd", "2026-06-04", 50_000); // Money in.
+    const [accountB] = await db
+      .insert(bankAccounts)
+      .values({ companyId: companyB, name: "Beta", provider: "starling" })
+      .returning();
+    await payment("Beta's payee", "2026-06-05", -100, {}, accountB!.id);
+
+    const { isError, json } = await callTool("admin-token", "suggest_bank_categories", {});
+    expect(isError).toBe(false);
+    const { result } = json;
+    expect(result.uncategorised).toBe(3);
+    expect(result.lockedPeriod).toContain("1 more");
+    expect(result.payments).toEqual([
+      expect.objectContaining({ id: unknown, amount: "£9.99", suggestion: null }),
+      expect.objectContaining({
+        id: train,
+        suggestion: { category: "TRAVEL", label: "Travel", reason: "Trainline sells train tickets." },
+      }),
+      expect.objectContaining({
+        id: adobe,
+        suggestion: expect.objectContaining({ category: "SOFTWARE_AND_SUBSCRIPTIONS" }),
+      }),
+    ]);
+    expect(result.categories).toContainEqual({ value: "TRAVEL", label: "Travel" });
+    // It only read.
+    const [row] = await db.select().from(bankTransactions).where(eq(bankTransactions.id, adobe));
+    expect(row!.spendingCategory).toBeNull();
+  });
+
+  it("sets only the categories accepted, skipping what it mustn't change, and audits them", async () => {
+    const train = await payment("Trainline", "2026-06-02", -4200);
+    const adobe = await payment("Adobe", "2026-06-03", -2000);
+    const done = await payment("Shop", "2026-06-04", -100, { spendingCategory: "OTHER" });
+    const locked = await payment("Old Payee", "2026-02-01", -500);
+    const [accountB] = await db
+      .insert(bankAccounts)
+      .values({ companyId: companyB, name: "Beta", provider: "starling" })
+      .returning();
+    const theirs = await payment("Beta's payee", "2026-06-05", -100, {}, accountB!.id);
+    const untouched = await payment("Not chosen", "2026-06-06", -100);
+
+    const { isError, json } = await callTool("admin-token", "categorise_bank_payments", {
+      payments: [
+        { id: train, category: "TRAVEL" },
+        { id: adobe, category: "Software and subscriptions" },
+        { id: done, category: "TRAVEL" },
+        { id: locked, category: "TRAVEL" },
+        { id: theirs, category: "TRAVEL" },
+        { id: untouched, category: "Not a real category" },
+      ],
+    });
+    expect(isError).toBe(false);
+    expect(json.created.changed).toEqual([
+      { id: train, category: "Travel" },
+      { id: adobe, category: "Software and subscriptions" },
+    ]);
+    expect(json.created.notChanged.map((n: { id: string }) => n.id)).toEqual([done, locked, theirs, untouched]);
+    expect(json.openInAlfa).toBe("http://localhost/transactions");
+
+    const rows = new Map(
+      (await db.select().from(bankTransactions)).map((r) => [r.id, r.spendingCategory]),
+    );
+    expect(rows.get(train)).toBe("TRAVEL");
+    expect(rows.get(adobe)).toBe("SOFTWARE_AND_SUBSCRIPTIONS");
+    expect(rows.get(done)).toBe("OTHER");
+    expect(rows.get(locked)).toBeNull();
+    expect(rows.get(theirs)).toBeNull();
+    expect(rows.get(untouched)).toBeNull();
+
+    const [audit] = await db
+      .select()
+      .from(auditLog)
+      .where(and(eq(auditLog.companyId, companyA), eq(auditLog.action, "ai.accept_categories")));
+    expect(audit).toMatchObject({ actorUserId: adminId, meta: { via: "assistant", count: 2, ids: [train, adobe] } });
+  });
+
+  it("changes nothing, and says why, when none of them can be changed", async () => {
+    const locked = await payment("Old Payee", "2026-02-01", -500);
+    const { isError, text } = await callTool("admin-token", "categorise_bank_payments", {
+      payments: [{ id: locked, category: "TRAVEL" }],
+    });
+    expect(isError).toBe(true);
+    expect(text).toContain("locked period");
+    expect(await db.select().from(auditLog).where(eq(auditLog.action, "ai.accept_categories"))).toHaveLength(0);
+  });
+});
+
+describe("clients and reimbursements through the assistant", () => {
+  beforeEach(async () => {
+    await toolNames("admin-token");
+    await db.update(assistantConnections).set({ allowDrafts: true });
+  });
+
+  it("adds a client, and audits it as the assistant's", async () => {
+    const { isError, json } = await callTool("admin-token", "create_client", {
+      name: "Jane Smith",
+      companyName: "Smith Studio Ltd",
+      email: "jane@smith.example",
+    });
+    expect(isError).toBe(false);
+    expect(json.created).toMatchObject({ name: "Smith Studio Ltd", contact: "Jane Smith", currency: "GBP" });
+    const [client] = await db.select().from(clients).where(eq(clients.companyName, "Smith Studio Ltd"));
+    expect(client).toMatchObject({ companyId: companyA, name: "Jane Smith", email: "jane@smith.example", defaultCurrency: null });
+    expect(json.openInAlfa).toBe(`http://localhost/clients/${client!.id}`);
+    const [audit] = await db
+      .select()
+      .from(auditLog)
+      .where(and(eq(auditLog.companyId, companyA), eq(auditLog.action, "client.create")));
+    expect(audit).toMatchObject({ entityId: client!.id, meta: { via: "assistant" } });
+
+    // An invoice can now be made for them by their business name.
+    const invoice = await callTool("admin-token", "create_draft_invoice", {
+      client: "Smith Studio",
+      lines: [{ description: "Work", unitPrice: 100, vatRate: 0 }],
+    });
+    expect(invoice.json.created).toMatchObject({ client: "Smith Studio Ltd", total: "£100.00" });
+  });
+
+  it("asks before adding a client that looks like one already there", async () => {
+    await db.insert(clients).values({ companyId: companyA, name: "Acme Trading", email: "accounts@acme.example" });
+    await db.insert(clients).values({ companyId: companyB, name: "Zebra Partners" });
+    for (const args of [{ name: "Acme Trading Ltd" }, { name: "Bob", email: "ACCOUNTS@acme.example" }]) {
+      const { isError, text } = await callTool("admin-token", "create_client", args);
+      expect(isError).toBe(true);
+      expect(text).toContain("Alfa already has a client like this: Acme Trading");
+    }
+    expect(await db.select().from(clients).where(eq(clients.companyId, companyA))).toHaveLength(3); // 2 seeded.
+
+    const confirmed = await callTool("admin-token", "create_client", { name: "Acme Trading Ltd", notADuplicate: true });
+    expect(confirmed.isError).toBe(false);
+    // Another company's client is never a match, nor is it revealed.
+    const other = await callTool("admin-token", "create_client", { name: "Zebra Partners" });
+    expect(other.isError).toBe(false);
+  });
+
+  it("files money the person paid themselves for review, set to pay them back", async () => {
+    const { isError, json } = await callTool("admin-token", "create_draft_reimbursement", {
+      description: "Hotel in Leeds for the Acme workshop",
+      amount: 129,
+      category: "Travel",
+    });
+    expect(isError).toBe(false);
+    expect(json.created.status).toContain("the company owes it to you");
+
+    const [expense] = await db.select().from(expenses).where(eq(expenses.companyId, companyA));
+    expect(expense).toMatchObject({
+      status: "pending",
+      amountPence: 12_900,
+      submittedByUserId: adminId,
+      statedPaymentSource: "personal",
+      statedPaymentSourceVia: "assistant",
+    });
+    expect(
+      describePaymentSourceEvidence({ kind: "stated", source: "personal", via: "assistant" }),
+    ).toBe("They told the AI assistant they paid personally");
   });
 });

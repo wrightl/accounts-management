@@ -596,8 +596,10 @@ export function HelpGuide({
             Prefer your own AI? Connect Claude, ChatGPT or another assistant in{" "}
             <HelpLink href="/settings/ai-assistant">Settings, AI assistant</HelpLink>{" "}
             and ask it about your books in your own words. It can read, and
-            make draft invoices, quotes and expenses for you to check, but never sends,
-            pays or approves anything. An admin chooses whether it&apos;s on.
+            make draft invoices, quotes and expenses for you to check, claim back
+            something you paid for yourself, add a client, and categorise bank payments
+            once you&apos;ve said yes to each. It never sends, pays or approves anything.
+            An admin chooses whether it&apos;s on.
           </p>
         </section>
 

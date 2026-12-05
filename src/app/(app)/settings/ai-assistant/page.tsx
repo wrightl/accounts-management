@@ -92,8 +92,9 @@ export default async function AiAssistantSettingsPage() {
             <p className="text-sm text-foreground/90">
               Your assistant can <strong>read</strong> your books, and make{" "}
               <strong>drafts</strong> for you to check, if you allow it below: a draft invoice or
-              quote, or an expense waiting for review. It can&apos;t send, pay, approve or delete
-              anything. It sees what you can see
+              quote, an expense waiting for review, a new client, or categories on bank payments
+              you&apos;ve said yes to. It can&apos;t send, pay, approve or delete anything. It sees
+              what you can see
               here, and nothing more:
             </p>
           ) : (

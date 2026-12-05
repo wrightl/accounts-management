@@ -82,8 +82,9 @@ export function AssistantConnections({
                   <span>
                     Let it make drafts
                     <span className="block text-xs text-muted">
-                      Draft invoices and quotes, and expenses waiting for review. You check and
-                      send them in Alfa.
+                      Draft invoices and quotes, expenses waiting for review, new clients, and
+                      categories on bank payments once you say yes. You check and send drafts in
+                      Alfa.
                     </span>
                   </span>
                 </label>

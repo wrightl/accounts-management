@@ -992,7 +992,7 @@ export const expenses = pgTable(
      * reviewer, who still picks the status when approving.
      */
     statedPaymentSource: expensePaymentSourceEnum("stated_payment_source"),
-    /** "email" (said in the claim) or "reply" (answered our question). */
+    /** "email" (said in the claim), "reply" (answered our question) or "assistant" (told the AI assistant). */
     statedPaymentSourceVia: text("stated_payment_source_via"),
     /** Last four digits of the card shown on the receipt, when it shows one. */
     receiptCardLast4: text("receipt_card_last4"),
@@ -1044,7 +1044,7 @@ export const expenses = pgTable(
     check("expenses_ref_number_assigned", sql`${t.refNumber} > 0`),
     check(
       "expenses_stated_payment_source_via_known",
-      sql`${t.statedPaymentSourceVia} is null or ${t.statedPaymentSourceVia} in ('email', 'reply')`,
+      sql`${t.statedPaymentSourceVia} is null or ${t.statedPaymentSourceVia} in ('email', 'reply', 'assistant')`,
     ),
   ],
 );

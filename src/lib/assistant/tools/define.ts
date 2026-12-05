@@ -61,15 +61,19 @@ export type AssistantDraftTool<Input = unknown> = {
   permission: Permission;
   /** The audit entry for what it creates, as the app writes for the same thing. */
   audit: { action: string; entityType: string };
-  /** The Alfa screen to review what it created. */
-  href: (id: string) => string;
+  /** The Alfa screen to review what it created; `id` is missing when it changed several things. */
+  href: (id?: string) => string;
   inputSchema: z.ZodType<Input>;
   execute: (ctx: DraftToolContext, input: Input) => Promise<DraftResult>;
 };
 
-/** A created draft and what to tell the person about it; or why it wasn't created. */
+/**
+ * A created draft and what to tell the person about it; or why it wasn't
+ * created. `id` is the record made, left out when the tool changed several
+ * existing ones; `auditMeta` adds what the audit entry should record.
+ */
 export type DraftResult =
-  | { ok: true; id: string; draft: Record<string, unknown> }
+  | { ok: true; id?: string; draft: Record<string, unknown>; auditMeta?: Record<string, unknown> }
   | { ok: false; error: string };
 
 export function defineDraftTool<Input>(definition: AssistantDraftTool<Input>): AssistantDraftTool {

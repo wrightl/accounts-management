@@ -8,8 +8,11 @@
 export const PAYMENT_SOURCES = ["personal", "company"] as const;
 export type PaymentSource = (typeof PAYMENT_SOURCES)[number];
 
-/** Where a stated payment source came from: the claim email or a reply to our question. */
-export const PAYMENT_SOURCE_VIA = ["email", "reply"] as const;
+/**
+ * Where a stated payment source came from: the claim email, a reply to our
+ * question, or what the person told the AI assistant.
+ */
+export const PAYMENT_SOURCE_VIA = ["email", "reply", "assistant"] as const;
 export type PaymentSourceVia = (typeof PAYMENT_SOURCE_VIA)[number];
 
 export type PaymentSourceEvidence =
@@ -29,7 +32,7 @@ export function isPaymentSource(value: unknown): value is PaymentSource {
 }
 
 export function isPaymentSourceVia(value: unknown): value is PaymentSourceVia {
-  return value === "email" || value === "reply";
+  return (PAYMENT_SOURCE_VIA as readonly unknown[]).includes(value);
 }
 
 /** The approval status a payment source stands for. */
@@ -218,13 +221,21 @@ export function resolvePaymentSource(
   };
 }
 
+function statedBy(via: PaymentSourceVia): string {
+  return via === "assistant" ? "They told the AI assistant" : "The sender says";
+}
+
+function statedHow(via: PaymentSourceVia): string {
+  return via === "reply" ? " (in reply to our question)" : "";
+}
+
 /** One line for the reviewer on a piece of evidence. */
 export function describePaymentSourceEvidence(e: PaymentSourceEvidence): string {
   switch (e.kind) {
     case "stated":
       return e.source === "personal"
-        ? `The sender says they paid personally${e.via === "reply" ? " (in reply to our question)" : ""}`
-        : `The sender says it was paid with a company card or account${e.via === "reply" ? " (in reply to our question)" : ""}`;
+        ? `${statedBy(e.via)} they paid personally${statedHow(e.via)}`
+        : `${statedBy(e.via)} it was paid with a company card or account${statedHow(e.via)}`;
     case "bank_match":
       return `Matches a company bank payment on ${e.bookedAt}${e.confirmed ? "" : " (suggested match)"}`;
     case "card":
