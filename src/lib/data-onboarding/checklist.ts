@@ -27,6 +27,8 @@ export interface OnboardingFacts {
    * that signed up before they moved out of the sign-up form, which asked for them.
    */
   businessDetails: { address: boolean; bank: boolean; logo: boolean } | null;
+  /** Whether anyone has the accountant role here, an invite not yet accepted included. */
+  hasAccountant: boolean;
 }
 
 export interface OnboardingRecord {
@@ -112,6 +114,13 @@ function businessDetailsStep(facts: OnboardingFacts): Auto {
   return auto("todo");
 }
 
+/** Offered to companies that signed up with the accountant invite; done once one is invited. */
+function accountantStep(facts: OnboardingFacts): Auto {
+  if (facts.hasAccountant) return auto("done", "Your accountant is invited");
+  if (!facts.businessDetails) return auto("not_applicable", "Invite them from Users any time");
+  return auto("todo");
+}
+
 function invoicesStep(facts: OnboardingFacts): Auto {
   const draft = facts.draftInvoiceBatchId
     ? { label: "Review the import in progress", href: `/invoices/import/${facts.draftInvoiceBatchId}?from=setup` }
@@ -155,6 +164,8 @@ function autoState(id: StepId, facts: OnboardingFacts, start: string | null, fmt
       return facts.clientCount > 0 ? auto("done", plural(facts.clientCount, "client")) : auto("todo");
     case "business_details":
       return businessDetailsStep(facts);
+    case "accountant":
+      return accountantStep(facts);
     case "invoices":
       return invoicesStep(facts);
     case "expenses":

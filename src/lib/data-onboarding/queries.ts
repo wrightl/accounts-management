@@ -7,6 +7,7 @@ import {
   bankTransactions,
   clients,
   companies,
+  companyMemberships,
   dataOnboarding,
   expenses,
   invoiceImportBatches,
@@ -38,7 +39,7 @@ export async function getOnboardingFacts(
   const fromStart = (column: AnyPgColumn) =>
     recordsStartDate ? gte(column, recordsStartDate) : undefined;
 
-  const [banks, [clientRow], [invoiceRow], [beforeRow], batches, [expenseRow], [company], [shareRow]] =
+  const [banks, [clientRow], [invoiceRow], [beforeRow], batches, [expenseRow], [company], [shareRow], [accountantRow]] =
     await Promise.all([
       db
         .select({ name: bankAccounts.name, firstBookedAt: min(bankTransactions.bookedAt) })
@@ -97,6 +98,10 @@ export async function getOnboardingFacts(
         .select({ total: sum(shareholders.shareCount) })
         .from(shareholders)
         .where(and(eq(shareholders.companyId, companyId), isNull(shareholders.archivedAt))),
+      db
+        .select({ n: count() })
+        .from(companyMemberships)
+        .where(and(eq(companyMemberships.companyId, companyId), eq(companyMemberships.role, "accountant"))),
     ]);
 
   return {
@@ -120,6 +125,7 @@ export async function getOnboardingFacts(
           logo: Boolean(company.logoUrl),
         }
       : null,
+    hasAccountant: (accountantRow?.n ?? 0) > 0,
   };
 }
 

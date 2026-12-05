@@ -6,6 +6,7 @@ export const STEP_IDS = [
   "bank",
   "clients",
   "business_details",
+  "accountant",
   "invoices",
   "expenses",
   "opening_balances",
@@ -60,6 +61,14 @@ export const STEPS: readonly StepDef[] = [
     tip: "Your sort code and account number are in your bank's app or on a statement. The logo is optional.",
     href: "/settings/business?from=setup#details",
     permission: "settings:manage",
+  },
+  {
+    id: "accountant",
+    title: "Invite your accountant",
+    why: "They see your books as you go, so questions get answered early and the year end is quicker.",
+    tip: "Just their email. They get the accountant role, and you're told when they accept.",
+    href: "/users/new?role=accountant&from=setup",
+    permission: "users:manage",
   },
   {
     id: "invoices",

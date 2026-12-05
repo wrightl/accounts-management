@@ -169,8 +169,10 @@ export function HelpGuide({
         <section aria-labelledby="first-hour">
           <SectionHeading id="first-hour">First hour</SectionHeading>
           <p className="mt-3 text-sm text-muted">
-            Do these once when you set up the company. Then you can get on with
-            selling and spending.
+            Straight after sign-up, Alfa asks what would help most: getting
+            paid, knowing what you can take out, or sorting out your bank. Pick
+            one, or skip it; the Overview links back to it for your first month.
+            Then do these once when you set up the company.
           </p>
           <Card className="mt-4 space-y-1">
             <StepList

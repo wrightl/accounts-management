@@ -38,8 +38,11 @@ export function UserForm({
   isSelf,
   sharedWithOtherCompanies = false,
   pendingReimbursementCount = 0,
+  defaultRole,
 }: {
   mode: "invite" | "edit";
+  /** The role an invite starts on, such as accountant from the getting-started checklist. */
+  defaultRole?: TenantRole;
   user?: EditUser;
   isSelf?: boolean;
   /** They also belong to another company, so only their role is this company's to change. */
@@ -143,7 +146,7 @@ export function UserForm({
         <Select
           id="role"
           name="role"
-          defaultValue={user?.role ?? ""}
+          defaultValue={user?.role ?? defaultRole ?? ""}
           placeholder="Select a role"
           disabled={pending || isSelf}
           aria-invalid={Boolean(fieldErrors.role)}

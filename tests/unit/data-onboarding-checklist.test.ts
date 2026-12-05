@@ -22,6 +22,7 @@ const empty: OnboardingFacts = {
   activeShareSum: 0,
   financialYearEndMonth: 3,
   businessDetails: { address: false, bank: false, logo: false },
+  hasAccountant: false,
 };
 
 const record = (over: Partial<OnboardingRecord> = {}): OnboardingRecord => ({
@@ -44,10 +45,11 @@ describe("buildChecklist", () => {
       "bank",
       "clients",
       "business_details",
+      "accountant",
       "invoices",
       "expenses",
     ]);
-    expect(list.total).toBe(6);
+    expect(list.total).toBe(7);
   });
 
   it("ticks off the business details once the address and bank details are in", () => {
@@ -81,7 +83,17 @@ describe("buildChecklist", () => {
       ]),
     );
     const list = buildChecklist(older, record({ overrides }), "sole_trader", "iso");
-    expect(list).toMatchObject({ complete: true, resolvedCount: 6, total: 6, continueStepId: null });
+    expect(list).toMatchObject({ complete: true, resolvedCount: 7, total: 7, continueStepId: null });
+  });
+
+  it("offers the accountant invite to new companies until one is invited", () => {
+    expect(step({}, "accountant")).toMatchObject({ state: "todo", href: "/users/new?role=accountant&from=setup" });
+    expect(step({ hasAccountant: true }, "accountant")).toMatchObject({
+      state: "done",
+      detail: "Your accountant is invited",
+    });
+    expect(step({ businessDetails: null }, "accountant").state).toBe("not_applicable");
+    expect(step({ businessDetails: null, hasAccountant: true }, "accountant").state).toBe("done");
   });
 
   it("ticks off the start date once one is chosen", () => {
@@ -208,13 +220,13 @@ describe("buildChecklist", () => {
 
     it("complete the checklist when every step is resolved", () => {
       const overrides = Object.fromEntries(
-        ["bank", "clients", "business_details", "invoices", "expenses"].map((id) => [
+        ["bank", "clients", "business_details", "accountant", "invoices", "expenses"].map((id) => [
           id,
           { state: "skipped" as const, ...by },
         ]),
       );
       const list = buildChecklist(empty, record({ overrides }), "sole_trader", "iso");
-      expect(list).toMatchObject({ complete: true, resolvedCount: 6, continueStepId: null });
+      expect(list).toMatchObject({ complete: true, resolvedCount: 7, continueStepId: null });
     });
   });
 
