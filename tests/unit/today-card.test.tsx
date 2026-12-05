@@ -17,6 +17,7 @@ const toast = vi.hoisted(() => vi.fn());
 vi.mock("@/components/ui/toast-store", () => ({ toast }));
 
 const { TodayCard } = await import("@/components/today/today-card");
+const { NextStep } = await import("@/components/today/next-step");
 
 afterEach(() => {
   cleanup();
@@ -34,6 +35,7 @@ function item(key: string, title: string, over: Partial<TodayItem> = {}): TodayI
     amountPence: 0,
     minutes: 5,
     score: 1,
+    why: `Why ${key}`,
     ...over,
   };
 }
@@ -123,5 +125,45 @@ describe("the Today card", () => {
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Unknown deadline"));
     expect(markDeadlineDone).toHaveBeenCalledWith("confirmation_statement", "2027-01-31");
     expect(router.refresh).not.toHaveBeenCalled();
+  });
+});
+
+describe("What should I do next?", () => {
+  const list = {
+    items: [
+      item("chase:1", "Chase Acme for £1,200.00", { why: "It's 12 days late.", quick: { type: "remind" as const, invoiceId: "inv-1" } }),
+      item("bank", "Match 4 bank transactions", { why: "Your figures are only right once the bank is matched." }),
+    ],
+    nextDeadline: null,
+  };
+
+  it("shows the top of the Today list with why, then the next on Something else", () => {
+    render(<NextStep list={list} />);
+    fireEvent.click(screen.getByRole("button", { name: "What should I do next?" }));
+    const panel = screen.getByRole("region", { name: "What to do next" });
+    expect(within(panel).getByText("Chase Acme for £1,200.00")).toBeTruthy();
+    expect(within(panel).getByText("It's 12 days late.")).toBeTruthy();
+    expect(within(panel).getByRole("button", { name: "Send reminder: Chase Acme for £1,200.00" })).toBeTruthy();
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Something else" }));
+    expect(within(panel).getByText("Match 4 bank transactions")).toBeTruthy();
+    expect(within(panel).getByRole("link", { name: "Do bank" }).getAttribute("href")).toBe("/x/bank");
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Something else" }));
+    expect(within(panel).getByText("Chase Acme for £1,200.00")).toBeTruthy();
+  });
+
+  it("says when there's nothing to do", () => {
+    render(<NextStep list={{ items: [], nextDeadline: null }} />);
+    fireEvent.click(screen.getByRole("button", { name: "What should I do next?" }));
+    expect(screen.getByRole("region", { name: "What to do next" }).textContent).toContain("You're up to date.");
+  });
+
+  it("is on the Today card only when there's something to do", () => {
+    render(<TodayCard list={list} />);
+    expect(screen.getByRole("button", { name: "What should I do next?" })).toBeTruthy();
+    cleanup();
+    render(<TodayCard list={{ items: [], nextDeadline: null }} />);
+    expect(screen.queryByRole("button", { name: "What should I do next?" })).toBeNull();
   });
 });

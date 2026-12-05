@@ -890,6 +890,14 @@ export function HelpGuide({
             takes its place.
           </p>
           <p className="mt-4 text-sm text-foreground/90">
+            <strong>What should I do next?</strong> On the Today list and the AI
+            bookkeeper page, this button shows the single most useful thing to do,
+            with one sentence on why, such as how late an invoice is or how soon a
+            deadline is due. <strong>Something else</strong> shows the next one. It
+            uses the same order as the Today list, not AI, so it&apos;s instant and
+            doesn&apos;t use your daily AI questions.
+          </p>
+          <p className="mt-4 text-sm text-foreground/90">
             <strong>Where did this number come from?</strong> Choose the{" "}
             <strong>?</strong> beside a figure on the Overview, Safe to pay
             yourself, the cash forecast, Reports or VAT returns. It says what the figure means in one sentence, shows the

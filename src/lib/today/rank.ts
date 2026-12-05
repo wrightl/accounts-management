@@ -2,6 +2,7 @@
  * The Today list: at most three things to do now, the most important first.
  * Pure, so the ranking can be tested without a database.
  */
+import { formatGBP } from "@/lib/money";
 
 /** No more than this many items, however much is waiting. */
 export const TODAY_LIMIT = 3;
@@ -43,7 +44,11 @@ export type TodayCandidate = {
   quick?: TodayQuickAction;
 };
 
-export type TodayItem = TodayCandidate & { score: number };
+export type TodayItem = TodayCandidate & {
+  score: number;
+  /** One plain sentence on why it matters now, from the same things the score weighs. */
+  why: string;
+};
 
 /** Late beats due soon, and the longer late the higher, up to a month. */
 function urgency(dueInDays: number | null): number {
@@ -78,7 +83,7 @@ export function rankToday(
 ): TodayItem[] {
   return candidates
     .filter((c) => !snoozed.has(c.key))
-    .map((c) => ({ ...c, score: scoreCandidate(c) }))
+    .map((c) => ({ ...c, score: scoreCandidate(c), why: whyNow(c, candidates) }))
     .sort(
       (a, b) =>
         b.score - a.score ||
@@ -90,3 +95,37 @@ export function rankToday(
 
 /** What `Not now` keys look like, so a request can't store anything else. */
 export const TODAY_KEY_PATTERN = /^[a-z_]+(:[A-Za-z0-9_-]{1,80}){0,2}$/;
+
+function days(n: number): string {
+  return `${n} ${n === 1 ? "day" : "days"}`;
+}
+
+/**
+ * Why this item matters now, in one sentence, from what its score weighs: how
+ * late or soon, the money at stake and the size of the pile. `all` is every
+ * candidate, so an invoice can be called the biggest unpaid one.
+ */
+export function whyNow(item: TodayCandidate, all: readonly TodayCandidate[]): string {
+  const d = item.dueInDays;
+  switch (item.kind) {
+    case "chase": {
+      const late = Math.max(0, -(d ?? 0));
+      const chases = all.filter((c) => c.kind === "chase");
+      const biggest =
+        chases.length > 1 && chases.every((c) => c.key === item.key || c.amountPence < item.amountPence);
+      return `It's ${days(late)} late${biggest ? " and it's your biggest unpaid invoice" : ""}. A short reminder is often all it takes.`;
+    }
+    case "deadline":
+      if (d !== null && d < 0) return `It's ${days(-d)} overdue, so it's the most pressing thing you have.`;
+      if (d === 0) return "It's due today.";
+      return `It's due in ${days(d ?? 0)}. Starting now leaves time if anything turns out to be missing.`;
+    case "bank":
+      return `Your figures are only right once the bank is matched. It takes about ${item.minutes} minutes.`;
+    case "receipts":
+      return "They don't count as costs until you review them, so your profit and tax look higher than they are.";
+    case "milestone":
+      return `${formatGBP(item.amountPence)} is ready to bill, and you can't be paid until it's invoiced.`;
+    case "reimbursement":
+      return `They paid ${formatGBP(item.amountPence)} with their own money, so it's fair to pay them back soon.`;
+  }
+}
