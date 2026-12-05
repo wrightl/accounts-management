@@ -125,6 +125,7 @@ describe("completeOnboarding", () => {
     form.set("legalName", "Nia's Ltd");
     form.set("companyNumber", "12345678");
     form.set("financialYearEndMonth", "3");
+    form.set("vatRegistered", "no");
     const result = await completeOnboarding(form);
     expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/agree to the terms/i) });
   });
