@@ -6,7 +6,7 @@ import { getTodayList, snoozeTodayItem } from "@/lib/today/queries";
 import { TODAY_KEY_PATTERN } from "@/lib/today/rank";
 import { ensureLocalUser } from "@/lib/users";
 
-/** The Today list, as on the web Overview. */
+/** The Today list, as on the web Overview. The first item answers "What should I do next?". */
 export async function GET() {
   try {
     const authz = await requireMobileAuth("accounts:read");
@@ -22,6 +22,8 @@ export async function GET() {
           kind: item.kind,
           title: item.title,
           detail: item.detail ?? null,
+          // One sentence on why it matters now, for "What should I do next?".
+          why: item.why,
           actionLabel: item.actionLabel,
           // The web page where it's done, for screens the app doesn't have yet.
           href: item.href,

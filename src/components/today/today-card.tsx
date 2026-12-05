@@ -5,6 +5,7 @@ import { Card, CardTitle } from "@/components/ui/card";
 import type { TodayList } from "@/lib/today/queries";
 import { NotNowButton } from "@/components/today/not-now-button";
 import { QuickActionButton } from "@/components/today/quick-action-button";
+import { NextStep } from "@/components/today/next-step";
 
 /**
  * At most three things to do now, the most important first. Each has a
@@ -14,7 +15,10 @@ import { QuickActionButton } from "@/components/today/quick-action-button";
 export function TodayCard({ list, className }: { list: TodayList; className?: string }) {
   return (
     <Card className={className}>
-      <CardTitle>Today</CardTitle>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <CardTitle>Today</CardTitle>
+        {list.items.length > 0 ? <NextStep list={list} /> : null}
+      </div>
       {list.items.length === 0 ? (
         <p className="mt-2 text-sm">
           You&apos;re up to date.

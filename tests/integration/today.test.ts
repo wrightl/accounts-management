@@ -197,9 +197,14 @@ describe("Not now from the Overview and the app", () => {
 
   it("serves the list and Not now to the mobile app", async () => {
     const res = await mobileToday();
-    const body = (await res.json()) as { success: boolean; data: { items: { key: string; title: string }[] } };
+    const body = (await res.json()) as {
+      success: boolean;
+      data: { items: { key: string; title: string; why: string }[] };
+    };
     expect(body.success).toBe(true);
     expect(body.data.items[0]!.key).toBe(`chase:${invoiceId}`);
+    // "What should I do next?" on the phone: the first item, with why.
+    expect(body.data.items[0]!.why).toMatch(/late/);
 
     const post = (key: unknown) =>
       mobileSnooze(

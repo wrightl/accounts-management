@@ -4,6 +4,7 @@ import {
   TODAY_LIMIT,
   rankToday,
   scoreCandidate,
+  whyNow,
   type TodayCandidate,
 } from "@/lib/today/rank";
 
@@ -100,5 +101,69 @@ describe("the Today ranking", () => {
     for (const bad of ["", "Bank", "chase:", "a:b:c:d", "x".repeat(20) + ":" + "y".repeat(81), "drop table"]) {
       expect(TODAY_KEY_PATTERN.test(bad), bad).toBe(false);
     }
+  });
+});
+
+describe("why an item matters now", () => {
+  it("calls an overdue invoice the biggest only when it is", () => {
+    const big = item("chase:a", { kind: "chase", dueInDays: -12, amountPence: 120_000 });
+    const small = item("chase:b", { kind: "chase", dueInDays: -1, amountPence: 5_000 });
+    expect(whyNow(big, [big, small])).toBe(
+      "It's 12 days late and it's the biggest overdue invoice still to chase. A short reminder is often all it takes.",
+    );
+    expect(whyNow(small, [big, small])).toBe("It's 1 day late. A short reminder is often all it takes.");
+    // With only one, "biggest" says nothing.
+    expect(whyNow(big, [big])).not.toContain("biggest");
+  });
+
+  it("compares only with overdue invoices still showing", () => {
+    const big = item("chase:big", { kind: "chase", dueInDays: -3, amountPence: 900_000 });
+    const mid = item("chase:mid", { kind: "chase", dueInDays: -10, amountPence: 50_000 });
+    const small = item("chase:small", { kind: "chase", dueInDays: -2, amountPence: 1_000 });
+    // With the bigger one hidden by Not now, the next is the biggest still to chase.
+    const ranked = rankToday([big, mid, small], new Set(["chase:big"]));
+    expect(ranked.find((r) => r.key === "chase:mid")!.why).toContain("biggest overdue invoice");
+    // A bigger invoice that isn't late yet doesn't take the label away.
+    const notLate = item("chase:soon", { kind: "chase", dueInDays: 2, amountPence: 900_000 });
+    expect(whyNow(mid, [mid, small, notLate])).toContain("biggest overdue invoice");
+  });
+
+  it("never says a deadline is due in 0 days", () => {
+    expect(whyNow(item("d", { kind: "deadline", dueInDays: null }), [])).not.toMatch(/due in/);
+  });
+
+  it("never says an invoice is 0 days late", () => {
+    for (const dueInDays of [null, 0, 3]) {
+      expect(whyNow(item("chase:c", { kind: "chase", dueInDays }), [])).not.toMatch(/\d+ days? late/);
+    }
+    expect(whyNow(item("chase:c", { kind: "chase", dueInDays: 0 }), [])).toBe("It's due today.");
+  });
+
+  it("says how a deadline stands", () => {
+    expect(whyNow(item("d", { kind: "deadline", dueInDays: -2 }), [])).toBe(
+      "It's 2 days overdue, so the sooner it's done the better.",
+    );
+    expect(whyNow(item("d", { kind: "deadline", dueInDays: 0 }), [])).toBe("It's due today.");
+    expect(whyNow(item("d", { kind: "deadline", dueInDays: 9 }), [])).toMatch(/^It's due in 9 days\./);
+  });
+
+  it("gives the money at stake for bills and pay-backs", () => {
+    expect(whyNow(item("m", { kind: "milestone", amountPence: 250_000 }), [])).toMatch(/^£2,500\.00 is ready to bill/);
+    expect(whyNow(item("r", { kind: "reimbursement", amountPence: 4_500 }), [])).toMatch(/paid £45\.00/);
+  });
+
+  it("never claims an item is the most pressing, as Something else shows the ones below the top", () => {
+    const kinds = ["chase", "deadline", "bank", "receipts", "milestone", "reimbursement"] as const;
+    for (const kind of kinds) {
+      for (const dueInDays of [-5, 0, 5, null]) {
+        expect(whyNow(item("x", { kind, dueInDays, amountPence: 100 }), [])).not.toMatch(/most|top priority/i);
+      }
+    }
+  });
+
+  it("comes with every ranked item, so the button and the list agree", () => {
+    const ranked = rankToday([item("bank", { count: 4, minutes: 4 }), item("receipts", { kind: "receipts", count: 2 })]);
+    expect(ranked.every((r) => r.why.length > 0)).toBe(true);
+    expect(ranked.find((r) => r.key === "bank")!.why).toContain("about 4 minutes");
   });
 });
