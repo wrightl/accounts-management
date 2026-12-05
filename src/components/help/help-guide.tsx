@@ -153,9 +153,10 @@ export function HelpGuide({
                 currency are converted to pounds for you.
               </>,
               <>
-                If you are VAT registered, turn it on in Settings. Invoices,
-                quotes, and expenses then use VAT rates, and Reports can export
-                a period summary for your accountant.
+                If you are VAT registered, say so when you sign up, or turn it
+                on in Settings later. Invoices, quotes, and expenses then use
+                VAT rates, and Reports can export a period summary for your
+                accountant.
               </>,
               <>
                 This is not a tax filing tool. Your accountant still files your
@@ -181,8 +182,9 @@ export function HelpGuide({
                   ) : (
                     <span>Settings</span>
                   )}
-                  : trading name, address, logo, bank account, and invoice number
-                  prefixes.
+                  : your address, logo and bank account, which go on your invoices,
+                  and invoice number prefixes. The getting-started checklist on
+                  the Overview links here too.
                   <span
                     className={cn(
                       "mt-1 block text-xs",

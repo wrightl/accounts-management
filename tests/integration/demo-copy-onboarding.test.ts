@@ -76,6 +76,7 @@ function onboardingForm() {
   form.set("legalName", "Pat's Own Ltd");
   form.set("companyNumber", "12345678");
   form.set("financialYearEndMonth", "3");
+  form.set("vatRegistered", "no");
   return form;
 }
 

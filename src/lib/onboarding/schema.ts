@@ -1,14 +1,18 @@
 import { poundsInputToPence } from "@/lib/income-tax/mtd";
 import { z } from "zod";
-import { resolveBankFieldsFromForm } from "@/lib/bank/resolve-bank-fields";
 import {
-  FORM_FIELD_ERROR_SUMMARY,
   parseWithFieldErrors,
   type ParseFail,
   type ParseOk,
 } from "@/lib/validation/field-errors";
-import type { BankProviderId } from "@/lib/bank/providers";
 import { companiesHouseDetailsSchema } from "@/lib/companies-house/schema";
+import { parseUkVatNumber } from "@/lib/vat";
+import {
+  CLIENT_KIND_IDS,
+  PAID_BY_IDS,
+  YEARLY_INCOME_IDS,
+  type BusinessProfile,
+} from "@/lib/onboarding/business";
 
 const optionalText = z
   .string()
@@ -16,6 +20,14 @@ const optionalText = z
   .optional()
   .or(z.literal(""))
   .transform((v) => (v === "" ? null : (v ?? null)));
+
+/** A choice from a fixed list, or null when it was left blank. */
+function optionalChoice<T extends string>(ids: readonly [T, ...T[]]) {
+  return z
+    .union([z.literal(""), z.enum(ids)])
+    .optional()
+    .transform((v): T | null => (v ? v : null));
+}
 
 const shared = {
   userName: z
@@ -41,9 +53,23 @@ const shared = {
     ])
     .transform((v) => (v === "" ? null : v)),
   financialYearEndMonth: z.coerce.number().int().min(1).max(12),
+  // About the business, in everyday words. All optional.
+  businessDoes: z
+    .string()
+    .trim()
+    .max(200, "Keep this to 200 characters or fewer")
+    .optional()
+    .transform((v) => v || null),
+  clientKind: optionalChoice(CLIENT_KIND_IDS),
+  paidBy: optionalChoice(PAID_BY_IDS),
+  yearlyIncome: optionalChoice(YEARLY_INCOME_IDS),
+  vatRegistered: z
+    .enum(["yes", "no"], { message: "Say whether the business is VAT registered" })
+    .transform((v) => v === "yes"),
+  vatNumber: z.string().trim().optional(),
 };
 
-export const onboardingSchema = z.discriminatedUnion("entityType", [
+const onboardingFields = z.discriminatedUnion("entityType", [
   z.object({
     entityType: z.literal("limited_company"),
     ...shared,
@@ -76,15 +102,45 @@ export const onboardingSchema = z.discriminatedUnion("entityType", [
   }),
 ]);
 
-export type OnboardingParsed = z.infer<typeof onboardingSchema> & {
-  bankProvider: BankProviderId | null;
-  bankName: string | null;
-};
+/** The VAT number is needed, and checked, only when the business is VAT registered. */
+export const onboardingSchema = onboardingFields.transform((data, ctx) => {
+  if (!data.vatRegistered) return { ...data, vatNumber: null };
+  const vat = parseUkVatNumber(data.vatNumber ?? "");
+  if (!vat.ok) {
+    ctx.addIssue({ code: "custom", message: vat.message, path: ["vatNumber"] });
+    return z.NEVER;
+  }
+  return { ...data, vatNumber: vat.value };
+});
+
+export type OnboardingParsed = z.infer<typeof onboardingSchema>;
+
+/** The business answers as the company stores them. */
+export function businessProfileOf(data: OnboardingParsed): BusinessProfile {
+  return {
+    does: data.businessDoes,
+    clients: data.clientKind,
+    paidBy: data.paidBy,
+    yearlyIncome: data.yearlyIncome,
+  };
+}
+
+function businessRaw(formData: FormData): Record<string, unknown> {
+  return {
+    businessDoes: formData.get("businessDoes") ?? "",
+    clientKind: formData.get("clientKind") ?? "",
+    paidBy: formData.get("paidBy") ?? "",
+    yearlyIncome: formData.get("yearlyIncome") ?? "",
+    vatRegistered: formData.get("vatRegistered") ?? undefined,
+    vatNumber: formData.get("vatNumber") ?? "",
+  };
+}
 
 export function onboardingRawFromFormData(formData: FormData): Record<string, unknown> {
   const entityType = formData.get("entityType");
   if (entityType === "sole_trader") {
     return {
+      ...businessRaw(formData),
       entityType: "sole_trader",
       userName: formData.get("userName"),
       name: formData.get("name"),
@@ -93,12 +149,12 @@ export function onboardingRawFromFormData(formData: FormData): Record<string, un
       mtdIncome: formData.get("mtdIncome") ?? "",
       addressLines: formData.get("addressLines") ?? "",
       email: formData.get("email") ?? "",
-      financialYearEndMonth: formData.get("financialYearEndMonth") ?? "3",
-      bankProvider: formData.get("bankProvider") ?? "",
-      bankName: formData.get("bankName") ?? "",
+      // A sole trader's year is the tax year, 6 April to 5 April. It can be changed in Settings.
+      financialYearEndMonth: "3",
     };
   }
   return {
+    ...businessRaw(formData),
     entityType: "limited_company",
     userName: formData.get("userName"),
     name: formData.get("name"),
@@ -111,45 +167,11 @@ export function onboardingRawFromFormData(formData: FormData): Record<string, un
     addressLines: formData.get("addressLines") ?? "",
     email: formData.get("email") ?? "",
     financialYearEndMonth: formData.get("financialYearEndMonth") ?? "3",
-    bankProvider: formData.get("bankProvider") ?? "",
-    bankName: formData.get("bankName") ?? "",
   };
 }
 
 export function parseOnboardingInput(
   raw: unknown,
 ): ParseOk<OnboardingParsed> | ParseFail {
-  const parsed = parseWithFieldErrors(onboardingSchema, raw);
-  if (!parsed.ok) return parsed;
-
-  const bank = resolveBankFieldsFromForm({
-    bankProvider:
-      typeof raw === "object" && raw && "bankProvider" in raw
-        ? (raw as { bankProvider: unknown }).bankProvider
-        : "",
-    bankName:
-      typeof raw === "object" && raw && "bankName" in raw
-        ? (raw as { bankName: unknown }).bankName
-        : "",
-    required: false,
-  });
-
-  if (!bank.ok) {
-    const field =
-      bank.error.toLowerCase().includes("bank name") ? "bankName" : "bankProvider";
-    return {
-      ok: false,
-      fieldErrors: { [field]: bank.error },
-      error: FORM_FIELD_ERROR_SUMMARY,
-    };
-  }
-
-  return {
-    ok: true,
-    data: {
-      ...parsed.data,
-      bankProvider: bank.value.bankProvider,
-      bankName: bank.value.bankName,
-    },
-  };
+  return parseWithFieldErrors(onboardingSchema, raw);
 }
