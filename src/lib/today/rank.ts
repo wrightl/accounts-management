@@ -109,11 +109,14 @@ export function whyNow(item: TodayCandidate, all: readonly TodayCandidate[]): st
   const d = item.dueInDays;
   switch (item.kind) {
     case "chase": {
-      const late = Math.max(0, -(d ?? 0));
+      // Not late yet, or no due date: nothing to say about lateness.
+      if (d === null || d >= 0) return d === 0 ? "It's due today." : "A short reminder now helps it get paid on time.";
+      // Only overdue invoices not reminded today are candidates, so this is
+      // the biggest of those, not of every unpaid invoice.
       const chases = all.filter((c) => c.kind === "chase");
       const biggest =
         chases.length > 1 && chases.every((c) => c.key === item.key || c.amountPence < item.amountPence);
-      return `It's ${days(late)} late${biggest ? " and it's your biggest unpaid invoice" : ""}. A short reminder is often all it takes.`;
+      return `It's ${days(-d)} late${biggest ? " and it's the biggest overdue invoice still to chase" : ""}. A short reminder is often all it takes.`;
     }
     case "deadline":
       if (d !== null && d < 0) return `It's ${days(-d)} overdue, so the sooner it's done the better.`;

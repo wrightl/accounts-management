@@ -109,11 +109,18 @@ describe("why an item matters now", () => {
     const big = item("chase:a", { kind: "chase", dueInDays: -12, amountPence: 120_000 });
     const small = item("chase:b", { kind: "chase", dueInDays: -1, amountPence: 5_000 });
     expect(whyNow(big, [big, small])).toBe(
-      "It's 12 days late and it's your biggest unpaid invoice. A short reminder is often all it takes.",
+      "It's 12 days late and it's the biggest overdue invoice still to chase. A short reminder is often all it takes.",
     );
     expect(whyNow(small, [big, small])).toBe("It's 1 day late. A short reminder is often all it takes.");
     // With only one, "biggest" says nothing.
     expect(whyNow(big, [big])).not.toContain("biggest");
+  });
+
+  it("never says an invoice is 0 days late", () => {
+    for (const dueInDays of [null, 0, 3]) {
+      expect(whyNow(item("chase:c", { kind: "chase", dueInDays }), [])).not.toMatch(/\d+ days? late/);
+    }
+    expect(whyNow(item("chase:c", { kind: "chase", dueInDays: 0 }), [])).toBe("It's due today.");
   });
 
   it("says how a deadline stands", () => {

@@ -3,6 +3,7 @@ import { guardTenantPage, hasPermission } from "@/lib/auth";
 import { AskBox } from "@/components/bookkeeper/ask-box";
 import { NextStep } from "@/components/today/next-step";
 import { getTodayList } from "@/lib/today/queries";
+import { reportError } from "@/lib/errors/report";
 import {
   CategorySuggestionList,
   FindSuggestionsButton,
@@ -39,8 +40,16 @@ export default async function BookkeeperPage({
     countUncategorisedOutgoing(companyId),
     canAsk ? questionsAskedToday(companyId) : Promise.resolve(0),
     getCompanySettings(companyId),
-    // Secondary: a failure here must not break the page.
-    getTodayList(companyId, user.localUserId ?? null, user.allows).catch(() => null),
+    // Secondary: a failure here must not break the page, but is reported.
+    getTodayList(companyId, user.localUserId ?? null, user.allows).catch((err) => {
+      void reportError({
+        source: "bookkeeper.next_step",
+        error: err,
+        companyId,
+        actorUserId: user.localUserId ?? null,
+      });
+      return null;
+    }),
   ]);
 
   return (
