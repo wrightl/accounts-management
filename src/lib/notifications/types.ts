@@ -104,7 +104,7 @@ export const NOTIFICATION_CATALOG: readonly NotificationEventDefinition[] = [
   {
     type: "deadline.upcoming",
     label: "Filing deadline coming up",
-    description: "A Companies House or HMRC deadline is 14 days and then 3 days away",
+    description: "A Companies House or HMRC deadline is coming up, on the days you choose under Deadline reminders",
     defaultRoles: ["admin", "accountant"],
     defaultChannels: { inApp: true, email: true, push: true },
   },

@@ -4,8 +4,8 @@ import { getDb } from "@/db";
 import { expenses, todaySnoozes } from "@/db/schema";
 import { getBankReconciledThrough, listMilestonesReadyToBill } from "@/lib/close/checklist";
 import { todayIsoDate } from "@/lib/dates";
-import type { DeadlineKind } from "@/lib/deadlines/calc";
 import { getUpcomingDeadlines, HORIZON_DAYS } from "@/lib/deadlines/queries";
+import { DEADLINE_HREF } from "@/lib/deadlines/effort";
 import { listOverdueInvoices } from "@/lib/invoices/queries";
 import { recentlyReminded, remindableInvoiceIds } from "@/lib/invoices/remind-now";
 import { addDays } from "@/lib/ledger/corporation-tax";
@@ -18,15 +18,6 @@ import { rankToday, type TodayCandidate, type TodayItem } from "@/lib/today/rank
 export const TODAY_DEADLINE_DAYS = 30;
 /** Overdue invoices considered, largest first. Only the top few could make the list. */
 const CHASE_CANDIDATES = 5;
-
-/** Where each deadline gets done. */
-const DEADLINE_HREF: Partial<Record<DeadlineKind, string>> = {
-  vat_return: "/vat-returns",
-  itsa_quarterly: "/income-tax",
-  self_assessment: "/income-tax",
-  payment_on_account: "/income-tax",
-  ct_payment: "/reserves",
-};
 
 function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);

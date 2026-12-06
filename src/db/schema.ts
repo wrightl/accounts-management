@@ -22,6 +22,7 @@ import type { ParsedInvoice } from "@/lib/invoices/import/parse";
 import { TAX_CODES } from "@/lib/tax-codes";
 import { VAT_ACCOUNTING_SCHEMES } from "@/lib/vat-schemes";
 import type { BusinessProfile } from "@/lib/onboarding/business";
+import type { DeadlineReminderSteps } from "@/lib/deadlines/reminder-steps";
 
 /**
  * Currency columns shared by client documents (invoices, quotes, orders).
@@ -2500,6 +2501,8 @@ export const userNotificationPreferences = pgTable(
       .default(sql`'{}'::jsonb`),
     /** Push alerts say only "New notification in Alfa", so nothing shows on a locked phone. */
     hidePushDetails: boolean("hide_push_details").notNull().default(false),
+    /** When this person is reminded of filing deadlines; null means the defaults. */
+    deadlineReminders: jsonb("deadline_reminders").$type<DeadlineReminderSteps>(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
@@ -3012,6 +3015,72 @@ export const todaySnoozes = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [uniqueIndex("uniq_today_snoozes").on(t.companyId, t.userId, t.itemKey)],
+);
+
+/**
+ * A scheduled notice already sent to someone by email or push only, so a
+ * second run of the daily job doesn't send it again. Notices shown in the app
+ * are deduped on the notification row itself.
+ */
+export const notificationSends = pgTable(
+  "notification_sends",
+  {
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    dedupeKey: text("dedupe_key").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("uniq_notification_sends").on(t.userId, t.dedupeKey)],
+);
+
+/** "Remind me tomorrow" or "next Monday" on a deadline reminder, for one person. */
+export const deadlineReminderSnoozes = pgTable(
+  "deadline_reminder_snoozes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    dueDate: date("due_date").notNull(),
+    /** Reminded again on this day; the usual reminders before it are held back. */
+    remindOn: date("remind_on").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("uniq_deadline_reminder_snoozes").on(t.companyId, t.userId, t.kind, t.dueDate)],
+);
+
+/**
+ * A private calendar link for one person in one company. Only a hash of the
+ * token is kept; resetting the link revokes the old row and adds a new one.
+ */
+export const calendarFeeds = pgTable(
+  "calendar_feeds",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("uniq_calendar_feeds_token").on(t.tokenHash),
+    uniqueIndex("uniq_calendar_feeds_active")
+      .on(t.companyId, t.userId)
+      .where(sql`${t.revokedAt} is null`),
+  ],
 );
 
 export type DataOnboardingStatus = "active" | "paused" | "completed" | "dismissed";

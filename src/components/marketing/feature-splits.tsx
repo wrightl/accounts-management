@@ -80,7 +80,7 @@ const FEATURES: FeatureSplitProps[] = [
   {
     eyebrow: "Deadlines",
     title: "Filing dates worked out, with reminders",
-    body: "Annual accounts, confirmation statement, corporation tax, CT600, VAT and Self Assessment — worked out from your year end and Companies House record. Reminders arrive 14 and 3 days before, and you mark each one done once it's filed or paid.",
+    body: "Annual accounts, confirmation statement, corporation tax, CT600, VAT and Self Assessment — worked out from your year end and Companies House record. Reminders say how long each one takes and when to start, the dates can go in your own calendar, and you mark each one done once it's filed or paid.",
     imageSrc: "/marketing/deadlines.png",
     imageAlt: "Deadlines calendar showing annual accounts, corporation tax, CT600 and confirmation statement dates",
   },

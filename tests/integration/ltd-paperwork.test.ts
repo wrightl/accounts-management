@@ -221,8 +221,8 @@ describe("deadlines", () => {
       .where(eq(notifications.type, "deadline.upcoming"));
     expect(n).toMatchObject({
       userId,
-      href: "/deadlines",
-      title: "Confirmation statement due in 14 days",
+      href: "/deadlines/reminder?d=confirmation_statement:2026-10-26",
+      title: "Confirmation statement due Mon 26 Oct",
     });
   });
 
