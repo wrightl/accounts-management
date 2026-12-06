@@ -51,8 +51,13 @@ export async function runDailyCron() {
     notifications = await runNotificationScanners();
     const { sendWeeklyCloseDigests } = await import("@/lib/close/digest");
     weeklyClose = await sendWeeklyCloseDigests();
-    const { runMonthlySummaries } = await import("@/lib/month-summary/summaries");
-    monthSummaries = await runMonthlySummaries();
+    // Its own time budget, and a failure here mustn't stop the heartbeat below.
+    try {
+      const { runMonthlySummaries } = await import("@/lib/month-summary/summaries");
+      monthSummaries = await runMonthlySummaries();
+    } catch (error) {
+      monthSummaries = { error: error instanceof Error ? error.message : String(error) };
+    }
     await updatePlatformSettings({ lastCronDailyAt: new Date() });
   }
 

@@ -149,7 +149,7 @@ describe("explain my month", () => {
     expect(await stored()).toHaveLength(1);
     expect(await sent()).toHaveLength(0);
 
-    expect(await runMonthlySummaries("2026-12-03")).toEqual({ made: 0, quiet: 0, failed: 0 });
+    expect(await runMonthlySummaries("2026-12-03")).toEqual({ made: 0, quiet: 0, failed: 0, deferred: 0 });
     const notices = await sent();
     expect(notices).toHaveLength(1);
     expect(notices[0]!.body).toBe((await stored())[0]!.text);
@@ -213,11 +213,31 @@ describe("explain my month", () => {
     const quiet = await seedCompany(db, { name: "Quiet Ltd", slug: "quiet-ltd", createdAt: new Date("2020-01-01T00:00:00Z") });
     await seedCompany(db, { name: "New Ltd", slug: "new-ltd", createdAt: new Date("2026-12-01T09:00:00Z") });
 
-    expect(await runMonthlySummaries("2026-12-08")).toEqual({ made: 0, quiet: 0, failed: 0 });
-    expect(await runMonthlySummaries("2026-12-02")).toEqual({ made: 1, quiet: 1, failed: 0 });
-    expect(await runMonthlySummaries("2026-12-03")).toEqual({ made: 0, quiet: 1, failed: 0 });
+    expect(await runMonthlySummaries("2026-12-08")).toEqual({ made: 0, quiet: 0, failed: 0, deferred: 0 });
+    expect(await runMonthlySummaries("2026-12-02")).toEqual({ made: 1, quiet: 1, failed: 0, deferred: 0 });
+    expect(await runMonthlySummaries("2026-12-03")).toEqual({ made: 0, quiet: 1, failed: 0, deferred: 0 });
     expect(await sent()).toHaveLength(1);
     expect(await db.select().from(monthlySummaries).where(eq(monthlySummaries.companyId, quiet.id))).toHaveLength(0);
+  });
+
+  it("stops at its time budget, doing companies still without a summary first", async () => {
+    await makeMonthSummary(companyId, "2026-11", "2026-12-02");
+    // Set up after Ada, so it would come second if the order were by age alone.
+    const bee = await seedCompany(db, { name: "Bee Ltd", slug: "bee-ltd", createdAt: new Date("2021-01-01T00:00:00Z") });
+    await db.insert(expenses).values({
+      companyId: bee.id,
+      description: "Train",
+      category: "Travel",
+      status: "recorded",
+      spentAt: "2026-11-05",
+      amountPence: 5_000,
+    });
+
+    // The clock passes the budget after one company.
+    const times = [0, 0, 1_000];
+    const result = await runMonthlySummaries("2026-12-03", { budgetMs: 500, clock: () => times.shift() ?? 1_000 });
+    expect(result).toEqual({ made: 1, quiet: 0, failed: 0, deferred: 1 });
+    expect(await db.select().from(monthlySummaries).where(eq(monthlySummaries.companyId, bee.id))).toHaveLength(1);
   });
 
   it("shows last month's on the Overview through this month", async () => {

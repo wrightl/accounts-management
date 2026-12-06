@@ -1,6 +1,6 @@
 import "server-only";
 import { generateText } from "ai";
-import { and, eq, isNull, lt } from "drizzle-orm";
+import { and, asc, eq, exists, isNull, lt } from "drizzle-orm";
 import { getDb } from "@/db";
 import { companies, monthlySummaries } from "@/db/schema";
 import { BULK_MODEL, aiGatewayConfigured } from "@/lib/ai/models";
@@ -25,6 +25,9 @@ import { getExpenseByCategory, getProfitAndLoss } from "@/lib/reports/queries";
 
 /** Summaries are made in the first days of the month, so a missed run catches up. */
 export const SUMMARY_DAYS = 7;
+
+/** How long one daily run spends on summaries; the rest wait for the next day. */
+export const SUMMARY_BUDGET_MS = 60_000;
 
 /**
  * The month's figures, from the same queries as the Reports page (profit)
@@ -148,17 +151,36 @@ export async function makeMonthSummary(
 /**
  * The daily job's part: in the first {@link SUMMARY_DAYS} days of a month,
  * each company that was set up before the month began gets last month's
- * summary if it hasn't one.
+ * summary if it hasn't one. Companies still without one go first, and a run
+ * stops after its time budget; the next day's run does the rest.
  */
-export async function runMonthlySummaries(today: string = todayIsoDate()) {
-  if (Number(today.slice(8, 10)) > SUMMARY_DAYS) return { made: 0, quiet: 0, failed: 0 };
+export async function runMonthlySummaries(
+  today: string = todayIsoDate(),
+  options: { budgetMs?: number; clock?: () => number } = {},
+) {
+  const counts = { made: 0, quiet: 0, failed: 0, deferred: 0 };
+  if (Number(today.slice(8, 10)) > SUMMARY_DAYS) return counts;
+  const clock = options.clock ?? Date.now;
+  const budget = options.budgetMs ?? SUMMARY_BUDGET_MS;
+  const started = clock();
   const month = previousMonth(today.slice(0, 7));
-  const rows = await getDb()
+  const db = getDb();
+  const done = exists(
+    db
+      .select({ id: monthlySummaries.id })
+      .from(monthlySummaries)
+      .where(and(eq(monthlySummaries.companyId, companies.id), eq(monthlySummaries.month, month))),
+  );
+  const rows = await db
     .select({ id: companies.id })
     .from(companies)
-    .where(and(isNull(companies.suspendedAt), lt(companies.createdAt, new Date(`${today.slice(0, 7)}-01T00:00:00Z`))));
-  const counts = { made: 0, quiet: 0, failed: 0 };
-  for (const company of rows) {
+    .where(and(isNull(companies.suspendedAt), lt(companies.createdAt, new Date(`${today.slice(0, 7)}-01T00:00:00Z`))))
+    .orderBy(asc(done), asc(companies.createdAt));
+  for (const [i, company] of rows.entries()) {
+    if (clock() - started >= budget) {
+      counts.deferred = rows.length - i;
+      break;
+    }
     try {
       const result = await makeMonthSummary(company.id, month, today);
       if (result === "made") counts.made += 1;
