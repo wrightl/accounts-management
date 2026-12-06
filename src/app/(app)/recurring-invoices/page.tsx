@@ -58,7 +58,7 @@ export default async function RecurringInvoicesPage({
                 {rows.length === 0 ? (
                     <EmptyState
                         title="No recurring schedules yet"
-                        description="Set up a monthly retainer so invoices create themselves on schedule."
+                        description="Set up a retainer or subscription, monthly, quarterly or yearly, so invoices create themselves on schedule."
                         actionHref={canWrite ? '/recurring-invoices/new' : undefined}
                         actionLabel={canWrite ? 'Create schedule' : undefined}
                         actionIcon={<Plus className="h-4 w-4" />}
@@ -70,7 +70,7 @@ export default async function RecurringInvoicesPage({
                                 {showQueries ? <QueryHeaderCell /> : null}
                                 <TH>Name</TH>
                                 <TH>Client</TH>
-                                <TH>Day</TH>
+                                <TH>Repeats</TH>
                                 <TH>Next</TH>
                                 <TH>On generate</TH>
                                 <TH>Status</TH>
@@ -98,7 +98,7 @@ export default async function RecurringInvoicesPage({
                                     </TD>
                                     <TD>{row.clientName}</TD>
                                     <TD className="text-muted">
-                                        {row.dayOfMonth}
+                                        {row.scheduleLabel}
                                     </TD>
                                     <TD className="text-muted">
                                         <DisplayDate value={row.nextRunOn} />

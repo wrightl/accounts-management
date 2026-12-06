@@ -4,6 +4,7 @@ import { RecurringInvoiceForm } from "@/components/recurring-invoices/recurring-
 import { getOrCreateCompanySettings } from "@/lib/settings/queries";
 import { defaultLineVatRate } from "@/lib/vat";
 import { PageHeader } from "@/components/ui/page-header";
+import { todayIsoDate } from "@/lib/dates";
 
 export default async function NewRecurringInvoicePage() {
   const { companyId } = await guardTenantPage("accounts:write");
@@ -24,6 +25,7 @@ export default async function NewRecurringInvoicePage() {
       <RecurringInvoiceForm
         mode="create"
         clients={clients}
+        defaultAnchorMonth={Number(todayIsoDate().slice(5, 7))}
         vatRegistered={company.vatRegistered}
         defaultVatRate={defaultLineVatRate(company)}
       />

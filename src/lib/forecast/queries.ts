@@ -26,6 +26,7 @@ import {
   type ForecastEvent,
 } from "@/lib/forecast/engine";
 import { invoiceAmountDue, settlementPence } from "@/lib/invoices/balance";
+import { frequencyMonths, toFrequency } from "@/lib/invoices/recurring";
 import { addDays, addMonths, ctPaymentDueDate, daysInclusive } from "@/lib/ledger/corporation-tax";
 import { getReservesPosition } from "@/lib/ledger/queries";
 import { invoiceTotals, type LineItem } from "@/lib/money";
@@ -96,6 +97,7 @@ async function recurringEvents(
       clientId: recurringInvoices.clientId,
       lines: recurringInvoices.lineTemplate,
       currency: recurringInvoices.currency,
+      frequency: recurringInvoices.frequency,
       nextRunOn: recurringInvoices.nextRunOn,
       endsOn: recurringInvoices.endsOn,
       maxOccurrences: recurringInvoices.maxOccurrences,
@@ -130,7 +132,9 @@ async function recurringEvents(
     const remaining =
       r.maxOccurrences != null ? Math.max(0, r.maxOccurrences - r.occurrenceCount) : Infinity;
     const events: ForecastEvent[] = [];
-    for (let run = r.nextRunOn!, n = 0; n < remaining; n++, run = addMonths(run, 1)) {
+    // Runs are one month, one quarter or one year apart.
+    const step = frequencyMonths(toFrequency(r.frequency));
+    for (let run = r.nextRunOn!, n = 0; n < remaining; n++, run = addMonths(run, step)) {
       if (r.endsOn && run > r.endsOn) break;
       const paidOn = addDays(run, termsDays);
       if (paidOn > until) break;

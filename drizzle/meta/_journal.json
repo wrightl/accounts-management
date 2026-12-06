@@ -932,6 +932,20 @@
       "when": 1796559290310,
       "tag": "0132_monthly_summaries",
       "breakpoints": true
+    },
+    {
+      "idx": 133,
+      "version": "7",
+      "when": 1796565681590,
+      "tag": "0133_recurring_invoice_frequency",
+      "breakpoints": true
+    },
+    {
+      "idx": 134,
+      "version": "7",
+      "when": 1796565942645,
+      "tag": "0134_recurring_invoice_anchor_month_required",
+      "breakpoints": true
     }
   ]
 }

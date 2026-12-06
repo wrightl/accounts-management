@@ -9,6 +9,8 @@ import type { ActionResult } from "@/actions/result";
 import { poundsToPence } from "@/lib/money";
 import {
   computeNextRunOn,
+  toFrequency,
+  type RecurringCadence,
   type RecurringLineTemplate,
 } from "@/lib/invoices/recurring";
 import { todayIsoDate } from "@/lib/invoices/status";
@@ -21,6 +23,7 @@ import { revalidatePath } from "next/cache";
 import {
   parseRecurringInvoiceInput,
   recurringInvoiceRawFromFormData,
+  storedAnchorMonth,
   type RecurringInvoiceParsed,
 } from "@/lib/recurring-invoices/schema";
 import { FORM_FIELD_ERROR_SUMMARY } from "@/lib/validation/field-errors";
@@ -78,7 +81,11 @@ export async function createRecurringInvoice(
 
   const maxOccurrences = parseMaxOccurrences(parsed.data.maxOccurrences);
   const enabled = parsed.data.enabled !== "false";
-  const nextRunOn = computeNextRunOn(parsed.data.dayOfMonth, today, null);
+  const cadence: RecurringCadence = {
+    frequency: parsed.data.frequency,
+    anchorMonth: storedAnchorMonth(parsed.data),
+  };
+  const nextRunOn = computeNextRunOn(parsed.data.dayOfMonth, today, null, cadence);
 
   return mutate(
     "accounts:write",
@@ -111,6 +118,8 @@ export async function createRecurringInvoice(
           notes: parsed.data.notes || null,
           currency: parsed.data.currency,
           dayOfMonth: parsed.data.dayOfMonth,
+          frequency: cadence.frequency,
+          anchorMonth: cadence.anchorMonth,
           onGenerate: parsed.data.onGenerate,
           endsOn,
           maxOccurrences,
@@ -147,6 +156,10 @@ export async function updateRecurringInvoice(
   const endsOn = parseEndsOn(parsed.data.endsOn);
   const maxOccurrences = parseMaxOccurrences(parsed.data.maxOccurrences);
   const enabled = parsed.data.enabled !== "false";
+  const cadence: RecurringCadence = {
+    frequency: parsed.data.frequency,
+    anchorMonth: storedAnchorMonth(parsed.data),
+  };
 
   return mutate(
     "accounts:write",
@@ -185,6 +198,7 @@ export async function updateRecurringInvoice(
         parsed.data.dayOfMonth,
         todayIsoDate(),
         existing.lastGeneratedAt,
+        cadence,
       );
 
       await db
@@ -196,6 +210,8 @@ export async function updateRecurringInvoice(
           notes: parsed.data.notes || null,
           currency: parsed.data.currency,
           dayOfMonth: parsed.data.dayOfMonth,
+          frequency: cadence.frequency,
+          anchorMonth: cadence.anchorMonth,
           onGenerate: parsed.data.onGenerate,
           endsOn,
           maxOccurrences,
@@ -235,6 +251,8 @@ export async function setRecurringInvoiceEnabled(
           id: recurringInvoices.id,
           lastGeneratedAt: recurringInvoices.lastGeneratedAt,
           dayOfMonth: recurringInvoices.dayOfMonth,
+          frequency: recurringInvoices.frequency,
+          anchorMonth: recurringInvoices.anchorMonth,
         })
         .from(recurringInvoices)
         .where(
@@ -250,6 +268,7 @@ export async function setRecurringInvoiceEnabled(
         existing.dayOfMonth,
         todayIsoDate(),
         existing.lastGeneratedAt,
+        { frequency: toFrequency(existing.frequency), anchorMonth: existing.anchorMonth },
       );
 
       await db

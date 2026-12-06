@@ -26,7 +26,11 @@ import {
   listOverdueInvoices,
   type OverdueInvoiceRow,
 } from "@/lib/invoices/queries";
-import type { RecurringLineTemplate } from "@/lib/invoices/recurring";
+import {
+  frequencyMonths,
+  toFrequency,
+  type RecurringLineTemplate,
+} from "@/lib/invoices/recurring";
 import { getOrdersSummary, type OrdersSummaryData } from "@/lib/orders/summary";
 import { getOwedSummary } from "@/lib/reimbursements/queries";
 import {
@@ -465,12 +469,16 @@ export async function getUnbilledOnActiveOrders(companyId: string): Promise<numb
   return unbilled;
 }
 
-/** Net invoiced each month by recurring invoices that still have a run to come. */
+/**
+ * Net invoiced each month by recurring invoices that still have a run to
+ * come. Quarterly and yearly invoices count as their monthly share.
+ */
 async function getRecurringMonthly(companyId: string): Promise<number> {
   const db = getDb();
   const rows = await db
     .select({
       lineTemplate: recurringInvoices.lineTemplate,
+      frequency: recurringInvoices.frequency,
     })
     .from(recurringInvoices)
     .where(
@@ -488,10 +496,8 @@ async function getRecurringMonthly(companyId: string): Promise<number> {
   let total = 0;
   for (const row of rows) {
     const lines = (row.lineTemplate as RecurringLineTemplate[]) ?? [];
-    total += lines.reduce(
-      (acc, l) => acc + lineNetPence(l),
-      0,
-    );
+    const net = lines.reduce((acc, l) => acc + lineNetPence(l), 0);
+    total += Math.round(net / frequencyMonths(toFrequency(row.frequency)));
   }
   return total;
 }

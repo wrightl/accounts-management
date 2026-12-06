@@ -43,6 +43,8 @@ export default async function EditRecurringInvoicePage({
           notes: template.notes,
           currency: template.currency,
           dayOfMonth: template.dayOfMonth,
+          frequency: template.frequency,
+          anchorMonth: template.anchorMonth,
           onGenerate: template.onGenerate,
           endsOn: template.endsOn,
           maxOccurrences: template.maxOccurrences,

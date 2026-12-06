@@ -14,8 +14,13 @@ import { carriedLineTax } from "@/lib/tax-codes";
 import { allocateInvoiceNumber } from "@/lib/invoices/allocate";
 import {
   computeNextRunOn,
+  generatedThisPeriod,
   isRecurringExhausted,
+  isScheduledMonth,
+  periodPhrase,
   shouldDisableAfterGenerate,
+  toFrequency,
+  type RecurringCadence,
   type RecurringLineTemplate,
   type RecurringOnGenerate,
 } from "@/lib/invoices/recurring";
@@ -38,7 +43,8 @@ export type GenerateOneOptions = {
 
 /**
  * Generate draft (or auto-send) invoices from enabled recurring templates
- * for today's day-of-month. Skips suspended companies.
+ * for today's day-of-month, in the months each schedule runs in. Skips
+ * suspended companies.
  */
 export async function generateRecurringInvoices(
   options: GenerateOneOptions = {},
@@ -61,6 +67,8 @@ export async function generateRecurringInvoices(
       notes: recurringInvoices.notes,
       currency: recurringInvoices.currency,
       dayOfMonth: recurringInvoices.dayOfMonth,
+      frequency: recurringInvoices.frequency,
+      anchorMonth: recurringInvoices.anchorMonth,
       onGenerate: recurringInvoices.onGenerate,
       endsOn: recurringInvoices.endsOn,
       maxOccurrences: recurringInvoices.maxOccurrences,
@@ -87,6 +95,8 @@ export async function generateRecurringInvoices(
   let draftFallback = 0;
 
   for (const tmpl of templates) {
+    // Quarterly and yearly schedules only run in their own months.
+    if (!isScheduledMonth(today, cadenceOf(tmpl))) continue;
     const result = await generateFromTemplateRow(tmpl, today);
     if (result === "generated") generated++;
     else if (result === "sent") {
@@ -111,6 +121,8 @@ type TemplateRow = {
   /** Generated invoices are in this currency, at the rate for their issue date. */
   currency: string;
   dayOfMonth: number;
+  frequency: string;
+  anchorMonth: number | null;
   onGenerate: string;
   endsOn: string | null;
   maxOccurrences: number | null;
@@ -120,9 +132,14 @@ type TemplateRow = {
   clientEmail: string | null;
 };
 
+function cadenceOf(tmpl: { frequency: string; anchorMonth: number | null }): RecurringCadence {
+  return { frequency: toFrequency(tmpl.frequency), anchorMonth: tmpl.anchorMonth };
+}
+
 /**
- * Generate for a single template ("generate now").
- * Once per calendar month — returns an error if already generated this month.
+ * Generate for a single template ("generate now"), on any day. Once per
+ * period of the schedule (month, quarter or year): returns an error if the
+ * period already has an invoice.
  */
 export async function generateRecurringInvoiceForTemplate(
   templateId: string,
@@ -148,6 +165,8 @@ export async function generateRecurringInvoiceForTemplate(
       notes: recurringInvoices.notes,
       currency: recurringInvoices.currency,
       dayOfMonth: recurringInvoices.dayOfMonth,
+      frequency: recurringInvoices.frequency,
+      anchorMonth: recurringInvoices.anchorMonth,
       onGenerate: recurringInvoices.onGenerate,
       endsOn: recurringInvoices.endsOn,
       maxOccurrences: recurringInvoices.maxOccurrences,
@@ -174,10 +193,10 @@ export async function generateRecurringInvoiceForTemplate(
   }
 
   const outcome = await generateFromTemplateRow(tmpl, today);
-  if (outcome === "skipped_month") {
+  if (outcome === "skipped_period") {
     return {
       ok: false,
-      error: "Already generated an invoice for this template this month",
+      error: `Already generated an invoice for this template ${periodPhrase(toFrequency(tmpl.frequency))}`,
     };
   }
   if (outcome === "skipped_exhausted") {
@@ -216,14 +235,14 @@ export async function generateRecurringInvoiceForTemplate(
   };
 }
 
-/** Another run generated this template's invoice for the month first. */
+/** Another run generated this template's invoice for the period first. */
 class AlreadyGeneratedError extends Error {}
 
 type GenerateOutcome =
   | "generated"
   | "sent"
   | "draft_fallback"
-  | "skipped_month"
+  | "skipped_period"
   | "skipped_exhausted"
   | "skipped_empty"
   | "skipped_rate"
@@ -244,10 +263,8 @@ async function generateFromTemplateRow(
     return "skipped_exhausted";
   }
 
-  if (tmpl.lastGeneratedAt) {
-    const last = todayIsoDate(tmpl.lastGeneratedAt).slice(0, 7);
-    if (last === today.slice(0, 7)) return "skipped_month";
-  }
+  const cadence = cadenceOf(tmpl);
+  if (generatedThisPeriod(today, tmpl.lastGeneratedAt, cadence)) return "skipped_period";
 
   const lines = tmpl.lineTemplate as RecurringLineTemplate[];
   if (!Array.isArray(lines) || lines.length === 0) return "skipped_empty";
@@ -271,7 +288,7 @@ async function generateFromTemplateRow(
         companyId: tmpl.companyId,
         type: "recurring.failed",
         title: `${tmpl.name} invoice not generated`,
-        body: `Alfa couldn't get the Bank of England ${tmpl.currency} rate for ${today}, so this month's invoice wasn't created. Use Generate now once the rate is available.`,
+        body: `Alfa couldn't get the Bank of England ${tmpl.currency} rate for ${today}, so this invoice wasn't created. Use Generate now once the rate is available.`,
         href: `/recurring-invoices/${tmpl.id}`,
         entityType: "recurring_invoice",
         entityId: tmpl.id,
@@ -313,11 +330,7 @@ async function generateFromTemplateRow(
         .from(recurringInvoices)
         .where(eq(recurringInvoices.id, tmpl.id))
         .for("update");
-      if (
-        !locked?.enabled ||
-        (locked.lastGeneratedAt &&
-          todayIsoDate(locked.lastGeneratedAt).slice(0, 7) === today.slice(0, 7))
-      ) {
+      if (!locked?.enabled || generatedThisPeriod(today, locked.lastGeneratedAt, cadence)) {
         throw new AlreadyGeneratedError();
       }
 
@@ -355,7 +368,7 @@ async function generateFromTemplateRow(
 
       const generatedAt = new Date(`${today}T12:00:00Z`);
       const newCount = tmpl.occurrenceCount + 1;
-      const nextRunOn = computeNextRunOn(tmpl.dayOfMonth, today, generatedAt);
+      const nextRunOn = computeNextRunOn(tmpl.dayOfMonth, today, generatedAt, cadence);
       const disable = shouldDisableAfterGenerate({
         nextRunOn,
         endsOn: tmpl.endsOn,
@@ -376,7 +389,7 @@ async function generateFromTemplateRow(
       return inv.id;
     });
   } catch (e) {
-    if (e instanceof AlreadyGeneratedError) return "skipped_month";
+    if (e instanceof AlreadyGeneratedError) return "skipped_period";
     console.error(
       JSON.stringify({
         level: "error",
