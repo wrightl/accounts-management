@@ -103,6 +103,36 @@ describe("explain my month", () => {
     expect(notices[0]).toMatchObject({ title: "Your November explained", body: row!.text, href: "/dashboard#month-summary" });
   });
 
+  it("uses only the company's own books", async () => {
+    const other = await seedCompany(db, { name: "Other Ltd", slug: "other-ltd", createdAt: new Date("2020-01-01T00:00:00Z") });
+    const [otherClient] = await db.insert(clients).values({ companyId: other.id, name: "Big Co" }).returning();
+    await db.insert(invoices).values({
+      companyId: other.id,
+      clientId: otherClient!.id,
+      number: "INV-9",
+      status: "sent",
+      issueDate: "2026-11-15",
+      dueDate: "2026-11-20",
+      netPence: 5_000_000,
+      vatPence: 1_000_000,
+      grossPence: 6_000_000,
+    });
+    await db.insert(expenses).values({
+      companyId: other.id,
+      description: "Flights",
+      category: "Travel",
+      status: "recorded",
+      spentAt: "2026-11-01",
+      amountPence: 900_000,
+    });
+
+    await makeMonthSummary(companyId, "2026-11", "2026-12-02");
+    const [row] = await stored();
+    expect(row!.text).toMatch(/^In November you earned £8,400 and spent £1,200, so you made £7,200\..* Clients still owe you £10,080 on 1 invoice, none of it late\./);
+    expect(row!.text).toContain("Your biggest cost was software, at £1,200.");
+    expect(row!.text).not.toMatch(/Big Co|travel|£50,000|£60,000|£9,000/i);
+  });
+
   it("is made once when two runs arrive together", async () => {
     const results = await Promise.all([
       makeMonthSummary(companyId, "2026-11", "2026-12-02"),
