@@ -91,47 +91,56 @@ Reply with the summary only.`,
 }
 
 /**
- * Make a company's summary for a month, once. The fixed-words summary is
- * written first, claiming the month, so a second run finds it and stops;
- * only the run that claimed it asks the AI and sends the notification.
+ * Make a company's summary for a month, once, and make sure it is sent. The
+ * wording is settled before the row is written, so the stored text is final.
+ * The insert claims the month; a run that finds the row already there still
+ * sends the notification, because the run that wrote it may have stopped
+ * before sending. notify's dedupe key means nobody gets it twice.
  */
 export async function makeMonthSummary(
   companyId: string,
   month: string,
   today: string = todayIsoDate(),
 ): Promise<"made" | "exists" | "quiet"> {
-  const figures = await monthFigures(companyId, month, today);
-  if (!hasActivity(figures)) return "quiet";
   const db = getDb();
-  const [claimed] = await db
-    .insert(monthlySummaries)
-    .values({ companyId, month, text: templateSummary(figures), figures, source: "template" })
-    .onConflictDoNothing()
-    .returning({ id: monthlySummaries.id });
-  if (!claimed) return "exists";
+  const storedRow = () =>
+    db
+      .select({ id: monthlySummaries.id, text: monthlySummaries.text })
+      .from(monthlySummaries)
+      .where(and(eq(monthlySummaries.companyId, companyId), eq(monthlySummaries.month, month)))
+      .limit(1)
+      .then((rows) => rows[0]);
 
-  let text = templateSummary(figures);
-  const worded = await aiWording(companyId, summarySentences(figures));
-  if (worded) {
-    text = `${worded} ${nextStep(figures)}`;
-    await db
-      .update(monthlySummaries)
-      .set({ text, source: "ai" })
-      .where(and(eq(monthlySummaries.id, claimed.id), eq(monthlySummaries.companyId, companyId)));
+  // Saves asking the AI again; the insert below is what decides.
+  let stored = await storedRow();
+  let result: "made" | "exists" = "exists";
+  if (!stored) {
+    const figures = await monthFigures(companyId, month, today);
+    if (!hasActivity(figures)) return "quiet";
+    const worded = await aiWording(companyId, summarySentences(figures));
+    const text = worded ? `${worded} ${nextStep(figures)}` : templateSummary(figures);
+    const [claimed] = await db
+      .insert(monthlySummaries)
+      .values({ companyId, month, text, figures, source: worded ? "ai" : "template" })
+      .onConflictDoNothing()
+      .returning({ id: monthlySummaries.id, text: monthlySummaries.text });
+    if (claimed) result = "made";
+    stored = claimed ?? (await storedRow());
   }
+  if (!stored) return "exists";
 
   await notify({
     companyId,
     type: "month.summary",
-    title: `Your ${figures.monthName} explained`,
-    body: text,
+    title: `Your ${monthName(month)} explained`,
+    body: stored.text,
     href: "/dashboard#month-summary",
     entityType: "monthly_summary",
-    entityId: claimed.id,
+    entityId: stored.id,
     dedupeKey: `month.summary:${companyId}:${month}`,
     awaitEmail: true,
   });
-  return "made";
+  return result;
 }
 
 /**

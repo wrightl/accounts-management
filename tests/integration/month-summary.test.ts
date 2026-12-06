@@ -7,11 +7,24 @@ import { seedCompany } from "@/lib/test/seed-company";
 import { makeMonthSummary, latestMonthSummary, runMonthlySummaries } from "@/lib/month-summary/summaries";
 import { numbersIn, pounds, type MonthFigures } from "@/lib/month-summary/compose";
 
-const ai = vi.hoisted(() => ({ configured: false, generateText: vi.fn() }));
+const ai = vi.hoisted(() => ({ configured: false, generateText: vi.fn(), notifyFails: 0 }));
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), unstable_cache: <T,>(fn: T) => fn }));
 vi.mock("@/lib/email", () => ({ sendEmail: vi.fn(async () => ({ id: "email_1" })) }));
 vi.mock("@/lib/ai/models", () => ({ BULK_MODEL: "test/bulk", aiGatewayConfigured: () => ai.configured }));
+vi.mock("@/lib/notifications/create", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/notifications/create")>();
+  return {
+    ...real,
+    notify: async (payload: Parameters<typeof real.notify>[0]) => {
+      if (ai.notifyFails > 0) {
+        ai.notifyFails -= 1;
+        throw new Error("email provider down");
+      }
+      return real.notify(payload);
+    },
+  };
+});
 vi.mock("ai", async (importOriginal) => ({
   ...(await importOriginal<typeof import("ai")>()),
   generateText: (opts: unknown) => ai.generateText(opts),
@@ -23,6 +36,7 @@ let companyId: string;
 
 beforeEach(async () => {
   ai.configured = false;
+  ai.notifyFails = 0;
   ai.generateText.mockReset();
   ctx = await createTestDb();
   db = ctx.db;
@@ -87,6 +101,31 @@ describe("explain my month", () => {
     const notices = await sent();
     expect(notices).toHaveLength(1);
     expect(notices[0]).toMatchObject({ title: "Your November explained", body: row!.text, href: "/dashboard#month-summary" });
+  });
+
+  it("is made once when two runs arrive together", async () => {
+    const results = await Promise.all([
+      makeMonthSummary(companyId, "2026-11", "2026-12-02"),
+      makeMonthSummary(companyId, "2026-11", "2026-12-02"),
+    ]);
+    expect(results.sort()).toEqual(["exists", "made"]);
+    expect(await stored()).toHaveLength(1);
+    expect(await sent()).toHaveLength(1);
+  });
+
+  it("still sends the notification when the run that wrote it stopped before sending", async () => {
+    ai.notifyFails = 1;
+    await expect(makeMonthSummary(companyId, "2026-11", "2026-12-02")).rejects.toThrow("email provider down");
+    expect(await stored()).toHaveLength(1);
+    expect(await sent()).toHaveLength(0);
+
+    expect(await runMonthlySummaries("2026-12-03")).toEqual({ made: 0, quiet: 0, failed: 0 });
+    const notices = await sent();
+    expect(notices).toHaveLength(1);
+    expect(notices[0]!.body).toBe((await stored())[0]!.text);
+
+    await runMonthlySummaries("2026-12-04");
+    expect(await sent()).toHaveLength(1);
   });
 
   it("uses the AI's wording when it keeps to the figures", async () => {
