@@ -11,12 +11,12 @@ import { preventResetSubmit } from "@/components/ui/prevent-reset-submit";
 import { useFieldErrors } from "@/components/ui/use-field-errors";
 import { expenseCurrencySymbol, formatMoney, invoiceTotals, poundsToPence } from "@/lib/money";
 import { DOCUMENT_CURRENCIES, STERLING } from "@/lib/currency";
-import { describeSchedule, type RecurringFrequency } from "@/lib/invoices/recurring";
-
-const MONTHS = [
-  "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December",
-];
+import {
+  canonicalAnchorMonth,
+  describeSchedule,
+  scheduledMonthNames,
+  type RecurringFrequency,
+} from "@/lib/invoices/recurring";
 import {
   createRecurringInvoice,
   updateRecurringInvoice,
@@ -35,6 +35,17 @@ import {
 import type { TaxCode } from "@/lib/tax-codes";
 import { Plus, Trash2 } from "lucide-react";
 import { PAGE_WIDTH } from "@/components/ui/page-width";
+
+const MONTHS = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
+/** The three sets of months a quarterly schedule can run in, keyed 1–3. */
+const QUARTER_OPTIONS = [1, 2, 3].map((anchor) => ({
+  value: String(anchor),
+  label: scheduledMonthNames({ frequency: "quarterly", anchorMonth: anchor }).join(", "),
+}));
 
 export interface RecurringLineDraft {
   key: string;
@@ -302,12 +313,16 @@ export function RecurringInvoiceForm({
         {frequency !== "monthly" ? (
           <div>
             <Label htmlFor="anchorMonth" required>
-              {frequency === "yearly" ? "Month" : "First month"}
+              {frequency === "yearly" ? "Month" : "Runs in"}
             </Label>
             <Select
               id="anchorMonth"
               name="anchorMonth"
-              value={anchorMonth}
+              value={
+                frequency === "quarterly"
+                  ? String(canonicalAnchorMonth("quarterly", Number(anchorMonth)))
+                  : anchorMonth
+              }
               disabled={pending}
               aria-invalid={Boolean(fieldErrors.anchorMonth)}
               aria-describedby={
@@ -320,11 +335,17 @@ export function RecurringInvoiceForm({
                 setAnchorMonth(e.target.value);
               }}
             >
-              {MONTHS.map((name, i) => (
-                <option key={name} value={String(i + 1)}>
-                  {name}
-                </option>
-              ))}
+              {frequency === "quarterly"
+                ? QUARTER_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))
+                : MONTHS.map((name, i) => (
+                    <option key={name} value={String(i + 1)}>
+                      {name}
+                    </option>
+                  ))}
             </Select>
             <FieldError id="anchorMonth-error">{fieldErrors.anchorMonth}</FieldError>
           </div>

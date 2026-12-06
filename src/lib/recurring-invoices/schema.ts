@@ -8,7 +8,7 @@ import {
   parseDocumentLinesJson,
 } from "@/lib/documents/schema";
 import { parseWithFieldErrors } from "@/lib/validation/field-errors";
-import { RECURRING_FREQUENCIES } from "@/lib/invoices/recurring";
+import { RECURRING_FREQUENCIES, canonicalAnchorMonth } from "@/lib/invoices/recurring";
 
 const recurringLineSchema = z.object({
   description: z
@@ -85,16 +85,20 @@ export const recurringInvoiceSchema = z
         code: "custom",
         path: ["anchorMonth"],
         message:
-          value.frequency === "yearly" ? "Choose the month to invoice in" : "Choose the month of the first invoice",
+          value.frequency === "yearly" ? "Choose the month to invoice in" : "Choose which months it runs in",
       });
     }
   });
 
-/** The anchor month to store: only quarterly and yearly schedules keep one. */
+/**
+ * The anchor month to store: only quarterly and yearly schedules keep one,
+ * and quarterly keeps 1–3 so the same months are always stored the same way.
+ */
 export function storedAnchorMonth(parsed: RecurringInvoiceParsed): number | null {
-  return parsed.frequency !== "monthly" && typeof parsed.anchorMonth === "number"
-    ? parsed.anchorMonth
-    : null;
+  return canonicalAnchorMonth(
+    parsed.frequency,
+    typeof parsed.anchorMonth === "number" ? parsed.anchorMonth : null,
+  );
 }
 
 export type RecurringInvoiceParsed = z.infer<typeof recurringInvoiceSchema>;

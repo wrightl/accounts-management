@@ -40,6 +40,19 @@ export function toFrequency(value: string | null | undefined): RecurringFrequenc
   return value === "quarterly" || value === "yearly" ? value : "monthly";
 }
 
+/**
+ * The anchor month in its simplest form: quarterly schedules keep 1–3 (the
+ * earliest of their months in the year), yearly keep 1–12, monthly keep none.
+ * Picking April or January for a quarterly schedule gives the same months.
+ */
+export function canonicalAnchorMonth(
+  frequency: RecurringFrequency,
+  anchorMonth: number | null,
+): number | null {
+  if (frequency === "monthly" || anchorMonth == null) return null;
+  return frequency === "quarterly" ? ((anchorMonth - 1) % 3) + 1 : anchorMonth;
+}
+
 /** Months since year 0, so month arithmetic is plain subtraction. */
 function monthIndex(iso: string): number {
   return Number(iso.slice(0, 4)) * 12 + Number(iso.slice(5, 7)) - 1;

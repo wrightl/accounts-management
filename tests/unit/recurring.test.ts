@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  canonicalAnchorMonth,
   computeNextRunOn,
   describeSchedule,
   generatedThisPeriod,
@@ -145,5 +146,21 @@ describe("quarterly and yearly schedules", () => {
       "On the 15th of January, April, July and October",
     );
     expect(describeSchedule(22, YEARLY_IN_MARCH)).toBe("On the 22nd of March each year");
+  });
+});
+
+describe("the months a quarterly schedule runs in", () => {
+  it("stores any of a quarter's months as the earliest in the year", () => {
+    expect(canonicalAnchorMonth("quarterly", 4)).toBe(1);
+    expect(canonicalAnchorMonth("quarterly", 11)).toBe(2);
+    expect(canonicalAnchorMonth("quarterly", 12)).toBe(3);
+    expect(canonicalAnchorMonth("yearly", 11)).toBe(11);
+    expect(canonicalAnchorMonth("monthly", 4)).toBeNull();
+  });
+
+  it("runs in January when April's months are picked in December", () => {
+    const april = { frequency: "quarterly" as const, anchorMonth: 4 };
+    expect(computeNextRunOn(15, "2026-12-10", null, april)).toBe("2027-01-15");
+    expect(computeNextRunOn(15, "2026-12-10", null, { ...april, anchorMonth: 1 })).toBe("2027-01-15");
   });
 });
