@@ -1,7 +1,8 @@
 /**
  * "Explain my month": the figures behind a month's summary, the summary in
- * fixed words, and the check that wording from the AI uses no number the
- * fixed words don't.
+ * fixed words, and the check on wording from the AI. The AI is given the
+ * sentences with a named placeholder where each figure goes, never the
+ * figures, and the code puts the figures in.
  */
 
 /** The figures a summary is written from. Amounts in pence. */
@@ -64,34 +65,68 @@ export function hasActivity(f: MonthFigures): boolean {
   return f.inPence !== 0 || f.outPence !== 0 || f.outstandingPence !== 0;
 }
 
-/** The summary's sentences before the last one, in fixed words. */
-export function summarySentences(f: MonthFigures): string[] {
+/**
+ * The summary's sentences before the last one, with a placeholder such as
+ * {money_in} where each figure goes, and the figure for each placeholder.
+ */
+export type SummaryDraft = { sentences: string[]; values: Record<string, string> };
+
+export function summaryDraft(f: MonthFigures): SummaryDraft {
+  const values: Record<string, string> = {};
   const out: string[] = [];
-  out.push(
-    f.profitPence >= 0
-      ? `In ${f.monthName} you earned ${pounds(f.inPence)} and spent ${pounds(f.outPence)}, so you made ${pounds(f.profitPence)}.`
-      : `In ${f.monthName} you earned ${pounds(f.inPence)} and spent ${pounds(f.outPence)}, so you spent ${pounds(f.profitPence)} more than you earned.`,
-  );
+  values.money_in = pounds(f.inPence);
+  values.money_out = pounds(f.outPence);
+  if (f.profitPence >= 0) {
+    values.profit = pounds(f.profitPence);
+    out.push(`In ${f.monthName} you earned {money_in} and spent {money_out}, so you made {profit}.`);
+  } else {
+    values.loss = pounds(f.profitPence);
+    out.push(`In ${f.monthName} you earned {money_in} and spent {money_out}, so you spent {loss} more than you earned.`);
+  }
   const change = f.profitPence - f.previousProfitPence;
   if (pounds(change) === "£0") {
     out.push(`That's about the same as ${f.previousMonthName}.`);
+  } else if (change > 0) {
+    values.better_by = pounds(change);
+    out.push(`That's {better_by} better than ${f.previousMonthName}.`);
   } else {
-    out.push(`That's ${pounds(change)} ${change > 0 ? "better" : "worse"} than ${f.previousMonthName}.`);
+    values.worse_by = pounds(change);
+    out.push(`That's {worse_by} worse than ${f.previousMonthName}.`);
   }
   if (f.topCost && f.topCost.pence > 0) {
-    out.push(`Your biggest cost was ${f.topCost.category.toLowerCase()}, at ${pounds(f.topCost.pence)}.`);
+    values.biggest_cost = pounds(f.topCost.pence);
+    out.push(`Your biggest cost was ${f.topCost.category.toLowerCase()}, at {biggest_cost}.`);
   }
   if (f.outstandingCount > 0) {
-    const invoices = f.outstandingCount === 1 ? "1 invoice" : `${f.outstandingCount} invoices`;
-    out.push(
-      f.overduePence > 0
-        ? `Clients still owe you ${pounds(f.outstandingPence)} on ${invoices}, and ${pounds(f.overduePence)} of it is late.`
-        : `Clients still owe you ${pounds(f.outstandingPence)} on ${invoices}, none of it late.`,
-    );
+    values.owed_to_you = pounds(f.outstandingPence);
+    values.unpaid_invoices = f.outstandingCount === 1 ? "1 invoice" : `${f.outstandingCount} invoices`;
+    if (f.overduePence > 0) {
+      values.late = pounds(f.overduePence);
+      out.push("Clients still owe you {owed_to_you} on {unpaid_invoices}, and {late} of it is late.");
+    } else {
+      out.push("Clients still owe you {owed_to_you} on {unpaid_invoices}, none of it late.");
+    }
   } else {
     out.push("Nobody owes you anything right now.");
   }
-  return out;
+  return { sentences: out, values };
+}
+
+const PLACEHOLDER = /\{[a-z_]+\}/g;
+
+function placeholdersIn(text: string): string[] {
+  return text.match(PLACEHOLDER) ?? [];
+}
+
+/** Put the figures in place of the placeholders. */
+function fillIn(text: string, values: Record<string, string>): string {
+  return text.replace(PLACEHOLDER, (p) => values[p.slice(1, -1)] ?? p);
+}
+
+/** The summary's sentences before the last one, in fixed words. */
+export function summarySentences(f: MonthFigures): string[] {
+  const draft = summaryDraft(f);
+  return draft.sentences.map((s) => fillIn(s, draft.values));
 }
 
 /** The one thing to do next, always the last sentence. */
@@ -112,10 +147,16 @@ export function numbersIn(text: string): string[] {
 }
 
 /**
- * Whether every number in `text` also appears in `source`, written the same
- * way, so wording from the AI can't add or change a figure.
+ * The AI's wording with the figures put in, or null when it can't be trusted:
+ * it must use every placeholder from the draft once, in the same order, and
+ * write no number, £ sign or other placeholder itself. Keeping the order
+ * means a figure can't move to another one's place, so money in can't be
+ * called money out.
  */
-export function usesOnlyNumbersFrom(text: string, source: string): boolean {
-  const allowed = new Set(numbersIn(source));
-  return numbersIn(text).every((n) => allowed.has(n));
+export function fillAiWording(text: string, draft: SummaryDraft): string | null {
+  const expected = placeholdersIn(draft.sentences.join(" "));
+  const used = placeholdersIn(text);
+  if (used.length !== expected.length || used.some((p, i) => p !== expected[i])) return null;
+  if (/[\d£{}]/.test(text.replace(PLACEHOLDER, ""))) return null;
+  return fillIn(text, draft.values);
 }

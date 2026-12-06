@@ -916,8 +916,10 @@ export function HelpGuide({
             few sentences: what you earned and spent, how that compares with the
             month before, who still owes you, and one thing to do next. The
             amounts are the same as Reports and the Overview show. If the AI
-            bookkeeper is on, AI words it, but it can&apos;t add or change a
-            number, and it doesn&apos;t use your daily AI questions. Choose{" "}
+            bookkeeper is on, AI words it, but it never sees the amounts: the
+            app puts each one in itself, and if the wording moves or leaves one
+            out, you get the plain version instead. It doesn&apos;t use your
+            daily AI questions. Choose{" "}
             <strong>Listen</strong> to hear it read aloud by your own device.
             Turn the email off in{" "}
             <HelpLink href="/settings/notifications">Notifications</HelpLink>.

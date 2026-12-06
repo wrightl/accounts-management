@@ -9,15 +9,16 @@ import { getUpcomingDeadlines } from "@/lib/deadlines/queries";
 import { aiCallAllowed } from "@/lib/demo/guard";
 import { getDashboardKpis } from "@/lib/invoices/queries";
 import {
+  fillAiWording,
   hasActivity,
   monthName,
   monthRange,
   nextStep,
   previousMonth,
-  summarySentences,
+  summaryDraft,
   templateSummary,
-  usesOnlyNumbersFrom,
   type MonthFigures,
+  type SummaryDraft,
 } from "@/lib/month-summary/compose";
 import { notify } from "@/lib/notifications/create";
 import { getExpenseByCategory, getProfitAndLoss } from "@/lib/reports/queries";
@@ -59,25 +60,26 @@ export async function monthFigures(companyId: string, month: string, today: stri
 }
 
 /**
- * The AI's wording of the fixed sentences, or null when AI isn't set up, the
- * call fails, or the wording has a number the fixed sentences don't. The AI
- * only rewords: it is given the sentences, not the books.
+ * The AI's wording of the fixed sentences with the figures put in, or null
+ * when AI isn't set up, the call fails, or the wording doesn't keep every
+ * placeholder in its place (see {@link fillAiWording}). The AI only rewords:
+ * it is given the sentences with placeholders, never the figures or the books.
  */
-export async function aiWording(companyId: string, sentences: string[]): Promise<string | null> {
+export async function aiWording(companyId: string, draft: SummaryDraft): Promise<string | null> {
   if (!aiGatewayConfigured() || !(await aiCallAllowed(companyId))) return null;
-  const source = sentences.join(" ");
   try {
     const { text } = await generateText({
       model: BULK_MODEL,
       instructions: `You reword a short monthly summary for the owner of a UK small business so it reads naturally when read aloud.
 Write 3 to 5 sentences of plain UK English, speaking to the owner as "you". Use no accounting jargon.
-Keep every amount and number exactly as written, with its £ sign. Add no other numbers, dates or facts, and give no advice.
+Each word in curly brackets, such as {money_in}, stands for an amount the app fills in. Keep every one exactly as written, once each, in the same order, and keep the meaning of the words around it.
+Write no numbers or £ signs yourself, add no other facts, and give no advice.
 Reply with the summary only.`,
-      prompt: source,
+      prompt: draft.sentences.join(" "),
     });
     const worded = text.trim().replace(/\s+/g, " ");
-    if (!worded || worded.length > 600 || !usesOnlyNumbersFrom(worded, source)) return null;
-    return worded;
+    if (!worded || worded.length > 600) return null;
+    return fillAiWording(worded, draft);
   } catch (error) {
     console.warn(
       JSON.stringify({
@@ -117,7 +119,7 @@ export async function makeMonthSummary(
   if (!stored) {
     const figures = await monthFigures(companyId, month, today);
     if (!hasActivity(figures)) return "quiet";
-    const worded = await aiWording(companyId, summarySentences(figures));
+    const worded = await aiWording(companyId, summaryDraft(figures));
     const text = worded ? `${worded} ${nextStep(figures)}` : templateSummary(figures);
     const [claimed] = await db
       .insert(monthlySummaries)

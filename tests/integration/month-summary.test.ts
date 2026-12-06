@@ -158,20 +158,39 @@ describe("explain my month", () => {
     expect(await sent()).toHaveLength(1);
   });
 
-  it("uses the AI's wording when it keeps to the figures", async () => {
+  it("uses the AI's wording when it keeps every figure in its place", async () => {
     ai.configured = true;
     ai.generateText.mockResolvedValue({
-      text: "November went well: £8,400 came in and £1,200 went out, so you were £7,200 ahead. Acme still owes £10,080 on 1 invoice.",
+      text:
+        "November went well: {money_in} came in and {money_out} went out, so you were {profit} ahead, {better_by} better than October. " +
+        "Software was the biggest cost at {biggest_cost}. Clients still owe {owed_to_you} on {unpaid_invoices}.",
     });
     await makeMonthSummary(companyId, "2026-11", "2026-12-02");
     const [row] = await stored();
     expect(row!.source).toBe("ai");
-    expect(row!.text).toMatch(/^November went well: .* on 1 invoice\. Next: /);
-    // The AI was given the fixed sentences, not the books.
-    expect(ai.generateText).toHaveBeenCalledWith(expect.objectContaining({ prompt: expect.stringMatching(/^In November you earned/) }));
+    expect(row!.text).toMatch(
+      /^November went well: £8,400 came in and £1,200 went out, so you were £7,200 ahead, £7,200 better than October\. Software was the biggest cost at £1,200\. Clients still owe £10,080 on 1 invoice\. Next: /,
+    );
+    // The AI was given the sentences with placeholders, not the figures or the books.
+    const [[call]] = ai.generateText.mock.calls as [[{ prompt: string }]];
+    expect(call.prompt).toMatch(/^In November you earned \{money_in\} and spent \{money_out\}/);
+    expect(call.prompt).not.toMatch(/[\d£]/);
     for (const n of numbersIn(row!.text)) {
       expect(givenNumbers(row!.figures as unknown as MonthFigures)).toContain(n);
     }
+  });
+
+  it("keeps the fixed words when the AI swaps figures round", async () => {
+    ai.configured = true;
+    ai.generateText.mockResolvedValue({
+      text:
+        "November: {money_out} came in and {money_in} went out, so you were {profit} ahead, {better_by} better than October. " +
+        "Software was the biggest cost at {biggest_cost}. Clients still owe {owed_to_you} on {unpaid_invoices}.",
+    });
+    await makeMonthSummary(companyId, "2026-11", "2026-12-02");
+    const [row] = await stored();
+    expect(row!.source).toBe("template");
+    expect(row!.text).toMatch(/^In November you earned £8,400 and spent £1,200/);
   });
 
   it("keeps the fixed words when the AI adds a number, fails or isn't set up", async () => {
