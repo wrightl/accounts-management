@@ -12,7 +12,7 @@ export type CalendarEvent = {
 export function escapeIcsText(value: string): string {
   return value
     .replaceAll("\\", "\\\\")
-    .replaceAll(";", "\;")
+    .replaceAll(";", "\\;")
     .replaceAll(",", "\\,")
     .replace(/\r?\n/g, "\\n");
 }

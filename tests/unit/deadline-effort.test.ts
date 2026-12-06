@@ -84,7 +84,7 @@ describe("when someone is reminded", () => {
 
 describe("the calendar file", () => {
   it("escapes text and folds long lines at 75 octets", () => {
-    expect(escapeIcsText("a, b; c\\d\ne")).toBe("a\\, b\; c\\\\d\\ne");
+    expect(escapeIcsText("a, b; c\\d\ne")).toBe("a\\, b\\; c\\\\d\\ne");
     const long = `SUMMARY:${"é".repeat(60)}`;
     const folded = foldIcsLine(long);
     for (const part of folded.split("\r\n")) expect(new TextEncoder().encode(part).length).toBeLessThanOrEqual(75);
