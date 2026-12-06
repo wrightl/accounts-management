@@ -15,6 +15,7 @@ export const NOTIFICATION_EVENT_TYPES = [
   "quote.expiring.1d",
   "invoice.overdue",
   "close.weekly",
+  "month.summary",
   "deadline.upcoming",
   "recurring.due.3d",
   "recurring.sent",
@@ -100,6 +101,13 @@ export const NOTIFICATION_CATALOG: readonly NotificationEventDefinition[] = [
     description: "Monday checklist of what to clear to keep the books up to date",
     defaultRoles: ["admin", "user"],
     defaultChannels: { inApp: true, email: true, push: true },
+  },
+  {
+    type: "month.summary",
+    label: "Your month explained",
+    description: "A few sentences on last month: what came in and went out, who still owes you, and what to do next",
+    defaultRoles: ["admin", "user"],
+    defaultChannels: { inApp: true, email: true, push: false },
   },
   {
     type: "deadline.upcoming",

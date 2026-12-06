@@ -925,6 +925,13 @@
       "when": 1796556200776,
       "tag": "0131_deadline_reminders",
       "breakpoints": true
+    },
+    {
+      "idx": 132,
+      "version": "7",
+      "when": 1796559290310,
+      "tag": "0132_monthly_summaries",
+      "breakpoints": true
     }
   ]
 }

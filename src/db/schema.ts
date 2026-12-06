@@ -3083,6 +3083,29 @@ export const calendarFeeds = pgTable(
   ],
 );
 
+/**
+ * "Explain my month": one short summary per company per month, made once by
+ * the daily job in the first days of the next month.
+ */
+export const monthlySummaries = pgTable(
+  "monthly_summaries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    /** The month it covers, "2026-11". */
+    month: text("month").notNull(),
+    text: text("text").notNull(),
+    /** The figures it was written from, so it can be checked later. */
+    figures: jsonb("figures").$type<Record<string, unknown>>().notNull(),
+    /** "ai" when the AI worded it, "template" for the fixed words. */
+    source: text("source").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("uniq_monthly_summaries").on(t.companyId, t.month)],
+);
+
 export type DataOnboardingStatus = "active" | "paused" | "completed" | "dismissed";
 
 /** A step someone ticked off by hand, which beats what the data says. */

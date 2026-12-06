@@ -911,6 +911,20 @@ export function HelpGuide({
             doesn&apos;t use your daily AI questions.
           </p>
           <p className="mt-4 text-sm text-foreground/90">
+            <strong>Your month explained.</strong> In the first days of each
+            month, the Overview and a notification sum up the month before in a
+            few sentences: what you earned and spent, how that compares with the
+            month before, who still owes you, and one thing to do next. The
+            amounts are the same as Reports and the Overview show. If the AI
+            bookkeeper is on, AI words it, but it never sees the amounts: the
+            app puts each one in itself, and if the wording moves or leaves one
+            out, you get the plain version instead. It doesn&apos;t use your
+            daily AI questions. Choose{" "}
+            <strong>Listen</strong> to hear it read aloud by your own device.
+            Turn the email off in{" "}
+            <HelpLink href="/settings/notifications">Notifications</HelpLink>.
+          </p>
+          <p className="mt-4 text-sm text-foreground/90">
             <strong>Where did this number come from?</strong> Choose the{" "}
             <strong>?</strong> beside a figure on the Overview, Safe to pay
             yourself, the cash forecast, Reports or VAT returns. It says what the figure means in one sentence, shows the

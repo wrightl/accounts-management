@@ -118,6 +118,7 @@ export const COMPANY_TABLES = [
   "itsaLosses",
   "itsaObligations",
   "labels",
+  "monthlySummaries",
   "notificationPreferences",
   "notificationSends",
   "notifications",
