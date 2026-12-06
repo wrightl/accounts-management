@@ -77,6 +77,15 @@ describe("the month's summary in fixed words", () => {
     expect(templateSummary({ ...november, previousProfitPence: 330_020 })).toContain("about the same as October");
   });
 
+  it("works out the change from the profits as they're shown", () => {
+    // £3,300.40 shows as £3,300 and £2,400.60 as £2,401, so the change is £899, not £900.
+    const f = { ...november, profitPence: 330_040, previousProfitPence: 240_060 };
+    expect(templateSummary(f)).toContain("so you made £3,300. That's £899 better than October.");
+    expect(templateSummary({ ...november, profitPence: 330_040, previousProfitPence: 329_960 })).toContain(
+      "about the same as October",
+    );
+  });
+
   it("knows when there's nothing to say", () => {
     expect(hasActivity({ ...november, inPence: 0, outPence: 0, outstandingPence: 0 })).toBe(false);
     expect(hasActivity(november)).toBe(true);

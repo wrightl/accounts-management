@@ -56,6 +56,11 @@ export function pounds(pence: number): string {
   return `£${Math.round(Math.abs(pence) / 100).toLocaleString("en-GB")}`;
 }
 
+/** Pence to whole pounds, rounded as {@link pounds} writes them, keeping the sign. */
+function wholePounds(pence: number): number {
+  return Math.sign(pence) * Math.round(Math.abs(pence) / 100);
+}
+
 function dayMonth(iso: string): string {
   return `${Number(iso.slice(8, 10))} ${monthName(iso.slice(0, 7))}`;
 }
@@ -83,8 +88,10 @@ export function summaryDraft(f: MonthFigures): SummaryDraft {
     values.loss = pounds(f.profitPence);
     out.push(`In ${f.monthName} you earned {money_in} and spent {money_out}, so you spent {loss} more than you earned.`);
   }
-  const change = f.profitPence - f.previousProfitPence;
-  if (pounds(change) === "£0") {
+  // From the profits as each month's summary shows them, in whole pounds, so
+  // the change always matches the two figures people can see.
+  const change = (wholePounds(f.profitPence) - wholePounds(f.previousProfitPence)) * 100;
+  if (change === 0) {
     out.push(`That's about the same as ${f.previousMonthName}.`);
   } else if (change > 0) {
     values.better_by = pounds(change);
