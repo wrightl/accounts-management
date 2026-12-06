@@ -1,0 +1,179 @@
+import "server-only";
+import { generateText } from "ai";
+import { and, eq, isNull, lt } from "drizzle-orm";
+import { getDb } from "@/db";
+import { companies, monthlySummaries } from "@/db/schema";
+import { BULK_MODEL, aiGatewayConfigured } from "@/lib/ai/models";
+import { todayIsoDate } from "@/lib/dates";
+import { getUpcomingDeadlines } from "@/lib/deadlines/queries";
+import { aiCallAllowed } from "@/lib/demo/guard";
+import { getDashboardKpis } from "@/lib/invoices/queries";
+import {
+  hasActivity,
+  monthName,
+  monthRange,
+  nextStep,
+  previousMonth,
+  summarySentences,
+  templateSummary,
+  usesOnlyNumbersFrom,
+  type MonthFigures,
+} from "@/lib/month-summary/compose";
+import { notify } from "@/lib/notifications/create";
+import { getExpenseByCategory, getProfitAndLoss } from "@/lib/reports/queries";
+
+/** Summaries are made in the first days of the month, so a missed run catches up. */
+export const SUMMARY_DAYS = 7;
+
+/**
+ * The month's figures, from the same queries as the Reports page (profit)
+ * and the Overview (what clients owe), so the summary can't disagree with
+ * either.
+ */
+export async function monthFigures(companyId: string, month: string, today: string): Promise<MonthFigures> {
+  const range = monthRange(month);
+  const before = monthRange(previousMonth(month));
+  const [pnl, previous, kpis, costs, deadlines] = await Promise.all([
+    getProfitAndLoss(companyId, range.from, range.to),
+    getProfitAndLoss(companyId, before.from, before.to),
+    getDashboardKpis(companyId),
+    getExpenseByCategory(companyId, range.from, range.to),
+    getUpcomingDeadlines(companyId, 30, today),
+  ]);
+  const top = costs[0];
+  const next = deadlines.find((d) => d.daysLeft >= 0);
+  return {
+    month,
+    monthName: monthName(month),
+    previousMonthName: monthName(previousMonth(month)),
+    inPence: pnl.incomePence + pnl.otherIncomePence,
+    outPence: pnl.expensePence,
+    profitPence: pnl.profitPence,
+    previousProfitPence: previous.profitPence,
+    outstandingPence: kpis.outstandingPence,
+    outstandingCount: kpis.outstandingCount,
+    overduePence: kpis.overduePence,
+    topCost: top && top.totalPence > 0 ? { category: top.category, pence: top.totalPence } : null,
+    nextDeadline: next ? { label: next.label, dueDate: next.dueDate } : null,
+  };
+}
+
+/**
+ * The AI's wording of the fixed sentences, or null when AI isn't set up, the
+ * call fails, or the wording has a number the fixed sentences don't. The AI
+ * only rewords: it is given the sentences, not the books.
+ */
+export async function aiWording(companyId: string, sentences: string[]): Promise<string | null> {
+  if (!aiGatewayConfigured() || !(await aiCallAllowed(companyId))) return null;
+  const source = sentences.join(" ");
+  try {
+    const { text } = await generateText({
+      model: BULK_MODEL,
+      instructions: `You reword a short monthly summary for the owner of a UK small business so it reads naturally when read aloud.
+Write 3 to 5 sentences of plain UK English, speaking to the owner as "you". Use no accounting jargon.
+Keep every amount and number exactly as written, with its £ sign. Add no other numbers, dates or facts, and give no advice.
+Reply with the summary only.`,
+      prompt: source,
+    });
+    const worded = text.trim().replace(/\s+/g, " ");
+    if (!worded || worded.length > 600 || !usesOnlyNumbersFrom(worded, source)) return null;
+    return worded;
+  } catch (error) {
+    console.warn(
+      JSON.stringify({
+        level: "warn",
+        msg: "month_summary.ai_failed",
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+    return null;
+  }
+}
+
+/**
+ * Make a company's summary for a month, once. The fixed-words summary is
+ * written first, claiming the month, so a second run finds it and stops;
+ * only the run that claimed it asks the AI and sends the notification.
+ */
+export async function makeMonthSummary(
+  companyId: string,
+  month: string,
+  today: string = todayIsoDate(),
+): Promise<"made" | "exists" | "quiet"> {
+  const figures = await monthFigures(companyId, month, today);
+  if (!hasActivity(figures)) return "quiet";
+  const db = getDb();
+  const [claimed] = await db
+    .insert(monthlySummaries)
+    .values({ companyId, month, text: templateSummary(figures), figures, source: "template" })
+    .onConflictDoNothing()
+    .returning({ id: monthlySummaries.id });
+  if (!claimed) return "exists";
+
+  let text = templateSummary(figures);
+  const worded = await aiWording(companyId, summarySentences(figures));
+  if (worded) {
+    text = `${worded} ${nextStep(figures)}`;
+    await db
+      .update(monthlySummaries)
+      .set({ text, source: "ai" })
+      .where(and(eq(monthlySummaries.id, claimed.id), eq(monthlySummaries.companyId, companyId)));
+  }
+
+  await notify({
+    companyId,
+    type: "month.summary",
+    title: `Your ${figures.monthName} explained`,
+    body: text,
+    href: "/dashboard#month-summary",
+    entityType: "monthly_summary",
+    entityId: claimed.id,
+    dedupeKey: `month.summary:${companyId}:${month}`,
+    awaitEmail: true,
+  });
+  return "made";
+}
+
+/**
+ * The daily job's part: in the first {@link SUMMARY_DAYS} days of a month,
+ * each company that was set up before the month began gets last month's
+ * summary if it hasn't one.
+ */
+export async function runMonthlySummaries(today: string = todayIsoDate()) {
+  if (Number(today.slice(8, 10)) > SUMMARY_DAYS) return { made: 0, quiet: 0, failed: 0 };
+  const month = previousMonth(today.slice(0, 7));
+  const rows = await getDb()
+    .select({ id: companies.id })
+    .from(companies)
+    .where(and(isNull(companies.suspendedAt), lt(companies.createdAt, new Date(`${today.slice(0, 7)}-01T00:00:00Z`))));
+  const counts = { made: 0, quiet: 0, failed: 0 };
+  for (const company of rows) {
+    try {
+      const result = await makeMonthSummary(company.id, month, today);
+      if (result === "made") counts.made += 1;
+      if (result === "quiet") counts.quiet += 1;
+    } catch (error) {
+      counts.failed += 1;
+      console.error(
+        JSON.stringify({
+          level: "error",
+          msg: "month_summary.failed",
+          companyId: company.id,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
+  }
+  return counts;
+}
+
+/** Last month's summary, shown on the Overview through this month. */
+export async function latestMonthSummary(companyId: string, today: string = todayIsoDate()) {
+  const month = previousMonth(today.slice(0, 7));
+  const [row] = await getDb()
+    .select({ month: monthlySummaries.month, text: monthlySummaries.text })
+    .from(monthlySummaries)
+    .where(and(eq(monthlySummaries.companyId, companyId), eq(monthlySummaries.month, month)))
+    .limit(1);
+  return row ? { ...row, monthName: monthName(row.month) } : null;
+}

@@ -19,6 +19,7 @@ export async function runDailyCron() {
   let billingEmails: Record<string, unknown> = { skipped: "no database" };
   let notifications: Record<string, unknown> = { skipped: "no database" };
   let weeklyClose: Record<string, unknown> = { skipped: "no database" };
+  let monthSummaries: Record<string, unknown> = { skipped: "no database" };
   let vatObligations: Record<string, unknown> = { skipped: "no database" };
   let incomeTax: Record<string, unknown> = { skipped: "no database" };
   let demoCopies: Record<string, unknown> = { skipped: "no database" };
@@ -50,6 +51,8 @@ export async function runDailyCron() {
     notifications = await runNotificationScanners();
     const { sendWeeklyCloseDigests } = await import("@/lib/close/digest");
     weeklyClose = await sendWeeklyCloseDigests();
+    const { runMonthlySummaries } = await import("@/lib/month-summary/summaries");
+    monthSummaries = await runMonthlySummaries();
     await updatePlatformSettings({ lastCronDailyAt: new Date() });
   }
 
@@ -62,6 +65,7 @@ export async function runDailyCron() {
     billingEmails,
     notifications,
     weeklyClose,
+    monthSummaries,
     vatObligations,
     incomeTax,
     demoCopies,

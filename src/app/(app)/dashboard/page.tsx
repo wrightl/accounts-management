@@ -33,6 +33,8 @@ import { stepsFor } from "@/lib/data-onboarding/steps";
 import { PageHeader } from "@/components/ui/page-header";
 import { TodayCard } from "@/components/today/today-card";
 import { getTodayList, type TodayList } from "@/lib/today/queries";
+import { MonthSummaryCard } from "@/components/month-summary/month-summary-card";
+import { latestMonthSummary } from "@/lib/month-summary/summaries";
 
 type MenuPrompt =
   | { kind: "questions" }
@@ -97,6 +99,7 @@ export default async function DashboardOverview({
   let safeToPay: Awaited<ReturnType<typeof getSafeToPay>> | null = null;
   let menuPrompt: MenuPrompt | null = null;
   let todayList: TodayList | null = null;
+  let monthSummary: Awaited<ReturnType<typeof latestMonthSummary>> = null;
 
   if (!allowed(user, "accounts:read")) {
     loadError = "no_permission";
@@ -122,6 +125,8 @@ export default async function DashboardOverview({
           return null;
         },
       );
+      // Secondary: last month's summary, never breaking the dashboard.
+      monthSummary = await latestMonthSummary(user.companyId).catch(() => null);
     } catch (err) {
       loadError = "query_failed";
       console.warn(
@@ -239,6 +244,9 @@ export default async function DashboardOverview({
             />
           ) : null}
           {todayList ? <TodayCard list={todayList} className="mt-6" /> : null}
+          {monthSummary ? (
+            <MonthSummaryCard monthName={monthSummary.monthName} text={monthSummary.text} className="mt-6" />
+          ) : null}
           <HeroKpis heroes={overview.heroes} period={overview.periodKey} />
 
           <section
