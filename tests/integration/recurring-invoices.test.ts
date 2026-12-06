@@ -68,6 +68,8 @@ async function insertTemplate(
     occurrenceCount: number;
     clientEmail: string | null;
     currency: string;
+    frequency: "monthly" | "quarterly" | "yearly";
+    anchorMonth: number | null;
   }> = {},
 ) {
   const [client] = await db
@@ -95,6 +97,8 @@ async function insertTemplate(
       maxOccurrences: overrides.maxOccurrences ?? null,
       occurrenceCount: overrides.occurrenceCount ?? 0,
       currency: overrides.currency ?? "GBP",
+      frequency: overrides.frequency ?? "monthly",
+      anchorMonth: overrides.anchorMonth ?? null,
       nextRunOn: "2026-03-15",
     })
     .returning();
@@ -214,6 +218,59 @@ describe("generateRecurringInvoices (PGlite)", () => {
     if (!second.ok) {
       expect(second.error).toMatch(/this month/i);
     }
+  });
+});
+
+describe("quarterly and yearly recurring invoices", () => {
+  it("generates a quarterly invoice only in its months, then points at the next quarter", async () => {
+    const { tmpl } = await insertTemplate({ dayOfMonth: 15, frequency: "quarterly", anchorMonth: 4 });
+
+    const march = await generateRecurringInvoices({ today: "2026-03-15" });
+    expect(march.generated).toBe(0);
+
+    const april = await generateRecurringInvoices({ today: "2026-04-15" });
+    expect(april.generated).toBe(1);
+    const [after] = await db.select().from(recurringInvoices).where(eq(recurringInvoices.id, tmpl.id));
+    expect(after.nextRunOn).toBe("2026-07-15");
+
+    const may = await generateRecurringInvoices({ today: "2026-05-15" });
+    expect(may.generated).toBe(0);
+
+    const july = await generateRecurringInvoices({ today: "2026-07-15" });
+    expect(july.generated).toBe(1);
+    expect(await db.select().from(invoices)).toHaveLength(2);
+  });
+
+  it("generates a yearly invoice once a year", async () => {
+    const { tmpl } = await insertTemplate({ dayOfMonth: 1, frequency: "yearly", anchorMonth: 3 });
+    expect((await generateRecurringInvoices({ today: "2026-03-01" })).generated).toBe(1);
+    expect((await generateRecurringInvoices({ today: "2026-04-01" })).generated).toBe(0);
+    const [after] = await db.select().from(recurringInvoices).where(eq(recurringInvoices.id, tmpl.id));
+    expect(after.nextRunOn).toBe("2027-03-01");
+  });
+
+  it("allows one Generate now per quarter, and the run skips a quarter already invoiced", async () => {
+    const { tmpl } = await insertTemplate({ dayOfMonth: 15, frequency: "quarterly", anchorMonth: 1 });
+
+    const early = await generateRecurringInvoiceForTemplate(tmpl.id, { today: "2026-05-20" });
+    expect(early.ok).toBe(true);
+
+    const again = await generateRecurringInvoiceForTemplate(tmpl.id, { today: "2026-06-10" });
+    expect(again.ok).toBe(false);
+    if (!again.ok) expect(again.error).toMatch(/this quarter/i);
+
+    // The April quarter (April to June) has its invoice; July starts a new one.
+    const [after] = await db.select().from(recurringInvoices).where(eq(recurringInvoices.id, tmpl.id));
+    expect(after.nextRunOn).toBe("2026-07-15");
+    expect((await generateRecurringInvoices({ today: "2026-07-15" })).generated).toBe(1);
+  });
+
+  it("refuses a quarterly or yearly schedule without a month", async () => {
+    await expect(insertTemplate({ frequency: "yearly", anchorMonth: null })).rejects.toThrow();
+  });
+
+  it("refuses a month on a monthly schedule", async () => {
+    await expect(insertTemplate({ frequency: "monthly", anchorMonth: 4 })).rejects.toThrow();
   });
 });
 

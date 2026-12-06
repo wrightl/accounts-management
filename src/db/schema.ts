@@ -2090,6 +2090,13 @@ export const recurringInvoices = pgTable(
     notes: text("notes"),
     /** Day of month to generate (1–28). */
     dayOfMonth: integer("day_of_month").notNull().default(1),
+    /** monthly, quarterly or yearly. */
+    frequency: text("frequency").notNull().default("monthly"),
+    /**
+     * Quarterly and yearly only: a month the schedule runs in (1–12). Quarterly
+     * also runs every third month from it; null for monthly.
+     */
+    anchorMonth: integer("anchor_month"),
     /** After create: leave as draft, or email via outbox. */
     onGenerate: text("on_generate").notNull().default("draft"),
     /** Stop generating after this calendar date (inclusive last day). */
@@ -2110,6 +2117,14 @@ export const recurringInvoices = pgTable(
       sql`${t.dayOfMonth} >= 1 and ${t.dayOfMonth} <= 28`,
     ),
     check("recurring_invoices_on_generate", sql`${t.onGenerate} in ('draft', 'send')`),
+    check(
+      "recurring_invoices_frequency",
+      sql`${t.frequency} in ('monthly', 'quarterly', 'yearly')`,
+    ),
+    check(
+      "recurring_invoices_anchor_month",
+      sql`(${t.frequency} = 'monthly' and ${t.anchorMonth} is null) or (${t.frequency} <> 'monthly' and ${t.anchorMonth} is not null and ${t.anchorMonth} between 1 and 12)`,
+    ),
   ],
 );
 

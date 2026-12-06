@@ -12,6 +12,12 @@ import { useFieldErrors } from "@/components/ui/use-field-errors";
 import { expenseCurrencySymbol, formatMoney, invoiceTotals, poundsToPence } from "@/lib/money";
 import { DOCUMENT_CURRENCIES, STERLING } from "@/lib/currency";
 import {
+  canonicalAnchorMonth,
+  describeSchedule,
+  scheduledMonthNames,
+  type RecurringFrequency,
+} from "@/lib/invoices/recurring";
+import {
   createRecurringInvoice,
   updateRecurringInvoice,
 } from "@/actions/recurring-invoices";
@@ -29,6 +35,17 @@ import {
 import type { TaxCode } from "@/lib/tax-codes";
 import { Plus, Trash2 } from "lucide-react";
 import { PAGE_WIDTH } from "@/components/ui/page-width";
+
+const MONTHS = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
+/** The three sets of months a quarterly schedule can run in, keyed 1–3. */
+const QUARTER_OPTIONS = [1, 2, 3].map((anchor) => ({
+  value: String(anchor),
+  label: scheduledMonthNames({ frequency: "quarterly", anchorMonth: anchor }).join(", "),
+}));
 
 export interface RecurringLineDraft {
   key: string;
@@ -60,6 +77,7 @@ export function RecurringInvoiceForm({
   initialLines,
   vatRegistered = false,
   defaultVatRate = 0,
+  defaultAnchorMonth = 1,
 }: {
   mode: "create" | "edit";
   clients: {
@@ -75,6 +93,8 @@ export function RecurringInvoiceForm({
     notes: string | null;
     currency: string;
     dayOfMonth: number;
+    frequency: RecurringFrequency;
+    anchorMonth: number | null;
     onGenerate: "draft" | "send";
     endsOn: string | null;
     maxOccurrences: number | null;
@@ -83,6 +103,8 @@ export function RecurringInvoiceForm({
   initialLines?: RecurringLineDraft[];
   vatRegistered?: boolean;
   defaultVatRate?: number;
+  /** Month a new quarterly or yearly schedule starts in, until the person picks one. */
+  defaultAnchorMonth?: number;
 }) {
   const router = useRouter();
   const {
@@ -111,6 +133,14 @@ export function RecurringInvoiceForm({
   const [enabled, setEnabled] = useState(template?.enabled ?? true);
   // Follows the client's default until picked by hand.
   const [currency, setCurrency] = useState(template?.currency ?? STERLING);
+  const [frequency, setFrequency] = useState<RecurringFrequency>(template?.frequency ?? "monthly");
+  const [anchorMonth, setAnchorMonth] = useState(String(template?.anchorMonth ?? defaultAnchorMonth));
+  const [dayOfMonth, setDayOfMonth] = useState(String(template?.dayOfMonth ?? 1));
+  const scheduleDay = Number(dayOfMonth);
+  const schedulePreview =
+    Number.isInteger(scheduleDay) && scheduleDay >= 1 && scheduleDay <= 28
+      ? `${describeSchedule(scheduleDay, { frequency, anchorMonth: Number(anchorMonth) })}.`
+      : "Day must be between 1 and 28.";
   const [currencyTouched, setCurrencyTouched] = useState(Boolean(template));
 
   const totals = useMemo(() => {
@@ -258,6 +288,69 @@ export function RecurringInvoiceForm({
           ) : null}
         </div>
         <div>
+          <Label htmlFor="frequency" required>
+            Repeats
+          </Label>
+          <Select
+            id="frequency"
+            name="frequency"
+            value={frequency}
+            disabled={pending}
+            aria-invalid={Boolean(fieldErrors.frequency)}
+            aria-describedby={fieldErrors.frequency ? "frequency-error" : undefined}
+            onChange={(e) => {
+              clearField("frequency");
+              clearField("anchorMonth");
+              setFrequency(e.target.value as RecurringFrequency);
+            }}
+          >
+            <option value="monthly">Every month</option>
+            <option value="quarterly">Every 3 months</option>
+            <option value="yearly">Every year</option>
+          </Select>
+          <FieldError id="frequency-error">{fieldErrors.frequency}</FieldError>
+        </div>
+        {frequency !== "monthly" ? (
+          <div>
+            <Label htmlFor="anchorMonth" required>
+              {frequency === "yearly" ? "Month" : "Runs in"}
+            </Label>
+            <Select
+              id="anchorMonth"
+              name="anchorMonth"
+              value={
+                frequency === "quarterly"
+                  ? String(canonicalAnchorMonth("quarterly", Number(anchorMonth)))
+                  : anchorMonth
+              }
+              disabled={pending}
+              aria-invalid={Boolean(fieldErrors.anchorMonth)}
+              aria-describedby={
+                [fieldErrors.anchorMonth ? "anchorMonth-error" : null, "schedule-preview"]
+                  .filter(Boolean)
+                  .join(" ")
+              }
+              onChange={(e) => {
+                clearField("anchorMonth");
+                setAnchorMonth(e.target.value);
+              }}
+            >
+              {frequency === "quarterly"
+                ? QUARTER_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))
+                : MONTHS.map((name, i) => (
+                    <option key={name} value={String(i + 1)}>
+                      {name}
+                    </option>
+                  ))}
+            </Select>
+            <FieldError id="anchorMonth-error">{fieldErrors.anchorMonth}</FieldError>
+          </div>
+        ) : null}
+        <div>
           <Label htmlFor="dayOfMonth" required>
             Day of month
           </Label>
@@ -267,17 +360,22 @@ export function RecurringInvoiceForm({
             type="number"
             min={1}
             max={28}
-            defaultValue={String(template?.dayOfMonth ?? 1)}
+            value={dayOfMonth}
             disabled={pending}
             aria-invalid={Boolean(fieldErrors.dayOfMonth)}
             aria-describedby={
-              fieldErrors.dayOfMonth ? "dayOfMonth-error" : undefined
+              [fieldErrors.dayOfMonth ? "dayOfMonth-error" : null, "schedule-preview"]
+                .filter(Boolean)
+                .join(" ")
             }
-            onChange={() => clearField("dayOfMonth")}
+            onChange={(e) => {
+              clearField("dayOfMonth");
+              setDayOfMonth(e.target.value);
+            }}
           />
           <FieldError id="dayOfMonth-error">{fieldErrors.dayOfMonth}</FieldError>
-          <p className="mt-1 text-xs text-muted">
-            1–28. Invoice is generated on this day each month.
+          <p id="schedule-preview" className="mt-1 text-xs text-muted" aria-live="polite">
+            {schedulePreview}
           </p>
         </div>
         <div>

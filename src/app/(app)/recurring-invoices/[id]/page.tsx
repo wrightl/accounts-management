@@ -77,7 +77,7 @@ export default async function RecurringInvoiceDetailPage({
                                 </Link>
                             )}
                             {' · '}
-                            Day {template.dayOfMonth} each month
+                            {template.scheduleDescription}
                             {' · '}
                             {template.enabled ? 'Active' : 'Paused'}
                             {' · '}

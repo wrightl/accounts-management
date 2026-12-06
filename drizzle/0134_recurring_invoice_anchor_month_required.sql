@@ -1,0 +1,2 @@
+ALTER TABLE "recurring_invoices" DROP CONSTRAINT "recurring_invoices_anchor_month";--> statement-breakpoint
+ALTER TABLE "recurring_invoices" ADD CONSTRAINT "recurring_invoices_anchor_month" CHECK (("recurring_invoices"."frequency" = 'monthly' and "recurring_invoices"."anchor_month" is null) or ("recurring_invoices"."frequency" <> 'monthly' and "recurring_invoices"."anchor_month" is not null and "recurring_invoices"."anchor_month" between 1 and 12));

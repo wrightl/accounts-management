@@ -9,7 +9,12 @@ import {
   todayIsoDate,
   type InvoiceStatus,
 } from "@/lib/invoices/status";
-import type { RecurringLineTemplate } from "@/lib/invoices/recurring";
+import {
+  describeSchedule,
+  shortScheduleLabel,
+  toFrequency,
+  type RecurringLineTemplate,
+} from "@/lib/invoices/recurring";
 import { type ListPaging, fetchPage } from "@/lib/list-paging";
 
 function recurringListQuery(companyId: string) {
@@ -20,6 +25,8 @@ function recurringListQuery(companyId: string) {
       clientId: recurringInvoices.clientId,
       clientName: clientDisplayNameSql.as("client_name"),
       dayOfMonth: recurringInvoices.dayOfMonth,
+      frequency: recurringInvoices.frequency,
+      anchorMonth: recurringInvoices.anchorMonth,
       onGenerate: recurringInvoices.onGenerate,
       endsOn: recurringInvoices.endsOn,
       maxOccurrences: recurringInvoices.maxOccurrences,
@@ -51,6 +58,10 @@ function toRecurringListItem(r: RecurringListRow) {
     clientId: r.clientId,
     clientName: r.clientName,
     dayOfMonth: r.dayOfMonth,
+    scheduleLabel: shortScheduleLabel(r.dayOfMonth, {
+      frequency: toFrequency(r.frequency),
+      anchorMonth: r.anchorMonth,
+    }),
     onGenerate: r.onGenerate as "draft" | "send",
     endsOn: r.endsOn,
     maxOccurrences: r.maxOccurrences,
@@ -137,9 +148,15 @@ export async function getRecurringInvoiceDetail(
     0,
   );
 
+  const frequency = toFrequency(rows[0].template.frequency);
   return {
     template: {
       ...rows[0].template,
+      frequency,
+      scheduleDescription: describeSchedule(rows[0].template.dayOfMonth, {
+        frequency,
+        anchorMonth: rows[0].template.anchorMonth,
+      }),
       onGenerate: rows[0].template.onGenerate as "draft" | "send",
       lineTemplate: lines,
       grossPence,
