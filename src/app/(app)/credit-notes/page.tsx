@@ -13,6 +13,7 @@ import { listPageHref, parseListPaging } from "@/lib/list-paging";
 import { defineTableSort, parseTableSort } from "@/lib/table-sort";
 import { DisplayDate } from "@/components/date-format-provider";
 import { PageHeader } from "@/components/ui/page-header";
+import { Term } from "@/components/ui/term";
 
 /** "created" is the loaded order (newest first) and has no header. */
 const SORT = defineTableSort({
@@ -44,7 +45,7 @@ export default async function CreditNotesPage({
       <PageHeader
         backHref="/invoices"
         backLabel="Invoices"
-        title="Credit notes"
+        title={<Term id="creditNotes" />}
         description="Corrections and refunds against invoices you've already sent."
       />
 

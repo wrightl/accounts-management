@@ -41,17 +41,10 @@ import {
   roleUpdateRawFromFormData,
   updateUserRawFromFormData,
 } from "@/lib/users/schema";
-import {
-  parseUiPrefs,
-  parseUiPrefsInput,
-  UI_PREFS_COOKIE,
-  uiPrefsFromFormData,
-  serializeUiPrefsCookie,
-  type UiPrefs,
-} from "@/lib/ui-prefs";
+import { parseUiPrefs, parseUiPrefsInput, uiPrefsFromFormData } from "@/lib/ui-prefs";
+import { saveOwnUiPrefs } from "@/lib/ui-prefs.server";
 import type { ActionResult } from "@/actions/result";
 import { redirect } from "next/navigation";
-import { cookies } from "next/headers";
 
 async function clerkProfileImageFile(file: File): Promise<File> {
   const bytes = Buffer.from(await file.arrayBuffer());
@@ -445,16 +438,6 @@ export async function updateOwnProfile(formData: FormData): Promise<ActionResult
   return { ok: true, id: localUserId };
 }
 
-async function writeUiPrefsCookie(prefs: UiPrefs) {
-  const jar = await cookies();
-  jar.set(UI_PREFS_COOKIE, serializeUiPrefsCookie(prefs), {
-    path: "/",
-    maxAge: 31536000,
-    sameSite: "lax",
-    httpOnly: false,
-  });
-}
-
 export async function updateOwnUiPrefs(formData: FormData): Promise<ActionResult> {
   const parsed = parseUiPrefsInput(uiPrefsFromFormData(formData));
   if (!parsed.ok) {
@@ -471,8 +454,6 @@ export async function updateOwnUiPrefs(formData: FormData): Promise<ActionResult
 
   const session = authz.user;
   const localUserId = await ensureLocalUser(session);
-  const prefs = parseUiPrefs(parsed.data);
-
   const db = getDb();
   const [target] = await db
     .select({ id: users.id })
@@ -481,12 +462,9 @@ export async function updateOwnUiPrefs(formData: FormData): Promise<ActionResult
     .limit(1);
   if (!target) return { ok: false, error: "User not found" };
 
-  await db
-    .update(users)
-    .set({ uiPrefs: prefs })
-    .where(eq(users.id, localUserId));
-
-  await writeUiPrefsCookie(prefs);
+  // Simple view and everyday words are saved on Settings → Menu and view, not here.
+  const { view: _view, language: _language, ...ownPrefs } = parseUiPrefs(parsed.data);
+  await saveOwnUiPrefs(localUserId, ownPrefs);
 
   if (session.companyId) {
     await writeAudit({

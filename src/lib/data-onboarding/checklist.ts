@@ -22,6 +22,13 @@ export interface OnboardingFacts {
   totalShares: number | null;
   activeShareSum: number;
   financialYearEndMonth: number;
+  /**
+   * What's filled in of the details that go on invoices. Null for a company
+   * that signed up before they moved out of the sign-up form, which asked for them.
+   */
+  businessDetails: { address: boolean; bank: boolean; logo: boolean } | null;
+  /** Whether anyone has the accountant role here, an invite not yet accepted included. */
+  hasAccountant: boolean;
 }
 
 export interface OnboardingRecord {
@@ -92,6 +99,33 @@ function bankStep(facts: OnboardingFacts, start: string | null, fmt: DateFormat)
   return auto("done", `${plural(accounts.length, "account")} · from ${formatIsoDate(earliest, fmt)}`);
 }
 
+/** Done once the address and bank details are in; the logo is optional. */
+function businessDetailsStep(facts: OnboardingFacts): Auto {
+  // Sign-up asked for these before, so the step isn't new work for older companies.
+  if (!facts.businessDetails) return auto("not_applicable", "Asked when you signed up");
+  const { address, bank, logo } = facts.businessDetails;
+  const missing = [!address && "address", !bank && "bank details", !logo && "logo"].filter(
+    (m): m is string => Boolean(m),
+  );
+  if (address && bank) {
+    return auto("done", logo ? null : "You can still add a logo");
+  }
+  if (address || bank || logo) return auto("in_progress", `Still to add: ${missing.join(", ")}`);
+  return auto("todo");
+}
+
+/**
+ * Done once anyone has the accountant role here. Otherwise it's only offered
+ * to companies that signed up with the new sign-up form (businessDetails is
+ * set from business_profile), so an older company's checklist doesn't gain
+ * a step or reopen.
+ */
+function accountantStep(facts: OnboardingFacts): Auto {
+  if (facts.hasAccountant) return auto("done", "Your accountant is invited");
+  if (!facts.businessDetails) return auto("not_applicable", "Invite them from Users any time");
+  return auto("todo");
+}
+
 function invoicesStep(facts: OnboardingFacts): Auto {
   const draft = facts.draftInvoiceBatchId
     ? { label: "Review the import in progress", href: `/invoices/import/${facts.draftInvoiceBatchId}?from=setup` }
@@ -133,6 +167,10 @@ function autoState(id: StepId, facts: OnboardingFacts, start: string | null, fmt
       return bankStep(facts, start, fmt);
     case "clients":
       return facts.clientCount > 0 ? auto("done", plural(facts.clientCount, "client")) : auto("todo");
+    case "business_details":
+      return businessDetailsStep(facts);
+    case "accountant":
+      return accountantStep(facts);
     case "invoices":
       return invoicesStep(facts);
     case "expenses":

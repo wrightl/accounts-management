@@ -49,6 +49,28 @@ describe("parsePlatformSettingsInput", () => {
     expect(bad.fieldErrors.stripePriceEssentialsMonthly).toMatch(/price_/);
   });
 
+  it("defaults the assistant model and rejects one that isn't provider/model", () => {
+    const blank = parsePlatformSettingsInput({
+      defaultReceiptOcrProvider: "local",
+      assistantModel: "",
+    });
+    expect(blank.ok && blank.data.assistantModel).toBe("anthropic/claude-sonnet-5.5");
+
+    const chosen = parsePlatformSettingsInput({
+      defaultReceiptOcrProvider: "local",
+      assistantModel: " google/gemini-3.8-flash ",
+    });
+    expect(chosen.ok && chosen.data.assistantModel).toBe("google/gemini-3.8-flash");
+
+    const bad = parsePlatformSettingsInput({
+      defaultReceiptOcrProvider: "local",
+      assistantModel: "gemini",
+    });
+    expect(bad.ok).toBe(false);
+    if (bad.ok) return;
+    expect(bad.fieldErrors.assistantModel).toMatch(/provider\/model/);
+  });
+
   it("rejects invalid gateway model with fieldErrors", () => {
     const result = parsePlatformSettingsInput({
       maintenanceBanner: "",

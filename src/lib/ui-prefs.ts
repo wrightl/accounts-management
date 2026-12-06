@@ -10,6 +10,10 @@ export const uiContrastSchema = z.enum(["default", "high"]);
 export const uiFontSchema = z.enum(["default", "readable"]);
 export const uiToastsSchema = z.enum(["auto", "stay"]);
 export const uiDateFormatSchema = z.enum(DATE_FORMATS);
+/** Simple hides pages, columns and panels that aren't needed day to day. */
+export const uiViewSchema = z.enum(["full", "simple"]);
+/** Plain swaps accounting terms for everyday words, with the formal term on hover. */
+export const uiLanguageSchema = z.enum(["standard", "plain"]);
 
 export const uiPrefsSchema = z.object({
   motion: uiMotionSchema.default("system"),
@@ -18,6 +22,8 @@ export const uiPrefsSchema = z.object({
   font: uiFontSchema.default("default"),
   toasts: uiToastsSchema.default("auto"),
   dateFormat: uiDateFormatSchema.default(DEFAULT_DATE_FORMAT),
+  view: uiViewSchema.default("full"),
+  language: uiLanguageSchema.default("standard"),
 });
 
 export type UiPrefs = z.infer<typeof uiPrefsSchema>;
@@ -29,6 +35,8 @@ export const DEFAULT_UI_PREFS: UiPrefs = {
   font: "default",
   toasts: "auto",
   dateFormat: DEFAULT_DATE_FORMAT,
+  view: "full",
+  language: "standard",
 };
 
 /** Normalise unknown JSON (DB / cookie) into a full prefs object. */
@@ -46,6 +54,8 @@ export function uiPrefsFromFormData(formData: FormData): Record<string, unknown>
     font: formData.get("font") || "default",
     toasts: formData.get("toasts") || "auto",
     dateFormat: formData.get("dateFormat") || DEFAULT_DATE_FORMAT,
+    view: formData.get("view") || "full",
+    language: formData.get("language") || "standard",
   };
 }
 
@@ -61,6 +71,8 @@ export function uiPrefsHtmlAttributes(prefs: UiPrefs): Record<string, string> {
   if (prefs.contrast !== "default") attrs["data-ui-contrast"] = prefs.contrast;
   if (prefs.font !== "default") attrs["data-ui-font"] = prefs.font;
   if (prefs.toasts !== "auto") attrs["data-ui-toasts"] = prefs.toasts;
+  if (prefs.view !== "full") attrs["data-ui-view"] = prefs.view;
+  if (prefs.language !== "standard") attrs["data-ui-language"] = prefs.language;
   return attrs;
 }
 

@@ -80,6 +80,7 @@ describe("completeOnboarding", () => {
     form.set("legalName", "Should Not Exist Ltd");
     form.set("companyNumber", "12345678");
     form.set("financialYearEndMonth", "3");
+    form.set("vatRegistered", "no");
 
     const result = await completeOnboarding(form);
     expect(result.ok).toBe(false);

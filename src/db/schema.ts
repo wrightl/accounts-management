@@ -21,6 +21,8 @@ import type { GenericCsvMapping } from "@/lib/bank/types";
 import type { ParsedInvoice } from "@/lib/invoices/import/parse";
 import { TAX_CODES } from "@/lib/tax-codes";
 import { VAT_ACCOUNTING_SCHEMES } from "@/lib/vat-schemes";
+import type { BusinessProfile } from "@/lib/onboarding/business";
+import type { DeadlineReminderSteps } from "@/lib/deadlines/reminder-steps";
 
 /**
  * Currency columns shared by client documents (invoices, quotes, orders).
@@ -304,6 +306,11 @@ export const companies = pgTable("companies", {
    * check on when Making Tax Digital for Income Tax applies to them.
    */
   itsaQualifyingIncome: jsonb("itsa_qualifying_income").$type<Record<string, number>>(),
+  /**
+   * What the owner said about the business at sign-up, in everyday words
+   * (src/lib/onboarding/business.ts). Null for companies set up before it was asked.
+   */
+  businessProfile: jsonb("business_profile").$type<BusinessProfile>(),
   /** Sole trader only: the member who owns the business. Null means the earliest admin. */
   ownerUserId: uuid("owner_user_id").references((): AnyPgColumn => users.id, {
     onDelete: "set null",
@@ -992,7 +999,7 @@ export const expenses = pgTable(
      * reviewer, who still picks the status when approving.
      */
     statedPaymentSource: expensePaymentSourceEnum("stated_payment_source"),
-    /** "email" (said in the claim) or "reply" (answered our question). */
+    /** "email" (said in the claim), "reply" (answered our question) or "assistant" (told the AI assistant). */
     statedPaymentSourceVia: text("stated_payment_source_via"),
     /** Last four digits of the card shown on the receipt, when it shows one. */
     receiptCardLast4: text("receipt_card_last4"),
@@ -1044,7 +1051,7 @@ export const expenses = pgTable(
     check("expenses_ref_number_assigned", sql`${t.refNumber} > 0`),
     check(
       "expenses_stated_payment_source_via_known",
-      sql`${t.statedPaymentSourceVia} is null or ${t.statedPaymentSourceVia} in ('email', 'reply')`,
+      sql`${t.statedPaymentSourceVia} is null or ${t.statedPaymentSourceVia} in ('email', 'reply', 'assistant')`,
     ),
   ],
 );
@@ -2231,6 +2238,10 @@ export const platformSettings = pgTable("platform_settings", {
   defaultReceiptOcrModel: text("default_receipt_ocr_model")
     .notNull()
     .default("google/gemini-2.5-flash"),
+  /** AI Gateway model the bookkeeper answers questions with. */
+  assistantModel: text("assistant_model")
+    .notNull()
+    .default("anthropic/claude-sonnet-5.5"),
   lastCronDailyAt: timestamp("last_cron_daily_at", { withTimezone: true }),
   lastCronInboundAt: timestamp("last_cron_inbound_at", { withTimezone: true }),
   /** Stripe Price IDs for paid plans (managed in Platform → Settings). */
@@ -2490,6 +2501,8 @@ export const userNotificationPreferences = pgTable(
       .default(sql`'{}'::jsonb`),
     /** Push alerts say only "New notification in Alfa", so nothing shows on a locked phone. */
     hidePushDetails: boolean("hide_push_details").notNull().default(false),
+    /** When this person is reminded of filing deadlines; null means the defaults. */
+    deadlineReminders: jsonb("deadline_reminders").$type<DeadlineReminderSteps>(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
@@ -2956,6 +2969,141 @@ export const weeklyCloses = pgTable(
     snapshot: jsonb("snapshot").notNull(),
   },
   (t) => [index("idx_weekly_closes_company").on(t.companyId, t.closedAt)],
+);
+
+/**
+ * "Always put this payee in this category": applied to new bank rows as they
+ * arrive, before the bookkeeper suggests anything. A null category means the
+ * person said "Not for this payee", so Alfa stops offering a rule for it.
+ */
+export const categoryRules = pgTable(
+  "category_rules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    /** From `payeeKey` in src/lib/bookkeeper/learn.ts, e.g. "adobe creative". */
+    payeeKey: text("payee_key").notNull(),
+    /** The payee as it appeared when the rule was made, for showing it. */
+    payeeLabel: text("payee_label").notNull(),
+    category: text("category"),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("uniq_category_rules_payee").on(t.companyId, t.payeeKey)],
+);
+
+/** A Today list item someone chose "Not now" for, hidden for them until `until`. */
+export const todaySnoozes = pgTable(
+  "today_snoozes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** The item's stable key, such as `chase:<invoice id>` or `bank`. */
+    itemKey: text("item_key").notNull(),
+    /** Shown again from this date. */
+    until: date("until").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("uniq_today_snoozes").on(t.companyId, t.userId, t.itemKey)],
+);
+
+/**
+ * A scheduled notice already sent to someone by email or push only, so a
+ * second run of the daily job doesn't send it again. Notices shown in the app
+ * are deduped on the notification row itself.
+ */
+export const notificationSends = pgTable(
+  "notification_sends",
+  {
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    dedupeKey: text("dedupe_key").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("uniq_notification_sends").on(t.userId, t.dedupeKey)],
+);
+
+/** "Remind me tomorrow" or "next Monday" on a deadline reminder, for one person. */
+export const deadlineReminderSnoozes = pgTable(
+  "deadline_reminder_snoozes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    dueDate: date("due_date").notNull(),
+    /** Reminded again on this day; the usual reminders before it are held back. */
+    remindOn: date("remind_on").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("uniq_deadline_reminder_snoozes").on(t.companyId, t.userId, t.kind, t.dueDate)],
+);
+
+/**
+ * A private calendar link for one person in one company. Only a hash of the
+ * token is kept; resetting the link revokes the old row and adds a new one.
+ */
+export const calendarFeeds = pgTable(
+  "calendar_feeds",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("uniq_calendar_feeds_token").on(t.tokenHash),
+    uniqueIndex("uniq_calendar_feeds_active")
+      .on(t.companyId, t.userId)
+      .where(sql`${t.revokedAt} is null`),
+  ],
+);
+
+/**
+ * "Explain my month": one short summary per company per month, made once by
+ * the daily job in the first days of the next month.
+ */
+export const monthlySummaries = pgTable(
+  "monthly_summaries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    /** The month it covers, "2026-11". */
+    month: text("month").notNull(),
+    text: text("text").notNull(),
+    /** The figures it was written from, so it can be checked later. */
+    figures: jsonb("figures").$type<Record<string, unknown>>().notNull(),
+    /** "ai" when the AI worded it, "template" for the fixed words. */
+    source: text("source").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("uniq_monthly_summaries").on(t.companyId, t.month)],
 );
 
 export type DataOnboardingStatus = "active" | "paused" | "completed" | "dismissed";

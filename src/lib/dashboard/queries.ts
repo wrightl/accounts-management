@@ -205,6 +205,16 @@ export async function getCollectedInPeriod(
   from: string,
   to: string,
 ): Promise<number> {
+  const parts = await getCollectedPartsInPeriod(companyId, from, to);
+  return parts.receivedPence - parts.refundedPence;
+}
+
+/** Client payments received in a period, and refunds paid back to clients. */
+export async function getCollectedPartsInPeriod(
+  companyId: string,
+  from: string,
+  to: string,
+): Promise<{ receivedPence: number; refundedPence: number }> {
   const db = getDb();
   const [row] = await db
     .select({
@@ -220,7 +230,7 @@ export async function getCollectedInPeriod(
       ),
     );
   const refunds = await sumRefundsInPeriod(companyId, from, to, "sales");
-  return (row?.total ?? 0) - refunds;
+  return { receivedPence: row?.total ?? 0, refundedPence: refunds };
 }
 
 export async function getCollectedByMonth(
@@ -391,7 +401,7 @@ export async function getTopClientsByRevenue(
   return slices;
 }
 
-async function getUnbilledOnActiveOrders(companyId: string): Promise<number> {
+export async function getUnbilledOnActiveOrders(companyId: string): Promise<number> {
   const db = getDb();
   const active = await db
     .select({
@@ -542,7 +552,7 @@ export async function getDaysSalesOutstanding(companyId: string): Promise<number
 }
 
 /** Open quotes, leaving out accepted ones already turned into an order (counted there). */
-async function getQuotePipelinePence(companyId: string): Promise<number> {
+export async function getQuotePipelinePence(companyId: string): Promise<number> {
   const db = getDb();
   const [row] = await db
     .select({ total: sum(quotes.grossPence).mapWith(Number) })
@@ -659,11 +669,11 @@ export function earliestBooksDate(
     : earliest;
 }
 
-export async function getDashboardOverview(
-  companyId: string,
-  user: SessionUser,
-  periodRaw?: string | null,
-): Promise<DashboardOverviewData> {
+/**
+ * The period the Overview shows for a `?period=` value: an earlier financial
+ * year only if the books go back that far, otherwise this month.
+ */
+export async function resolveOverviewPeriod(companyId: string, periodRaw?: string | null) {
   const [settings, earliestInvoiceDate] = await Promise.all([
     getCompanySettings(companyId),
     getEarliestInvoiceDate(companyId),
@@ -678,9 +688,18 @@ export async function getDashboardOverview(
     pastYears.some((y) => y.value === parsedKey)
       ? parsedKey
       : "this-month";
-  const period = resolveDashboardPeriod(
-    periodKey,
-    settings.financialYearEndMonth,
+  const period = resolveDashboardPeriod(periodKey, settings.financialYearEndMonth);
+  return { settings, pastYears, periodKey, period };
+}
+
+export async function getDashboardOverview(
+  companyId: string,
+  user: SessionUser,
+  periodRaw?: string | null,
+): Promise<DashboardOverviewData> {
+  const { settings, pastYears, periodKey, period } = await resolveOverviewPeriod(
+    companyId,
+    periodRaw,
   );
   const chartWindow = dashboardChartMonths(
     periodKey,

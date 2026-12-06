@@ -392,6 +392,8 @@ export async function getInvoiceDetail(
 
 export interface DashboardKpis {
   outstandingPence: number;
+  /** Invoices with something still owed on them. */
+  outstandingCount: number;
   overduePence: number;
   invoicedThisMonthPence: number;
   outstandingFormatted: string;
@@ -422,6 +424,7 @@ export async function getDashboardKpis(companyId: string): Promise<DashboardKpis
     );
 
   let outstandingPence = 0;
+  let outstandingCount = 0;
   let overduePence = 0;
 
   if (open.length > 0) {
@@ -447,6 +450,7 @@ export async function getDashboardKpis(companyId: string): Promise<DashboardKpis
       const balance = invoiceAmountDue(settlementPence(inv, paidMap.get(inv.id) ?? 0, credits.get(inv.id)));
       if (balance === 0) continue;
       outstandingPence += balance;
+      outstandingCount += 1;
       const eff = effectiveStatus(inv.status as InvoiceStatus, inv.dueDate, today);
       if (eff === "overdue") overduePence += balance;
     }
@@ -472,6 +476,7 @@ export async function getDashboardKpis(companyId: string): Promise<DashboardKpis
 
   return {
     outstandingPence,
+    outstandingCount,
     overduePence,
     invoicedThisMonthPence,
     outstandingFormatted: formatGBP(outstandingPence),

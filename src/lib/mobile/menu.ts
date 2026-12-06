@@ -5,7 +5,7 @@ import { can, type Role } from "@/lib/roles";
 /**
  * Optional menu items this person shows on the web, after role, entity type
  * and whether AI is set up. The mobile app shows only these, so hiding a page
- * in Settings → Your menu hides it on the phone too.
+ * in Settings → Menu and view hides it on the phone too.
  */
 export function visibleMenuFeatures(
   role: Role | null | undefined,

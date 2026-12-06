@@ -4,6 +4,8 @@ import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { invoices } from "@/db/schema";
 import { writeAudit } from "@/lib/audit";
+import { sendReminderNow } from "@/lib/invoices/remind-now";
+import { isUuid } from "@/lib/labels/params";
 import { mutate } from "@/lib/mutate";
 import type { ActionResult } from "@/actions/result";
 
@@ -29,6 +31,28 @@ export async function setInvoiceChase(
         entityType: "invoice",
         entityId: id,
         meta: { enabled },
+      });
+      return { ok: true, id };
+    },
+    { paths: ["/invoices", `/invoices/${id}`, "/dashboard"] },
+  );
+}
+
+/** Email the client a payment reminder now, from the Today list or the invoice. */
+export async function sendInvoiceReminderNow(id: unknown): Promise<ActionResult> {
+  if (typeof id !== "string" || !isUuid(id)) return { ok: false, error: "Invoice not found" };
+  return mutate(
+    "accounts:write",
+    async ({ companyId, localUserId }) => {
+      const sent = await sendReminderNow(companyId, id, localUserId);
+      if (!sent.ok) return sent;
+      await writeAudit({
+        companyId,
+        actorUserId: localUserId,
+        action: "invoice.remind",
+        entityType: "invoice",
+        entityId: id,
+        meta: { to: sent.to, jobId: sent.jobId, step: sent.step, manual: true },
       });
       return { ok: true, id };
     },

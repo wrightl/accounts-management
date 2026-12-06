@@ -34,7 +34,6 @@ vi.mock("next/cache", () => ({
 }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
 vi.mock("@/lib/ai/models", () => ({
-  ASSISTANT_MODEL: "test/assistant",
   BULK_MODEL: "test/bulk",
   aiGatewayConfigured: () => false,
 }));

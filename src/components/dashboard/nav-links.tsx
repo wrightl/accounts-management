@@ -5,6 +5,7 @@ import { CircleHelp } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { HELP_NAV_ITEM, type NavGroup, type NavItem } from "./nav";
 import { NAV_ICONS } from "./nav-icons";
+import { TermWords } from "@/components/ui/term";
 
 function NavLabel({
   collapsed,
@@ -17,7 +18,7 @@ function NavLabel({
     <span
       aria-hidden="true"
       className={cn(
-        "whitespace-nowrap transition-opacity duration-200 ease-out",
+        "min-w-0 truncate transition-opacity duration-200 ease-out",
         collapsed ? "w-0 overflow-hidden opacity-0" : "opacity-100",
       )}
     >
@@ -92,7 +93,9 @@ function NavLink({
           />
         ) : null}
       </span>
-      <NavLabel collapsed={collapsed}>{item.label}</NavLabel>
+      <NavLabel collapsed={collapsed}>
+        {item.plainTerm ? <TermWords id={item.plainTerm} short /> : item.label}
+      </NavLabel>
       {showOverdueBadge && !collapsed ? (
         <span
           className="ml-auto shrink-0 rounded-full bg-brand px-1.5 py-0.5 text-xs font-medium tabular-nums text-navy"

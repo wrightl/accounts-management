@@ -16,6 +16,8 @@ const UI_ATTR_KEYS = [
   "data-ui-contrast",
   "data-ui-font",
   "data-ui-toasts",
+  "data-ui-view",
+  "data-ui-language",
 ] as const;
 
 function applyHtmlAttrs(prefs: UiPrefs) {

@@ -3,6 +3,7 @@ import type { EntityType } from "@/db/schema";
 import type { Role } from "@/lib/roles";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { glossaryEntries, lowerFirst } from "@/lib/plain-words";
 
 type HelpSection = {
   id: string;
@@ -29,6 +30,7 @@ const SECTIONS: HelpSection[] = [
   { id: "roles", title: "Who can do what" },
   { id: "rhythm", title: "A simple rhythm" },
   { id: "easier", title: "Make the app easier to use" },
+  { id: "words", title: "Accounting words explained" },
   { id: "limits", title: "What this app does not do" },
 ];
 
@@ -151,9 +153,10 @@ export function HelpGuide({
                 currency are converted to pounds for you.
               </>,
               <>
-                If you are VAT registered, turn it on in Settings. Invoices,
-                quotes, and expenses then use VAT rates, and Reports can export
-                a period summary for your accountant.
+                If you are VAT registered, say so when you sign up, or turn it
+                on in Settings later. Invoices, quotes, and expenses then use
+                VAT rates, and Reports can export a period summary for your
+                accountant.
               </>,
               <>
                 This is not a tax filing tool. Your accountant still files your
@@ -166,8 +169,10 @@ export function HelpGuide({
         <section aria-labelledby="first-hour">
           <SectionHeading id="first-hour">First hour</SectionHeading>
           <p className="mt-3 text-sm text-muted">
-            Do these once when you set up the company. Then you can get on with
-            selling and spending.
+            Straight after sign-up, Alfa asks what would help most: getting
+            paid, knowing what you can take out, or sorting out your bank. Pick
+            one, or skip it; the Overview links back to it for your first month.
+            Then do these once when you set up the company.
           </p>
           <Card className="mt-4 space-y-1">
             <StepList
@@ -179,8 +184,9 @@ export function HelpGuide({
                   ) : (
                     <span>Settings</span>
                   )}
-                  : trading name, address, logo, bank account, and invoice number
-                  prefixes.
+                  : your address, logo and bank account, which go on your invoices,
+                  and invoice number prefixes. The getting-started checklist on
+                  the Overview links here too.
                   <span
                     className={cn(
                       "mt-1 block text-xs",
@@ -555,6 +561,14 @@ export function HelpGuide({
             out from those imported rows. It stays empty until you import a
             statement.
           </p>
+          <p className="mt-2 text-sm text-foreground/90">
+            <strong>Category rules.</strong> When you change a payment&rsquo;s
+            category, Alfa offers to do the same for that payee every time.
+            Say Yes and its other payments change too, except any in a locked
+            period, and new ones are put there as they arrive. See and change
+            your rules in{" "}
+            <HelpLink href="/settings/category-rules">Category rules</HelpLink>.
+          </p>
         </section>
 
         <section aria-labelledby="bookkeeper">
@@ -578,7 +592,19 @@ export function HelpGuide({
               <>
                 Answers plain-English questions such as &ldquo;what did we spend
                 on software in Q2?&rdquo; from your reports, and lists where
-                each figure came from. Each company can ask 40 questions a day.
+                each figure came from.
+              </>,
+              <>
+                Tell Alfa what happened, such as &ldquo;invoice Acme £1,200 for
+                March&rdquo; or &ldquo;I paid £45 for train tickets with my own
+                card&rdquo;. It shows a card for each thing it would record, and
+                nothing is made until you press Create draft. Change puts your
+                words back in the box to edit. Credit notes and director&apos;s
+                loan entries are added in Alfa itself.
+              </>,
+              <>
+                Each company gets 40 AI questions a day, shared between asking
+                and telling.
               </>,
             ]}
           />
@@ -586,8 +612,10 @@ export function HelpGuide({
             Prefer your own AI? Connect Claude, ChatGPT or another assistant in{" "}
             <HelpLink href="/settings/ai-assistant">Settings, AI assistant</HelpLink>{" "}
             and ask it about your books in your own words. It can read, and
-            make draft invoices, quotes and expenses for you to check, but never sends,
-            pays or approves anything. An admin chooses whether it&apos;s on.
+            make draft invoices, quotes and expenses for you to check, claim back
+            something you paid for yourself, add a client, and categorise bank payments
+            once you&apos;ve said yes to each. It never sends, pays or approves anything.
+            An admin chooses whether it&apos;s on.
           </p>
         </section>
 
@@ -692,8 +720,17 @@ export function HelpGuide({
               ? "Self Assessment and VAT returns"
               : "confirmation statement, annual accounts, CT600, corporation tax payment and VAT returns"}
             . Choose <strong>Mark done</strong> when each one is dealt with.
-            Reminders go out 14 and 3 days before, and anything due within two
-            weeks appears in the Weekly close.
+            Each shows roughly how long it takes and the day to start by.
+            Anything due within two weeks appears in the Weekly close.
+          </p>
+          <p className="mt-2 text-sm text-foreground/90">
+            Reminders go out 14 and 3 days before and on the day to start, and
+            say how long the job takes. Choose other days, or add the deadlines
+            to Google, Outlook or Apple Calendar, in{" "}
+            <HelpLink href="/settings/notifications">Notifications</HelpLink>.
+            Not ready? Open a reminder and choose{" "}
+            <strong>Remind me tomorrow</strong> or{" "}
+            <strong>Remind me next Monday</strong>.
           </p>
           {isSoleTrader ? null : (
             <p className="mt-2 text-sm text-foreground/90">
@@ -833,10 +870,72 @@ export function HelpGuide({
         <section aria-labelledby="easier">
           <SectionHeading id="easier">Make the app easier to use</SectionHeading>
           <p className="mt-3 text-sm text-foreground/90">
-            You can change how Alfa looks and moves without changing your
-            company settings. These controls live on your{" "}
-            <HelpLink href="/profile">Profile</HelpLink> under{" "}
-            <strong>Display and focus</strong>.
+            Two settings make Alfa simpler to use day to day. Both are in{" "}
+            <HelpLink href="/settings/menu">Menu and view</HelpLink>, and only
+            change what you see, not your company or your accountant.
+          </p>
+          <BulletList
+            items={[
+              <>
+                <strong>Simple view</strong>: hides the dashboard charts and
+                extra columns, such as references, and cuts your menu to the
+                essentials. You can tick any pages you want back on the same
+                page.
+              </>,
+              <>
+                <strong>Everyday words</strong>: says things like &ldquo;Money
+                owed to you&rdquo; instead of &ldquo;Receivables&rdquo;. Hover
+                over or tab to a word with a dotted underline to see what your
+                accountant calls it and why it matters.
+              </>,
+            ]}
+          />
+          <p className="mt-4 text-sm text-foreground/90">
+            <strong>Today.</strong> The top of the Overview shows up to three things
+            to do now, the most important first: an overdue invoice to chase, a
+            deadline coming up, receipts to review. Each has a button that takes
+            you to where it&apos;s done. Some can be finished right there:{" "}
+            <strong>Send reminder</strong> emails the client about an overdue
+            invoice (at most once a day), <strong>Create invoice</strong> makes a
+            draft for an order&apos;s payment milestone and opens it for you to
+            check, and <strong>Already done</strong> ticks off a deadline. Choose{" "}
+            <strong>Not now</strong> to hide one until tomorrow, and the next one
+            takes its place.
+          </p>
+          <p className="mt-4 text-sm text-foreground/90">
+            <strong>What should I do next?</strong> On the Today list and the AI
+            bookkeeper page, this button shows the single most useful thing to do,
+            with one sentence on why, such as how late an invoice is or how soon a
+            deadline is due. <strong>Something else</strong> shows the next one. It
+            uses the same order as the Today list, not AI, so it&apos;s instant and
+            doesn&apos;t use your daily AI questions.
+          </p>
+          <p className="mt-4 text-sm text-foreground/90">
+            <strong>Your month explained.</strong> In the first days of each
+            month, the Overview and a notification sum up the month before in a
+            few sentences: what you earned and spent, how that compares with the
+            month before, who still owes you, and one thing to do next. The
+            amounts are the same as Reports and the Overview show. If the AI
+            bookkeeper is on, AI words it, but it never sees the amounts: the
+            app puts each one in itself, and if the wording moves or leaves one
+            out, you get the plain version instead. It doesn&apos;t use your
+            daily AI questions. Choose{" "}
+            <strong>Listen</strong> to hear it read aloud by your own device.
+            Turn the email off in{" "}
+            <HelpLink href="/settings/notifications">Notifications</HelpLink>.
+          </p>
+          <p className="mt-4 text-sm text-foreground/90">
+            <strong>Where did this number come from?</strong> Choose the{" "}
+            <strong>?</strong> beside a figure on the Overview, Safe to pay
+            yourself, the cash forecast, Reports or VAT returns. It says what the figure means in one sentence, shows the
+            amounts that add up to it, and links to the records behind each
+            one. If the AI bookkeeper is on, you can ask a follow-up question
+            from there.
+          </p>
+          <p className="mt-4 text-sm text-foreground/90">
+            You can also change how Alfa looks and moves without changing your
+            company settings, on your <HelpLink href="/profile">Profile</HelpLink>{" "}
+            under <strong>Display and focus</strong>.
           </p>
           <BulletList
             items={[
@@ -869,7 +968,7 @@ export function HelpGuide({
           </p>
           <p className="mt-4 text-sm text-foreground/90">
             <strong>A shorter menu.</strong> Choose which pages show in your
-            sidebar in <HelpLink href="/settings/menu">Your menu</HelpLink>, or
+            sidebar in <HelpLink href="/settings/menu">Menu and view</HelpLink>, or
             answer a few yes/no questions there and let Alfa choose. Hidden
             pages keep working and you can still find them with search (⌘K).
             When your books suggest a hidden page would help, such as repeat
@@ -880,6 +979,26 @@ export function HelpGuide({
             computer: VoiceOver, TalkBack, magnification and dictation. We do
             not replace those apps; we aim to stay out of their way.
           </p>
+        </section>
+
+        <section aria-labelledby="words">
+          <SectionHeading id="words">Accounting words explained</SectionHeading>
+          <p className="mt-3 text-sm text-foreground/90">
+            The words your accountant and HMRC use, what they mean in everyday
+            language, and why they matter to your business.
+          </p>
+          <dl className="mt-4 space-y-4 text-sm">
+            {glossaryEntries().map((entry) => (
+              <div key={entry.id} id={`word-${entry.id}`} className="scroll-mt-8">
+                <dt className="font-medium">
+                  {entry.formal}{" "}
+                  <span className="font-normal text-muted">({lowerFirst(entry.plain)})</span>
+                </dt>
+                <dd className="mt-1 text-foreground/90">{entry.meaning}</dd>
+                <dd className="mt-1 text-muted">{entry.why}</dd>
+              </div>
+            ))}
+          </dl>
         </section>
 
         <section aria-labelledby="limits">

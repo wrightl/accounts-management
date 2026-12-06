@@ -26,9 +26,44 @@ import { listClientProfitability, listOrderProfitability } from "@/lib/profitabi
 import { listQueries } from "@/lib/queries/queries";
 import { QUERY_STATUSES } from "@/lib/queries/status";
 import { getSafeToPay } from "@/lib/safe-to-pay/queries";
+import {
+  FILING_FIGURE_IDS,
+  FORECAST_FIGURE_IDS,
+  OVERVIEW_FIGURE_IDS,
+  SAFE_TO_PAY_FIGURE_IDS,
+  type FigureId,
+} from "@/lib/explain/figure-ids";
+import { FigureNotAvailableError, explainFigure } from "@/lib/explain/figures";
 import { getTopSpending } from "@/lib/spending/queries";
+import { PROPOSAL_LIMIT, proposeBankCategories } from "@/lib/bookkeeper/propose";
 import { can, type Role } from "@/lib/roles";
 import { defineTool, isoDate, period, periodLabel, type AssistantTool } from "./define";
+
+/** One figure's explanation, in the shape the assistant tools return. */
+async function explainForAssistant(
+  companyId: string,
+  sources: string[],
+  figure: FigureId,
+  period?: string,
+) {
+  try {
+    const e = await explainFigure(companyId, figure, { period });
+    sources.push(e.periodLabel ? `${e.title}, ${e.periodLabel}` : e.title);
+    return {
+      figure: e.title,
+      value: formatGBP(e.valuePence),
+      period: e.periodLabel ?? "today",
+      sentence: e.sentence,
+      whyItMatters: e.why,
+      workings: e.parts.map((p) => ({ line: p.label, amount: formatGBP(p.pence) })),
+      notes: e.notes,
+      openInAlfa: e.source.href,
+    };
+  } catch (err) {
+    if (err instanceof FigureNotAvailableError) return { error: err.message };
+    throw err;
+  }
+}
 
 /**
  * Every assistant tool, in the order the model sees them. Each one is tagged
@@ -163,6 +198,29 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     },
   }),
   defineTool({
+    name: "suggest_bank_categories",
+    description:
+      "Uncategorised bank payments (money out), newest first, each with the category Alfa suggests and why, plus the categories the company uses. Changes nothing. Show the person the suggestions, let them accept, change or skip each, then pass what they accept to categorise_bank_payments.",
+    permission: "accounts:write",
+    href: "/transactions",
+    inputSchema: z.object({
+      limit: z.number().int().min(1).max(PROPOSAL_LIMIT).default(20).describe("How many payments to look at"),
+    }),
+    execute: async ({ companyId, sources }, { limit }) => {
+      sources.push("Uncategorised bank payments");
+      const proposal = await proposeBankCategories(companyId, limit);
+      return {
+        uncategorised: proposal.uncategorised,
+        showing: proposal.payments.length,
+        ...(proposal.locked > 0
+          ? { lockedPeriod: `${proposal.locked} more are in a locked period and can't be changed.` }
+          : {}),
+        payments: proposal.payments,
+        categories: proposal.categories,
+      };
+    },
+  }),
+  defineTool({
     name: "income_by_month",
     description: "Invoiced income (net of VAT) by month for a period.",
     permission: "filing:read",
@@ -278,6 +336,67 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
         })),
       };
     },
+  }),
+  defineTool({
+    name: "explain_figure",
+    description:
+      "Where one of the Overview's headline figures comes from (Collected, Outstanding, Profit, Pipeline): a plain sentence, the workings that add up to it, and what it leaves out. period is the Overview period, this-month unless the person says otherwise.",
+    permission: "accounts:read",
+    href: "/dashboard",
+    inputSchema: z.object({
+      figure: z.enum(OVERVIEW_FIGURE_IDS),
+      period: z
+        .string()
+        .regex(/^(this-month|last-3-months|fy|trailing-12|fy-\d{4})$/)
+        .optional()
+        .describe(
+          "this-month, last-3-months, fy (this financial year), trailing-12, or fy-YYYY for an earlier financial year starting in YYYY",
+        ),
+    }),
+    execute: ({ companyId, sources }, { figure, period }) =>
+      explainForAssistant(companyId, sources, figure, period),
+  }),
+  defineTool({
+    name: "explain_safe_to_pay_figure",
+    description:
+      "Where Safe to pay yourself, or the VAT owed, Corporation Tax or profit available to distribute behind it, comes from: a plain sentence, the workings that add up to it, and what it leaves out.",
+    // The Safe to pay page's permission, which each figure here also requires.
+    permission: "reports:read",
+    href: "/safe-to-pay",
+    ltdOnly: true,
+    inputSchema: z.object({ figure: z.enum(SAFE_TO_PAY_FIGURE_IDS) }),
+    execute: ({ companyId, sources }, { figure }) =>
+      explainForAssistant(companyId, sources, figure),
+  }),
+  defineTool({
+    name: "explain_forecast_figure",
+    description:
+      "Where the cash forecast's lowest point comes from: cash now, then what comes in and goes out until that week. Leaves out any what-ifs set on the page.",
+    permission: "reports:read",
+    href: "/forecast",
+    inputSchema: z.object({ figure: z.enum(FORECAST_FIGURE_IDS) }),
+    execute: ({ companyId, sources }, { figure }) =>
+      explainForAssistant(companyId, sources, figure),
+  }),
+  defineTool({
+    name: "explain_report_figure",
+    description:
+      "Where VAT to pay on a VAT return, or income or expenses on Reports, comes from: a plain sentence, the workings that add up to it, and what it leaves out.",
+    // The permission of Reports and VAT returns, which each figure here also requires.
+    permission: "filing:read",
+    href: "/reports",
+    inputSchema: z.object({
+      figure: z.enum(FILING_FIGURE_IDS),
+      period: z
+        .string()
+        .regex(/^\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}$/)
+        .optional()
+        .describe(
+          "First and last day as YYYY-MM-DD_YYYY-MM-DD. For vat.due, a VAT return period; leave it out for the next return to file. For Reports figures, any dates; leave it out for this financial year.",
+        ),
+    }),
+    execute: ({ companyId, sources }, { figure, period }) =>
+      explainForAssistant(companyId, sources, figure, period),
   }),
   defineTool({
     name: "safe_to_pay_yourself",

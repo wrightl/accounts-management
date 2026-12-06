@@ -63,7 +63,7 @@ export function sortHeaders<K extends string>(
   config: TableSortConfig<K>,
   sort: TableSort<K>,
 ) {
-  function header(label: string, column: K, align?: "start" | "end") {
+  function header(label: string, column: K, align?: "start" | "end", className?: string) {
     return (
       <SortableTH
         key={column}
@@ -72,6 +72,7 @@ export function sortHeaders<K extends string>(
         active={sort.sort === column}
         dir={sort.dir}
         align={align}
+        className={className}
       />
     );
   }

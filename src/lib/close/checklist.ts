@@ -36,6 +36,7 @@ export type CloseItem = {
 
 export type ReadyMilestone = {
   orderId: string;
+  milestoneId: string;
   clientId: string;
   orderNumber: string;
   label: string;
@@ -130,6 +131,7 @@ export async function listMilestonesReadyToBill(
     return [
       {
         orderId: r.orderId,
+        milestoneId: m.id,
         clientId: r.clientId,
         orderNumber: r.orderNumber,
         label: m.label,

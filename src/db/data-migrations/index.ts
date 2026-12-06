@@ -5,6 +5,7 @@ import { migration as dataOnboardingExisting } from "./0004_data_onboarding_exis
 import { migration as taxCodes } from "./0005_tax_codes";
 import { migration as taxCodesCatchUp } from "./0006_tax_codes_catch_up";
 import { migration as sealCompanyUtrs } from "./0007_seal_company_utrs";
+import { migration as menuReportsYearEnd } from "./0008_menu_reports_year_end";
 import type { DataMigration } from "./types";
 
 /** Ordered install-time data migrations. Add new files and register them here. */
@@ -16,6 +17,7 @@ export const dataMigrations: DataMigration[] = [
   taxCodes,
   taxCodesCatchUp,
   sealCompanyUtrs,
+  menuReportsYearEnd,
 ];
 
 export type { DataMigration, DataMigrationContext, SideEffect } from "./types";

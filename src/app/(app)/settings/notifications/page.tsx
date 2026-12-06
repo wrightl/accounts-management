@@ -12,17 +12,25 @@ import { NotificationPrefsForm } from "@/components/notifications/notification-p
 import Link from "next/link";
 import { buttonClasses } from "@/components/ui/button";
 import { SettingsPageHeader, SETTINGS_FORM_WIDTH } from "@/components/settings/settings-page-header";
+import { DeadlineReminderSteps } from "@/components/notifications/deadline-reminder-steps";
+import { CalendarLink } from "@/components/notifications/calendar-link";
+import { activeCalendarFeed } from "@/lib/calendar/feeds";
+import { loadReminderSteps } from "@/lib/deadlines/reminders";
+import { formatIsoDateLong, todayIsoDate } from "@/lib/dates";
 
 export default async function NotificationSettingsPage() {
   const session = await guardTenantPage("workspace:read");
   const userId =
     session.localUserId ?? (await ensureLocalUser(session));
   const canManageCompany = session.allows("settings:manage");
+  const seesDeadlines = session.allows("filing:read");
 
-  const [companyDefaults, userOverrides, hidePushDetails] = await Promise.all([
+  const [companyDefaults, userOverrides, hidePushDetails, reminderSteps, calendarFeed] = await Promise.all([
     loadCompanyChannelDefaults(session.companyId),
     loadUserChannelOverrides(userId, session.companyId),
     loadHidePushDetails(userId, session.companyId),
+    seesDeadlines ? loadReminderSteps(userId, session.companyId) : null,
+    seesDeadlines ? activeCalendarFeed(session.companyId, userId) : null,
   ]);
 
   return (
@@ -50,6 +58,14 @@ export default async function NotificationSettingsPage() {
           initial={mergeChannelPrefs(companyDefaults, userOverrides)}
           showPushEnable
         />
+
+        {reminderSteps ? <DeadlineReminderSteps initial={reminderSteps} /> : null}
+
+        {seesDeadlines ? (
+          <CalendarLink
+            madeOn={calendarFeed ? formatIsoDateLong(todayIsoDate(calendarFeed.createdAt)) : null}
+          />
+        ) : null}
 
         <LockScreenPrivacy initial={hidePushDetails} />
       </div>

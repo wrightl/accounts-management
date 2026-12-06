@@ -4,6 +4,7 @@ import { AgedReceivablesChart } from "@/components/dashboard/aged-receivables-ch
 import { AttentionPanel } from "@/components/dashboard/attention-panel";
 import { CashVsInvoicedChart } from "@/components/dashboard/cash-vs-invoiced-chart";
 import { HeroKpis } from "@/components/dashboard/hero-kpis";
+import { ExplainFigure } from "@/components/ui/explain-figure";
 import { PeriodChips } from "@/components/dashboard/period-chips";
 import { allowed, requireUser } from "@/lib/auth";
 import { getDashboardOverview } from "@/lib/dashboard/queries";
@@ -26,9 +27,14 @@ import { DisplayDate } from "@/components/date-format-provider";
 import { getDateFormat } from "@/lib/date-format.server";
 import { todayIsoDate } from "@/lib/dates";
 import { DataOnboardingCard } from "@/components/data-onboarding/data-onboarding-card";
+import { offerFirstWin } from "@/lib/first-win/queries";
 import { getDataOnboarding, type DataOnboardingView } from "@/lib/data-onboarding/queries";
 import { stepsFor } from "@/lib/data-onboarding/steps";
 import { PageHeader } from "@/components/ui/page-header";
+import { TodayCard } from "@/components/today/today-card";
+import { getTodayList, type TodayList } from "@/lib/today/queries";
+import { MonthSummaryCard } from "@/components/month-summary/month-summary-card";
+import { latestMonthSummary } from "@/lib/month-summary/summaries";
 
 type MenuPrompt =
   | { kind: "questions" }
@@ -92,6 +98,8 @@ export default async function DashboardOverview({
   let loadError: string | null = null;
   let safeToPay: Awaited<ReturnType<typeof getSafeToPay>> | null = null;
   let menuPrompt: MenuPrompt | null = null;
+  let todayList: TodayList | null = null;
+  let monthSummary: Awaited<ReturnType<typeof latestMonthSummary>> = null;
 
   if (!allowed(user, "accounts:read")) {
     loadError = "no_permission";
@@ -106,6 +114,19 @@ export default async function DashboardOverview({
       }
       // Secondary too: a failed suggestion must not break the dashboard.
       menuPrompt = await loadMenuPrompt(user).catch(() => null);
+      todayList = await getTodayList(user.companyId, user.localUserId, (p) => allowed(user, p)).catch(
+        (err) => {
+          void reportError({
+            source: "dashboard.today",
+            error: err,
+            companyId: user.companyId,
+            actorUserId: user.localUserId,
+          });
+          return null;
+        },
+      );
+      // Secondary: last month's summary, never breaking the dashboard.
+      monthSummary = await latestMonthSummary(user.companyId).catch(() => null);
     } catch (err) {
       loadError = "query_failed";
       console.warn(
@@ -146,6 +167,12 @@ export default async function DashboardOverview({
       return null;
     });
   }
+  // A new company that hasn't had its first win yet gets a way back to it.
+  const firstWinOpen =
+    user.companyId && canWrite
+      ? await offerFirstWin(user.companyId).catch(() => false)
+      : false;
+
   const showDataOnboarding =
     dataOnboarding !== null &&
     (dataOnboarding.status === "active" ||
@@ -174,6 +201,16 @@ export default async function DashboardOverview({
           ) : null
         }
       />
+
+      {firstWinOpen ? (
+        <p className="mb-6 rounded-2xl border border-border bg-wash px-4 py-3 text-sm">
+          Pick up where you left off:{" "}
+          <Link href="/welcome" className="font-medium text-navy underline underline-offset-2">
+            finish your first step
+          </Link>
+          .
+        </p>
+      ) : null}
 
       {showDataOnboarding && dataOnboarding ? (
         <DataOnboardingCard
@@ -206,7 +243,11 @@ export default async function DashboardOverview({
               labels={menuPrompt.labels}
             />
           ) : null}
-          <HeroKpis heroes={overview.heroes} />
+          {todayList ? <TodayCard list={todayList} className="mt-6" /> : null}
+          {monthSummary ? (
+            <MonthSummaryCard monthName={monthSummary.monthName} text={monthSummary.text} className="mt-6" />
+          ) : null}
+          <HeroKpis heroes={overview.heroes} period={overview.periodKey} />
 
           <section
             className={
@@ -218,7 +259,14 @@ export default async function DashboardOverview({
             <AttentionPanel items={overview.attention} />
             {safeToPay ? (
               <Card className="self-start">
-                <CardTitle>Safe to pay yourself</CardTitle>
+                <div className="flex items-start justify-between gap-2">
+                  <CardTitle>Safe to pay yourself</CardTitle>
+                  <ExplainFigure
+                    figure="safe_to_pay.now"
+                    label="Safe to pay yourself"
+                    className="-mr-2 -mt-1"
+                  />
+                </div>
                 <CardValue>{formatGBP(safeToPay.result.safeNowPence)}</CardValue>
                 <p className="mt-2 text-sm text-muted">
                   {safeToPay.cash.known
@@ -232,7 +280,17 @@ export default async function DashboardOverview({
             ) : null}
           </section>
 
-          <section className="mt-6 grid gap-6 lg:grid-cols-2">
+          <p className="simple-only mt-6 text-sm text-muted">
+            Simple view is on, so charts are hidden.{" "}
+            <Link
+              href="/settings/menu"
+              className="text-navy underline decoration-navy/30 underline-offset-2 hover:decoration-navy"
+            >
+              Show everything
+            </Link>
+          </p>
+
+          <section className="full-only mt-6 grid gap-6 lg:grid-cols-2">
             <CashVsInvoicedChart
               data={overview.cashSeries}
               windowLabel={overview.chartWindowLabel}

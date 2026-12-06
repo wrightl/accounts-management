@@ -22,8 +22,6 @@ const CORE_LABELS = [
   "Expenses",
   "Clients",
   "Invoices",
-  "Reports",
-  "Year end",
   "VAT returns",
   "Deadlines",
   "Settings",
@@ -251,5 +249,27 @@ describe("visibleSettingsPages", () => {
     expect(hrefs("admin")).not.toContain("/settings/bank-feeds");
     const withFeeds = visibleSettingsPages(forRole("admin"), { bankFeeds: true }).map((p) => p.href);
     expect(withFeeds).toContain("/settings/bank-feeds");
+  });
+});
+
+describe("Reports and Year end", () => {
+  const filter = {
+    permissionCheck: forRole("admin"),
+    aiAvailable: true,
+    entityType: "limited_company",
+  } as const;
+
+  it("can be hidden from the menu like any optional page", () => {
+    const enabledFeatures = MENU_FEATURES.filter((f) => f !== "reports" && f !== "yearEnd");
+    const shown = flattenNavItems(filterNavGroups(NAV_GROUPS, { ...filter, enabledFeatures }));
+    expect(shown.map((i) => i.label)).not.toContain("Reports");
+    expect(shown.map((i) => i.label)).not.toContain("Year end");
+    const hidden = flattenNavItems(hiddenNavGroups(NAV_GROUPS, { ...filter, enabledFeatures }));
+    expect(hidden.map((i) => i.label)).toEqual(["Reports", "Year end"]);
+  });
+
+  it("show for people who never chose their menu", () => {
+    const shown = flattenNavItems(filterNavGroups(NAV_GROUPS, { ...filter, enabledFeatures: null }));
+    expect(shown.map((i) => i.label)).toEqual(expect.arrayContaining(["Reports", "Year end"]));
   });
 });

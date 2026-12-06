@@ -127,7 +127,7 @@ describe("data onboarding actions", () => {
 
     await startDataOnboarding();
     await setRecordsStartDate(form({ recordsStartDate: "2025-04-01" }));
-    for (const id of ["bank", "clients", "invoices", "expenses"]) {
+    for (const id of ["bank", "clients", "business_details", "accountant", "invoices", "expenses"]) {
       await setStepOverride(id, "skipped");
     }
     await hideDataOnboarding();

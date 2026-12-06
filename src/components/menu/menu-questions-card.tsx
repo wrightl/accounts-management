@@ -52,7 +52,7 @@ export function MenuQuestionsCard({ bundles }: { bundles: MenuBundle[] }) {
           </h2>
           <p className="mt-0.5 text-sm text-muted">
             Answer a few questions so your sidebar only shows what you use. You
-            can change it any time in Settings → Your menu.
+            can change it any time in Settings → Menu and view.
           </p>
         </div>
         <MenuQuestions bundles={bundles} disabled={pending} idPrefix="dashboard-menu" />

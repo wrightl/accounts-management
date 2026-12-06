@@ -97,7 +97,8 @@ export default async function SubscribeReturnPage({
     billing.status !== "unpaid" &&
     billing.stripeSubscriptionId
   ) {
-    redirect("/dashboard");
+    // The first win page sends anyone past it on to the dashboard.
+    redirect("/welcome");
   }
 
   return (

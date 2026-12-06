@@ -1,0 +1,2 @@
+ALTER TABLE "expenses" DROP CONSTRAINT "expenses_stated_payment_source_via_known";--> statement-breakpoint
+ALTER TABLE "expenses" ADD CONSTRAINT "expenses_stated_payment_source_via_known" CHECK ("expenses"."stated_payment_source_via" is null or "expenses"."stated_payment_source_via" in ('email', 'reply', 'assistant'));

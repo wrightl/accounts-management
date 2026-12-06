@@ -235,12 +235,12 @@ export default async function ExpensesPage({
                 <TH className="w-8 pr-0">
                   <span className="sr-only">Notes and queries</span>
                 </TH>
-                <TH>Ref</TH>
+                <TH className="full-only">Ref</TH>
                 {sortHeader("Date", "date")}
                 {sortHeader("Description", "description")}
                 {sortHeader("Category", "category")}
                 {sortHeader("Paid by", "paidBy")}
-                {sortHeader("Created by", "createdBy")}
+                {sortHeader("Created by", "createdBy", undefined, "full-only")}
                 {sortHeader("Status", "status")}
                 <TH>Bank</TH>
                 {sortHeader("Amount", "amount", "end")}
@@ -273,7 +273,7 @@ export default async function ExpensesPage({
                       canRaise={canRaiseQuery}
                     />
                   </TD>
-                  <TD className="whitespace-nowrap text-muted">{formatExpenseRef(e.refNumber)}</TD>
+                  <TD className="full-only whitespace-nowrap text-muted">{formatExpenseRef(e.refNumber)}</TD>
                   <TD className="text-muted"><DisplayDate value={e.spentAt} /></TD>
                   <TD>
                     <Link
@@ -306,7 +306,7 @@ export default async function ExpensesPage({
                   </TD>
                   <TD>{e.category ?? "—"}</TD>
                   <TD>{e.paidByName ?? "—"}</TD>
-                  <TD>{e.createdByName ?? "—"}</TD>
+                  <TD className="full-only">{e.createdByName ?? "—"}</TD>
                   <TD>
                     {expenseStatusLabel(e.status as ExpenseStatus)}
                     {paymentSourceListLabel(paymentSources.get(e.id)) ? (

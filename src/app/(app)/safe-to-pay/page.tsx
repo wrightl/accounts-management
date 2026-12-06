@@ -8,6 +8,8 @@ import { buttonClasses } from "@/components/ui/button";
 import { formatGBP } from "@/lib/money";
 import { getSafeToPay } from "@/lib/safe-to-pay/queries";
 import { DisplayDate } from "@/components/date-format-provider";
+import { Term } from "@/components/ui/term";
+import { ExplainFigure } from "@/components/ui/explain-figure";
 import { getDateFormat } from "@/lib/date-format.server";
 import { Callout } from "@/components/ui/callout";
 import { PageHeader } from "@/components/ui/page-header";
@@ -22,7 +24,7 @@ function Row({
   strong,
   children,
 }: {
-  label: string;
+  label: React.ReactNode;
   pence: number;
   sign?: "−" | "+";
   strong?: boolean;
@@ -89,7 +91,10 @@ export default async function SafeToPayPage() {
 
       <section className="mt-6 grid gap-4 sm:grid-cols-2 xl:max-w-5xl">
         <Card>
-          <p className="text-sm text-muted">Safe to pay today</p>
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-sm text-muted">Safe to pay today</p>
+            <ExplainFigure figure="safe_to_pay.now" label="Safe to pay today" className="-mr-2 -mt-1" />
+          </div>
           <p className="mt-1 font-display text-4xl font-semibold tabular-nums">
             {formatGBP(result.safeNowPence)}
           </p>
@@ -141,7 +146,16 @@ export default async function SafeToPayPage() {
               ) : null}
             </Row>
             {data.vatRegistered ? (
-              <Row label="VAT owed" pence={result.vatOwedPence} sign="−">
+              <Row
+                label={
+                  <span className="inline-flex items-center gap-1">
+                    VAT owed
+                    <ExplainFigure figure="safe_to_pay.vat_owed" label="VAT owed" className="size-6" />
+                  </span>
+                }
+                pence={result.vatOwedPence}
+                sign="−"
+              >
                 <Parts parts={data.vatParts} />
                 {data.vatCheckedWithHmrcAt ? (
                   <span className="block text-xs">
@@ -151,7 +165,20 @@ export default async function SafeToPayPage() {
                 ) : null}
               </Row>
             ) : null}
-            <Row label="Corporation tax" pence={result.corporationTaxPence} sign="−">
+            <Row
+              label={
+                <span className="inline-flex items-center gap-1">
+                  <Term id="corporationTax" />
+                  <ExplainFigure
+                    figure="safe_to_pay.corporation_tax"
+                    label="Corporation Tax"
+                    className="size-6"
+                  />
+                </span>
+              }
+              pence={result.corporationTaxPence}
+              sign="−"
+            >
               <Parts parts={data.taxParts} />
             </Row>
             <Row label="Reimbursements owed to the team" pence={result.billsDuePence} sign="−" />
@@ -165,7 +192,19 @@ export default async function SafeToPayPage() {
               </span>
             </Row>
             <Row label="Free cash" pence={result.freeCashPence} strong />
-            <Row label="Profits available to distribute" pence={result.reservesPence}>
+            <Row
+              label={
+                <span className="inline-flex items-center gap-1">
+                  Profits available to distribute
+                  <ExplainFigure
+                    figure="reserves.available"
+                    label="Profits available to distribute"
+                    className="size-6"
+                  />
+                </span>
+              }
+              pence={result.reservesPence}
+            >
               <span className="block text-xs">
                 <Link href="/reserves" className="underline">
                   Tax &amp; reserves

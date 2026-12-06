@@ -187,6 +187,18 @@ html[data-ui-font="readable"] {
   --font-display: var(--font-readable), ui-sans-serif, system-ui, sans-serif;
 }
 
+/* Simple view (Settings → Menu and view): hides what isn't needed day to day. */
+html[data-ui-view="simple"] .full-only,
+html:not([data-ui-view="simple"]) .simple-only {
+  display: none !important;
+}
+
+/* Plain language: <Term> renders both words and shows the one the person chose. */
+html[data-ui-language="plain"] [data-term-standard],
+html:not([data-ui-language="plain"]) [data-term-plain] {
+  display: none !important;
+}
+
 html[data-ui-contrast="high"] {
   --warning: #6b3a05;
   --muted: #2a3050;

@@ -883,6 +883,55 @@
       "when": 1796387800629,
       "tag": "0125_support_access_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 126,
+      "version": "7",
+      "when": 1796414841518,
+      "tag": "0126_assistant_model",
+      "breakpoints": true
+    },
+    {
+      "idx": 127,
+      "version": "7",
+      "when": 1796419076706,
+      "tag": "0127_today_snoozes",
+      "breakpoints": true
+    },
+    {
+      "idx": 128,
+      "version": "7",
+      "when": 1796419758677,
+      "tag": "0128_category_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 129,
+      "version": "7",
+      "when": 1796463883820,
+      "tag": "0129_expense_payment_source_assistant",
+      "breakpoints": true
+    },
+    {
+      "idx": 130,
+      "version": "7",
+      "when": 1796475620821,
+      "tag": "0130_business_profile",
+      "breakpoints": true
+    },
+    {
+      "idx": 131,
+      "version": "7",
+      "when": 1796556200776,
+      "tag": "0131_deadline_reminders",
+      "breakpoints": true
+    },
+    {
+      "idx": 132,
+      "version": "7",
+      "when": 1796559290310,
+      "tag": "0132_monthly_summaries",
+      "breakpoints": true
     }
   ]
 }

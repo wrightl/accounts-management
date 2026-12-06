@@ -14,6 +14,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { FieldError, Input, Label } from "@/components/ui/form";
+import { Term } from "@/components/ui/term";
 
 type Result = { ok: boolean; error?: string };
 
@@ -67,7 +68,7 @@ export function AnnualFiguresForm({
         {(["allowances", "adjustments"] as const).map((section) => (
           <fieldset key={section} className="space-y-3" disabled={!canEdit || pending || none}>
             <legend className="text-sm font-semibold">
-              {section === "allowances" ? "Capital allowances" : "Adjustments to profit"}
+              {section === "allowances" ? <Term id="capitalAllowances" /> : "Adjustments to profit"}
             </legend>
             <div className="grid gap-4 sm:grid-cols-2">
               {fields

@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { guardTenantPage, hasPermission } from "@/lib/auth";
 import { AskBox } from "@/components/bookkeeper/ask-box";
+import { NextStep } from "@/components/today/next-step";
+import { getTodayList } from "@/lib/today/queries";
+import { reportError } from "@/lib/errors/report";
 import {
   CategorySuggestionList,
   FindSuggestionsButton,
@@ -17,19 +20,36 @@ import { PageHeader } from "@/components/ui/page-header";
 
 export const metadata: Metadata = { title: "AI bookkeeper" };
 
-export default async function BookkeeperPage() {
-  const { companyId } = await guardTenantPage("accounts:read");
+export default async function BookkeeperPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const user = await guardTenantPage("accounts:read");
+  const { companyId } = user;
+  const askRaw = (await searchParams).ask;
+  const initialQuestion = typeof askRaw === "string" ? askRaw.slice(0, 500) : "";
   const [canWrite, canAsk] = await Promise.all([
     hasPermission("accounts:write"),
     hasPermission("reports:read"),
   ]);
   const aiReady = aiGatewayConfigured();
-  const [categories, receipts, uncategorised, asked, company] = await Promise.all([
+  const [categories, receipts, uncategorised, asked, company, todayList] = await Promise.all([
     listCategorySuggestions(companyId),
     listAiReceiptMatches(companyId),
     countUncategorisedOutgoing(companyId),
     canAsk ? questionsAskedToday(companyId) : Promise.resolve(0),
     getCompanySettings(companyId),
+    // Secondary: a failure here must not break the page, but is reported.
+    getTodayList(companyId, user.localUserId ?? null, user.allows).catch((err) => {
+      void reportError({
+        source: "bookkeeper.next_step",
+        error: err,
+        companyId,
+        actorUserId: user.localUserId ?? null,
+      });
+      return null;
+    }),
   ]);
 
   return (
@@ -45,11 +65,19 @@ export default async function BookkeeperPage() {
         </Callout>
       ) : null}
 
+      {todayList ? (
+        <div className="mt-6 max-w-3xl">
+          <NextStep list={todayList} />
+        </div>
+      ) : null}
+
       {canAsk && aiReady ? (
         <section className="mt-8 max-w-3xl">
           <AskBox
             remaining={Math.max(0, DAILY_QUESTION_LIMIT - asked)}
             vatRegistered={company.vatRegistered}
+            initialQuestion={initialQuestion}
+            canTell={canWrite}
           />
         </section>
       ) : null}

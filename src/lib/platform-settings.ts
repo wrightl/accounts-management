@@ -2,6 +2,7 @@ import "server-only";
 import { eq } from "drizzle-orm";
 import { getDb, hasDatabaseClient } from "@/db";
 import { aiGatewayConfigured } from "@/lib/ai/models";
+import { normalizeAssistantModel } from "@/lib/ai/assistant-models";
 import {
   platformSettings,
   type PlatformSettings,
@@ -14,6 +15,7 @@ const DEFAULTS: Omit<PlatformSettings, "updatedAt"> & { updatedAt?: Date } = {
   maintenanceBanner: null,
   defaultReceiptOcrProvider: "local",
   defaultReceiptOcrModel: "google/gemini-2.5-flash",
+  assistantModel: "anthropic/claude-sonnet-5.5",
   lastCronDailyAt: null,
   lastCronInboundAt: null,
   stripePriceEssentialsMonthly: null,
@@ -57,6 +59,7 @@ export async function updatePlatformSettings(
       | "maintenanceBanner"
       | "defaultReceiptOcrProvider"
       | "defaultReceiptOcrModel"
+      | "assistantModel"
       | "lastCronDailyAt"
       | "lastCronInboundAt"
       | "stripePriceEssentialsMonthly"
@@ -93,4 +96,10 @@ export async function getReceiptOcrSettings(): Promise<{
     provider: stored === "ai_gateway" && !aiGatewayConfigured() ? "local" : stored,
     model: settings.defaultReceiptOcrModel || "google/gemini-2.5-flash",
   };
+}
+
+/** Platform-wide AI Gateway model the bookkeeper answers with. */
+export async function getAssistantModel(): Promise<string> {
+  const settings = await getPlatformSettings();
+  return normalizeAssistantModel(settings.assistantModel);
 }

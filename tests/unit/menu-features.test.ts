@@ -31,8 +31,10 @@ describe("featuresFromAnswers", () => {
       "directorsLoans",
       "safeToPay",
       "reserves",
+      "reports",
+      "yearEnd",
     ]);
-    expect(featuresFromAnswers({}, "sole_trader")).toEqual([]);
+    expect(featuresFromAnswers({}, "sole_trader")).toEqual(["reports", "yearEnd"]);
   });
 
   it("turns on the features behind each yes", () => {
@@ -41,11 +43,17 @@ describe("featuresFromAnswers", () => {
         { quotes: true, recurring: true, payingYourself: false, routine: true },
         "limited_company",
       ),
-    ).toEqual(["close", "bookkeeper", "quotes", "orders", "recurring"]);
+    ).toEqual(["close", "bookkeeper", "quotes", "orders", "recurring", "reports", "yearEnd"]);
+  });
+
+  it("leaves Reports and Year end out for a no", () => {
+    expect(featuresFromAnswers({ accounts: false }, "sole_trader")).toEqual([]);
   });
 
   it("ignores limited-company answers for sole traders", () => {
-    expect(featuresFromAnswers({ payingYourself: true }, "sole_trader")).toEqual([]);
+    expect(
+      featuresFromAnswers({ payingYourself: true, accounts: false }, "sole_trader"),
+    ).toEqual([]);
   });
 });
 

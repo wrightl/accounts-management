@@ -314,6 +314,7 @@ describe("onboarding a sole trader", () => {
     form.set("legalName", "Owner Test");
     form.set("financialYearEndMonth", "3");
     form.set("utr", utr);
+    form.set("vatRegistered", "no");
     return form;
   }
 

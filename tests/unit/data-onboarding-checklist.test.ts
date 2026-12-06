@@ -21,6 +21,8 @@ const empty: OnboardingFacts = {
   totalShares: null,
   activeShareSum: 0,
   financialYearEndMonth: 3,
+  businessDetails: { address: false, bank: false, logo: false },
+  hasAccountant: false,
 };
 
 const record = (over: Partial<OnboardingRecord> = {}): OnboardingRecord => ({
@@ -42,10 +44,57 @@ describe("buildChecklist", () => {
       "start_date",
       "bank",
       "clients",
+      "business_details",
+      "accountant",
       "invoices",
       "expenses",
     ]);
-    expect(list.total).toBe(5);
+    expect(list.total).toBe(7);
+  });
+
+  it("ticks off the business details once the address and bank details are in", () => {
+    const details = (address: boolean, bank: boolean, logo: boolean) =>
+      step({ businessDetails: { address, bank, logo } }, "business_details");
+    expect(details(false, false, false)).toMatchObject({ state: "todo", detail: null });
+    expect(details(true, false, false)).toMatchObject({
+      state: "in_progress",
+      detail: "Still to add: bank details, logo",
+    });
+    expect(details(false, false, true)).toMatchObject({
+      state: "in_progress",
+      detail: "Still to add: address, bank details",
+    });
+    expect(details(true, true, false)).toMatchObject({ state: "done", detail: "You can still add a logo" });
+    expect(details(true, true, true)).toMatchObject({ state: "done", detail: null });
+    expect(details(false, false, false).href).toBe("/settings/business?from=setup#details");
+  });
+
+  it("leaves a checklist finished before the business details and accountant steps were added finished", () => {
+    // Signed up when the form still asked for the logo, address and bank details.
+    const older = { ...empty, businessDetails: null };
+    expect(step({ businessDetails: null }, "business_details")).toMatchObject({
+      state: "not_applicable",
+      detail: "Asked when you signed up",
+    });
+    const overrides = Object.fromEntries(
+      ["bank", "clients", "invoices", "expenses"].map((id) => [
+        id,
+        { state: "skipped" as const, at: "2026-11-06T10:00:00.000Z", byUserId: null },
+      ]),
+    );
+    const list = buildChecklist(older, record({ overrides }), "sole_trader", "iso");
+    expect(list).toMatchObject({ complete: true, resolvedCount: 7, total: 7, continueStepId: null });
+    expect(list.steps.find((s) => s.id === "accountant")?.state).toBe("not_applicable");
+  });
+
+  it("offers the accountant invite to new companies until one is invited", () => {
+    expect(step({}, "accountant")).toMatchObject({ state: "todo", href: "/users/new?role=accountant&from=setup" });
+    expect(step({ hasAccountant: true }, "accountant")).toMatchObject({
+      state: "done",
+      detail: "Your accountant is invited",
+    });
+    expect(step({ businessDetails: null }, "accountant").state).toBe("not_applicable");
+    expect(step({ businessDetails: null, hasAccountant: true }, "accountant").state).toBe("done");
   });
 
   it("ticks off the start date once one is chosen", () => {
@@ -172,10 +221,13 @@ describe("buildChecklist", () => {
 
     it("complete the checklist when every step is resolved", () => {
       const overrides = Object.fromEntries(
-        ["bank", "clients", "invoices", "expenses"].map((id) => [id, { state: "skipped" as const, ...by }]),
+        ["bank", "clients", "business_details", "accountant", "invoices", "expenses"].map((id) => [
+          id,
+          { state: "skipped" as const, ...by },
+        ]),
       );
       const list = buildChecklist(empty, record({ overrides }), "sole_trader", "iso");
-      expect(list).toMatchObject({ complete: true, resolvedCount: 5, continueStepId: null });
+      expect(list).toMatchObject({ complete: true, resolvedCount: 7, continueStepId: null });
     });
   });
 
