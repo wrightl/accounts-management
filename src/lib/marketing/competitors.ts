@@ -1,6 +1,6 @@
 /**
- * Comparison pages at /compare/[slug]. Competitor details come from the
- * competitor research artifact (https://claude.ai/artifact/5WvTyuoDqYrHD35CytUixc), which used public vendor pages only. Keep each
+ * Comparison pages at /compare/[slug]. Competitor details come from
+ * docs/competitor-research.md, which used public vendor pages only. Keep each
  * claim checkable, dated and fair: assistants cite balanced comparisons and
  * discount one-sided ones, and an unfair claim about a named competitor is a
  * legal risk. Re-check against the vendor's site before changing a claim.

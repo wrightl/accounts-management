@@ -2,7 +2,7 @@
 
 **Status:** Planning document (not yet implemented)  
 **Date:** 18 September 2026  
-**Inputs:** [Competitor research](https://claude.ai/artifact/5WvTyuoDqYrHD35CytUixc) (a private Claude artifact; this plan used the 18 September 2026 version), current product (recurring invoices UI shipped), README “What’s next”
+**Inputs:** [Competitor research](../competitor-research.md), current product (recurring invoices UI shipped), README “What’s next”
 
 This plan covers three workstreams that should ship as a coherent go-to-market slice:
 
@@ -227,7 +227,7 @@ flowchart LR
 
 ### Docs to update on ship
 
-- [x] [Competitor research](https://claude.ai/artifact/5WvTyuoDqYrHD35CytUixc) — mark A1–A3 gaps closed
+- [x] `[docs/competitor-research.md](../competitor-research.md)` — mark A1–A3 gaps closed
 - [ ] `[README.md](../README.md)` — pricing, Stripe env, entitlements (Workstream B)
 - [ ] `[docs/SETUP.md](../SETUP.md)` — Marketplace Stripe steps (Workstream B)
 
