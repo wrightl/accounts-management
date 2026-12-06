@@ -27,6 +27,7 @@ import { DisplayDate } from "@/components/date-format-provider";
 import { getDateFormat } from "@/lib/date-format.server";
 import { todayIsoDate } from "@/lib/dates";
 import { DataOnboardingCard } from "@/components/data-onboarding/data-onboarding-card";
+import { offerFirstWin } from "@/lib/first-win/queries";
 import { getDataOnboarding, type DataOnboardingView } from "@/lib/data-onboarding/queries";
 import { stepsFor } from "@/lib/data-onboarding/steps";
 import { PageHeader } from "@/components/ui/page-header";
@@ -161,6 +162,12 @@ export default async function DashboardOverview({
       return null;
     });
   }
+  // A new company that hasn't had its first win yet gets a way back to it.
+  const firstWinOpen =
+    user.companyId && canWrite
+      ? await offerFirstWin(user.companyId).catch(() => false)
+      : false;
+
   const showDataOnboarding =
     dataOnboarding !== null &&
     (dataOnboarding.status === "active" ||
@@ -189,6 +196,16 @@ export default async function DashboardOverview({
           ) : null
         }
       />
+
+      {firstWinOpen ? (
+        <p className="mb-6 rounded-2xl border border-border bg-wash px-4 py-3 text-sm">
+          Pick up where you left off:{" "}
+          <Link href="/welcome" className="font-medium text-navy underline underline-offset-2">
+            finish your first step
+          </Link>
+          .
+        </p>
+      ) : null}
 
       {showDataOnboarding && dataOnboarding ? (
         <DataOnboardingCard

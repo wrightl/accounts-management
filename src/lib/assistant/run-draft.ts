@@ -24,7 +24,7 @@ export async function runDraftOnce(params: {
   input: Record<string, unknown>;
   companyId: string;
   localUserId: string;
-  via: "assistant" | "tell_alfa";
+  via: "assistant" | "tell_alfa" | "first_win";
   gate?: () => Promise<string | null>;
 }): Promise<DraftRun> {
   const { tool, input, companyId, localUserId, via, gate } = params;

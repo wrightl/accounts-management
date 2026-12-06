@@ -9,7 +9,7 @@ import { completeOnboarding } from "@/actions/onboarding";
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), unstable_cache: <T,>(fn: T) => fn }));
-// Like the real one, redirect ends the action: a finished trial signup goes to the dashboard.
+// Like the real one, redirect ends the action: a finished trial signup goes to the first win page.
 vi.mock("next/navigation", () => ({
   redirect: vi.fn((to: string) => {
     throw new Error(`NEXT_REDIRECT ${to}`);
@@ -78,12 +78,12 @@ async function savedPrefs() {
 
 describe("onboarding's 'make it easier' question", () => {
   it("turns on Simple view and everyday words when answered yes", async () => {
-    await expect(completeOnboarding(onboardingForm("yes"))).rejects.toThrow("NEXT_REDIRECT /dashboard");
+    await expect(completeOnboarding(onboardingForm("yes"))).rejects.toThrow("NEXT_REDIRECT /welcome");
     expect(await savedPrefs()).toMatchObject({ view: "simple", language: "plain" });
   });
 
   it.each(["no", null] as const)("leaves the defaults when answered %s", async (easier) => {
-    await expect(completeOnboarding(onboardingForm(easier))).rejects.toThrow("NEXT_REDIRECT /dashboard");
+    await expect(completeOnboarding(onboardingForm(easier))).rejects.toThrow("NEXT_REDIRECT /welcome");
     expect(await savedPrefs()).toMatchObject({
       view: DEFAULT_UI_PREFS.view,
       language: DEFAULT_UI_PREFS.language,

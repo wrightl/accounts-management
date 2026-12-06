@@ -184,7 +184,8 @@ export async function completeOnboarding(
     });
 
     await clearSignupPlanCookie();
-    redirect("/dashboard");
+    // "What would help most right now?": the first win, straight after sign-up.
+    redirect("/welcome");
   }
 
   const { startCompanyPaidSignup } = await import(
