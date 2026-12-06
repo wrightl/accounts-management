@@ -720,8 +720,17 @@ export function HelpGuide({
               ? "Self Assessment and VAT returns"
               : "confirmation statement, annual accounts, CT600, corporation tax payment and VAT returns"}
             . Choose <strong>Mark done</strong> when each one is dealt with.
-            Reminders go out 14 and 3 days before, and anything due within two
-            weeks appears in the Weekly close.
+            Each shows roughly how long it takes and the day to start by.
+            Anything due within two weeks appears in the Weekly close.
+          </p>
+          <p className="mt-2 text-sm text-foreground/90">
+            Reminders go out 14 and 3 days before and on the day to start, and
+            say how long the job takes. Choose other days, or add the deadlines
+            to Google, Outlook or Apple Calendar, in{" "}
+            <HelpLink href="/settings/notifications">Notifications</HelpLink>.
+            Not ready? Open a reminder and choose{" "}
+            <strong>Remind me tomorrow</strong> or{" "}
+            <strong>Remind me next Monday</strong>.
           </p>
           {isSoleTrader ? null : (
             <p className="mt-2 text-sm text-foreground/90">

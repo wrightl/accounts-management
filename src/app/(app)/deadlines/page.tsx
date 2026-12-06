@@ -4,6 +4,7 @@ import { guardTenantPage, hasPermission } from "@/lib/auth";
 import { monthName } from "@/lib/dates";
 import { getDeadlines, type DeadlineRow } from "@/lib/deadlines/queries";
 import type { DeadlineStatus } from "@/lib/deadlines/calc";
+import { effortLabel, startByDate } from "@/lib/deadlines/effort";
 import { DeadlineDoneButton } from "@/components/deadlines/deadline-done-button";
 import { VatQuartersForm } from "@/components/deadlines/vat-quarters-form";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
@@ -36,7 +37,7 @@ export default async function DeadlinesPage() {
     hasPermission("accounts:write"),
     hasPermission("settings:manage"),
   ]);
-  const { deadlines, settings, missingCompaniesHouse, vatObligationsSyncedAt, itsaSyncedAt } =
+  const { today, deadlines, settings, missingCompaniesHouse, vatObligationsSyncedAt, itsaSyncedAt } =
     await getDeadlines(companyId);
   const isLtd = settings.entityType === "limited_company";
   // Admins edit Companies House details; everyone else can view them.
@@ -186,7 +187,21 @@ export default async function DeadlinesPage() {
                           .join(" · ")}
                       </p>
                       {d.status !== "done" ? (
-                        <p className="mt-1 max-w-xl text-xs text-muted">{d.detail}</p>
+                        <>
+                          <p className="mt-1 max-w-xl text-xs text-muted">{d.detail}</p>
+                          {d.daysLeft >= 0 ? (
+                            <p className="mt-1 text-xs">
+                              Takes {effortLabel(d.kind)}.{" "}
+                              {startByDate(d.kind, d.dueDate) > today ? (
+                                <>
+                                  Start by <DisplayDate value={startByDate(d.kind, d.dueDate)} />.
+                                </>
+                              ) : (
+                                "Best to start now."
+                              )}
+                            </p>
+                          ) : null}
+                        </>
                       ) : d.filedWithHmrc && d.filedOn ? (
                         <p className="mt-1 text-xs text-muted">
                           HMRC received it <DisplayDate value={d.filedOn} />

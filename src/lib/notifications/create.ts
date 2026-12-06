@@ -2,7 +2,7 @@ import "server-only";
 import { isDemoCompany } from "@/lib/demo/guard";
 import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
-import { companyMemberships, notifications, users } from "@/db/schema";
+import { companyMemberships, notificationSends, notifications, users } from "@/db/schema";
 import type { TenantRole } from "@/lib/roles";
 import { getEventDefinition, type NotifyPayload } from "./types";
 import {
@@ -12,7 +12,8 @@ import {
 import { sendNotificationEmail } from "./email";
 import { sendPushToUser } from "./push";
 
-async function resolveRecipientIds(
+/** Who a notice for these roles goes to in the company, plus any named people. */
+export async function resolveRecipientIds(
   companyId: string,
   roles: TenantRole[],
   extraUserIds: string[] = [],
@@ -129,6 +130,20 @@ export async function notify(payload: NotifyPayload): Promise<NotifyResult> {
             error: message,
           }),
         );
+        skipped += 1;
+        continue;
+      }
+    }
+
+    if (!inserted && payload.dedupeKey) {
+      // Email or push only: claim the send, so a second run of the same
+      // scheduled job doesn't send it again.
+      const [claimed] = await db
+        .insert(notificationSends)
+        .values({ companyId: payload.companyId, userId, dedupeKey: payload.dedupeKey })
+        .onConflictDoNothing()
+        .returning({ userId: notificationSends.userId });
+      if (!claimed) {
         skipped += 1;
         continue;
       }
