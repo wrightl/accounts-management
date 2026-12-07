@@ -169,6 +169,11 @@ describe("inviteUser", () => {
     const invited = await findUserByEmail("portal@example.com");
     expect(invited).toMatchObject({ isPlatformAdmin: true });
     expect(await getMembership(invited!.id, companyId)).toEqual({ role: "user" });
+
+    // The company's member list doesn't tell its admins who is an Alfa operator.
+    const listed = (await listUsers(companyId)).find((u) => u.email === "portal@example.com");
+    expect(listed).toBeDefined();
+    expect(listed).not.toHaveProperty("isPlatformAdmin");
   });
 
   it("creates an invited row and sends a Clerk invitation", async () => {

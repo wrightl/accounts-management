@@ -257,6 +257,13 @@ export async function removeMembership(
   return { remaining: remaining.length };
 }
 
+/**
+ * A member as the company sees them. Leaves out `isPlatformAdmin`: company
+ * admins see this list, and which of their members are Alfa operators is not
+ * theirs to know.
+ */
+export type CompanyMember = Omit<LocalUser, "isPlatformAdmin">;
+
 /** List users who are members of a company (membership role, not selected). */
 function companyUsersQuery(companyId: string) {
   return getDb()
@@ -266,7 +273,6 @@ function companyUsersQuery(companyId: string) {
       email: users.email,
       name: users.name,
       role: companyMemberships.role,
-      isPlatformAdmin: users.isPlatformAdmin,
       companyId: companyMemberships.companyId,
       expenseInboundSlug: users.expenseInboundSlug,
       uiPrefs: users.uiPrefs,
@@ -279,14 +285,13 @@ function companyUsersQuery(companyId: string) {
     .orderBy(asc(users.email), asc(users.id));
 }
 
-function toLocalUser(row: Awaited<ReturnType<typeof companyUsersQuery>>[number]): LocalUser {
+function toCompanyMember(row: Awaited<ReturnType<typeof companyUsersQuery>>[number]): CompanyMember {
   return {
     id: row.id,
     clerkUserId: row.clerkUserId,
     email: row.email,
     name: row.name,
     role: isTenantRole(row.role) ? row.role : DEFAULT_ROLE,
-    isPlatformAdmin: row.isPlatformAdmin,
     companyId: row.companyId,
     expenseInboundSlug: row.expenseInboundSlug ?? null,
     uiPrefs: (row.uiPrefs as Record<string, unknown> | null) ?? {},
@@ -295,12 +300,12 @@ function toLocalUser(row: Awaited<ReturnType<typeof companyUsersQuery>>[number])
   };
 }
 
-export async function listUsers(companyId: string): Promise<LocalUser[]> {
-  return (await companyUsersQuery(companyId)).map(toLocalUser);
+export async function listUsers(companyId: string): Promise<CompanyMember[]> {
+  return (await companyUsersQuery(companyId)).map(toCompanyMember);
 }
 
 /** One page of the company's members, by email. */
-export async function listUserPage(companyId: string, paging: ListPaging): Promise<Paged<LocalUser>> {
+export async function listUserPage(companyId: string, paging: ListPaging): Promise<Paged<CompanyMember>> {
   const page = await fetchPage(
     paging,
     async () =>
@@ -312,7 +317,7 @@ export async function listUserPage(companyId: string, paging: ListPaging): Promi
       )[0]?.n ?? 0,
     ({ limit, offset }) => companyUsersQuery(companyId).limit(limit).offset(offset),
   );
-  return { ...page, rows: page.rows.map(toLocalUser) };
+  return { ...page, rows: page.rows.map(toCompanyMember) };
 }
 
 export async function countAdminUsers(companyId: string): Promise<number> {

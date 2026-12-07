@@ -41,7 +41,7 @@ import { runDailyCron } from "@/lib/cron-daily";
 import { updatePlatformSettings } from "@/lib/platform-settings";
 import { getCurrentUser } from "@/lib/auth";
 import { logPlatformEvent } from "@/lib/platform-log";
-import { clerkErrorMessage, sendClerkInvitation } from "@/lib/clerk-invite";
+import { clerkErrorMessage, isClerkNotFound, sendClerkInvitation } from "@/lib/clerk-invite";
 import type { ActionResult } from "@/actions/result";
 import {
   isTenantRole,
@@ -1098,7 +1098,7 @@ export async function platformResendCompanyInvite(
   );
 }
 
-/** Clerk refused to delete the account, so the local delete is rolled back. */
+/** Clerk refused to remove the account, so the local delete is rolled back. */
 class ClerkRemovalFailed extends Error {
   constructor(readonly result: ActionResult) {
     super("clerk removal failed");
@@ -1123,7 +1123,7 @@ export async function removePlatformAdmin(userId: string): Promise<ActionResult>
       }
       const db = getDb();
       const [target] = await db
-        .select({ email: users.email, clerkUserId: users.clerkUserId, isPlatformAdmin: users.isPlatformAdmin })
+        .select({ email: users.email, isPlatformAdmin: users.isPlatformAdmin })
         .from(users)
         .where(eq(users.id, userId))
         .limit(1);
@@ -1142,7 +1142,9 @@ export async function removePlatformAdmin(userId: string): Promise<ActionResult>
       try {
         return await db.transaction(async (tx) => {
           // Whether they belong to a company is decided in the delete itself,
-          // so a membership added meanwhile is never deleted with the row.
+          // so a membership added meanwhile is never deleted with the row. The
+          // Clerk id comes from the deleted row, not the read above, so an
+          // invite claimed in between is deleted as an account, not left live.
           const [deleted] = await tx
             .delete(users)
             .where(
@@ -1158,7 +1160,7 @@ export async function removePlatformAdmin(userId: string): Promise<ActionResult>
                 ),
               ),
             )
-            .returning({ id: users.id });
+            .returning({ id: users.id, clerkUserId: users.clerkUserId, email: users.email });
 
           if (!deleted) {
             const [cleared] = await tx
@@ -1170,17 +1172,22 @@ export async function removePlatformAdmin(userId: string): Promise<ActionResult>
             return { ok: true, id: userId };
           }
 
-          // Portal-only account: remove it from Clerk too. A failure rolls the
-          // local delete back so the admin can retry.
-          if (target.clerkUserId) {
+          // Portal-only account: remove it from Clerk too, before the commit.
+          // A Clerk failure rolls the local delete back, so the admin still
+          // sees the row and can retry. If Clerk deletes the account but the
+          // commit then fails, the retry finds the account already gone (404)
+          // and finishes the local delete.
+          if (deleted.clerkUserId) {
             try {
               const client = await clerkClient();
-              await client.users.deleteUser(target.clerkUserId);
+              await client.users.deleteUser(deleted.clerkUserId);
             } catch (err) {
-              throw new ClerkRemovalFailed({ ok: false, error: clerkErrorMessage(err) });
+              if (!isClerkNotFound(err)) {
+                throw new ClerkRemovalFailed({ ok: false, error: clerkErrorMessage(err) });
+              }
             }
           } else {
-            const revoked = await revokeClerkInvitations(target.email);
+            const revoked = await revokeClerkInvitations(deleted.email);
             if (!revoked.ok) throw new ClerkRemovalFailed(revoked);
           }
           accountDeleted = true;

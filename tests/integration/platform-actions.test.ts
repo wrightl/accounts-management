@@ -463,6 +463,80 @@ describe("platform admin management", () => {
     const [row] = await db.select().from(users).where(eq(users.id, active.id));
     expect(row?.isPlatformAdmin).toBe(true);
   });
+
+  /** Run `change` after removePlatformAdmin's first read and before its transaction. */
+  function changeBeforeTransaction(change: () => Promise<unknown>) {
+    const original = db.transaction.bind(db);
+    vi.spyOn(db, "transaction").mockImplementationOnce((async (...args: Parameters<typeof original>) => {
+      await change();
+      return original(...args);
+    }) as typeof db.transaction);
+  }
+
+  it("keeps the account of an admin who joins a company between the check and the delete", async () => {
+    const company = await seedCompany(db, { slug: "acme" });
+    const [active] = await db
+      .insert(users)
+      .values({ email: "active-ops@example.com", isPlatformAdmin: true, clerkUserId: "clerk_active" })
+      .returning();
+    changeBeforeTransaction(() =>
+      db.insert(companyMemberships).values({ userId: active.id, companyId: company.id, role: "accountant" }),
+    );
+
+    expect(await removePlatformAdmin(active.id)).toEqual({ ok: true, id: active.id });
+
+    expect(mocks.deleteClerkUser).not.toHaveBeenCalled();
+    const [row] = await db.select().from(users).where(eq(users.id, active.id));
+    expect(row?.isPlatformAdmin).toBe(false);
+    expect(
+      await db.select().from(companyMemberships).where(eq(companyMemberships.userId, active.id)),
+    ).toHaveLength(1);
+  });
+
+  it("keeps the account of an admin given a company between the check and the delete", async () => {
+    const company = await seedCompany(db, { slug: "acme" });
+    const [active] = await db
+      .insert(users)
+      .values({ email: "active-ops@example.com", isPlatformAdmin: true, clerkUserId: "clerk_active" })
+      .returning();
+    changeBeforeTransaction(() =>
+      db.update(users).set({ companyId: company.id, role: "admin" }).where(eq(users.id, active.id)),
+    );
+
+    expect((await removePlatformAdmin(active.id)).ok).toBe(true);
+
+    expect(mocks.deleteClerkUser).not.toHaveBeenCalled();
+    const [row] = await db.select().from(users).where(eq(users.id, active.id));
+    expect(row).toMatchObject({ isPlatformAdmin: false, companyId: company.id });
+  });
+
+  it("deletes the Clerk account when the invite is claimed between the check and the delete", async () => {
+    const [pending] = await db
+      .insert(users)
+      .values({ email: "pending-ops@example.com", isPlatformAdmin: true })
+      .returning();
+    changeBeforeTransaction(() =>
+      db.update(users).set({ clerkUserId: "clerk_just_claimed" }).where(eq(users.id, pending.id)),
+    );
+
+    expect((await removePlatformAdmin(pending.id)).ok).toBe(true);
+
+    expect(mocks.deleteClerkUser).toHaveBeenCalledWith("clerk_just_claimed");
+    expect(mocks.getInvitationList).not.toHaveBeenCalled();
+    expect(await db.select().from(users).where(eq(users.id, pending.id))).toHaveLength(0);
+  });
+
+  it("finishes the local delete when Clerk already deleted the account", async () => {
+    // As after a Clerk delete whose commit then failed: the retry gets a 404.
+    const [active] = await db
+      .insert(users)
+      .values({ email: "active-ops@example.com", isPlatformAdmin: true, clerkUserId: "clerk_gone" })
+      .returning();
+    mocks.deleteClerkUser.mockRejectedValueOnce(Object.assign(new Error("Not Found"), { status: 404 }));
+
+    expect((await removePlatformAdmin(active.id)).ok).toBe(true);
+    expect(await db.select().from(users).where(eq(users.id, active.id))).toHaveLength(0);
+  });
 });
 
 describe("billing operations", () => {
