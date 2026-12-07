@@ -21,6 +21,7 @@ export function BankFields({
   required = true,
   showAccountDetails = true,
   optionalHint,
+  startEmpty = false,
   errors,
   onClearError,
 }: {
@@ -34,13 +35,15 @@ export function BankFields({
   required?: boolean;
   showAccountDetails?: boolean;
   optionalHint?: string;
+  /** Required, but with nothing picked yet, so no bank is chosen by accident. */
+  startEmpty?: boolean;
   errors?: Record<string, string>;
   onClearError?: (key: string) => void;
 }) {
   const initialProvider: BankProviderId | "" = (() => {
     if (bankProvider && isBankProviderId(bankProvider)) return bankProvider;
     if (bankName) return parseProviderFromLegacyName(bankName);
-    return required ? "starling" : "";
+    return required && !startEmpty ? "starling" : "";
   })();
 
   const [provider, setProvider] = useState<BankProviderId | "">(initialProvider);
