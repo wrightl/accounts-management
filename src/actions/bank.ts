@@ -197,23 +197,32 @@ export async function chooseImportBank(formData: FormData): Promise<ActionResult
 
   return mutate(
     "accounts:write",
-    async ({ companyId }): Promise<ActionResult> => {
+    async ({ companyId, localUserId }): Promise<ActionResult> => {
       // A bank chosen meanwhile (another tab, Settings) is kept; the dialog
       // reloads and imports as that one.
-      await getDb()
+      const chosen = await getDb()
         .update(companies)
         .set({
           bankProvider: bank.value.bankProvider,
           bankName: bank.value.bankName,
           updatedAt: new Date(),
         })
-        .where(and(eq(companies.id, companyId), isNull(companies.bankProvider)));
+        .where(and(eq(companies.id, companyId), isNull(companies.bankProvider)))
+        .returning({ id: companies.id });
+      // Audited only when this call chose the bank, not when one was kept.
+      if (chosen.length > 0) {
+        await writeAudit({
+          companyId,
+          actorUserId: localUserId,
+          action: "settings.bank_chosen",
+          entityType: "company_settings",
+          entityId: companyId,
+          meta: { bankProvider: bank.value.bankProvider },
+        });
+      }
       return { ok: true, id: companyId };
     },
-    {
-      audit: { action: "settings.bank_chosen", entityType: "company_settings" },
-      paths: ["/transactions", "/settings/business", "/welcome"],
-    },
+    { paths: ["/transactions", "/settings/business", "/welcome"] },
   );
 }
 

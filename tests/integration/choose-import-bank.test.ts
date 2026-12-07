@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDatabase } from "@/db/pglite";
 import { setTestDb, type Database } from "@/db";
-import { companies, users } from "@/db/schema";
+import { auditLog, companies, users } from "@/db/schema";
 import { seedCompany } from "@/lib/test/seed-company";
 import { chooseImportBank, getBankImportContext } from "@/actions/bank";
 
@@ -51,6 +51,10 @@ function bankForm(bankProvider: string, bankName = ""): FormData {
   return form;
 }
 
+async function bankChosenAudits() {
+  return db.select().from(auditLog).where(eq(auditLog.action, "settings.bank_chosen"));
+}
+
 async function companyBank(id = companyId) {
   const [row] = await db
     .select({ bankProvider: companies.bankProvider, bankName: companies.bankName })
@@ -66,6 +70,7 @@ describe("choosing the bank from the import dialog", () => {
 
     expect(await chooseImportBank(bankForm("lloyds"))).toMatchObject({ ok: true });
     expect(await companyBank()).toEqual({ bankProvider: "lloyds", bankName: "Lloyds" });
+    expect(await bankChosenAudits()).toHaveLength(1);
 
     const after = await getBankImportContext();
     expect(after).toMatchObject({ ok: true, provider: "lloyds" });
@@ -79,6 +84,8 @@ describe("choosing the bank from the import dialog", () => {
 
     expect(await chooseImportBank(bankForm("lloyds"))).toMatchObject({ ok: true });
     expect((await companyBank()).bankProvider).toBe("starling");
+    // Nothing changed, so nothing is audited.
+    expect(await bankChosenAudits()).toHaveLength(0);
   });
 
   it("keeps the first of two choices that arrive together", async () => {
@@ -92,6 +99,7 @@ describe("choosing the bank from the import dialog", () => {
     // Whichever won stays: a third choice changes nothing.
     await chooseImportBank(bankForm("starling"));
     expect((await companyBank()).bankProvider).toBe(bankProvider);
+    expect(await bankChosenAudits()).toHaveLength(1);
   });
 
   it("needs a name for another bank, and refuses one not on the list", async () => {
