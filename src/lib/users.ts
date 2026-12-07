@@ -2,17 +2,10 @@ import "server-only";
 import { and, asc, count, eq, isNull, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { companies, companyMemberships, users } from "@/db/schema";
-import { DEFAULT_ROLE, isRole, isTenantRole, PLATFORM_ADMIN_ROLE, type Role, type TenantRole } from "@/lib/roles";
-import { isPlatformAdminEmail, resolvePlatformAdmin } from "@/lib/bootstrap";
+import { DEFAULT_ROLE, isRole, isTenantRole, type Role, type TenantRole } from "@/lib/roles";
+import { isPlatformAdminEmail } from "@/lib/bootstrap";
 import { LEGAL_TERMS_VERSION } from "@/lib/legal";
 import { type ListPaging, type Paged, fetchPage } from "@/lib/list-paging";
-
-export class PlatformAdminCompanyError extends Error {
-  constructor(message = "Platform operators cannot join a company.") {
-    super(message);
-    this.name = "PlatformAdminCompanyError";
-  }
-}
 
 export interface LocalUser {
   id: string;
@@ -20,6 +13,8 @@ export interface LocalUser {
   email: string;
   name: string | null;
   role: Role;
+  /** May use the platform portal. Independent of `role` and `companyId`. */
+  isPlatformAdmin: boolean;
   companyId: string | null;
   expenseInboundSlug: string | null;
   uiPrefs: Record<string, unknown>;
@@ -51,6 +46,7 @@ function mapUserRow(row: typeof users.$inferSelect): LocalUser {
     email: row.email,
     name: row.name,
     role: isRole(row.role) ? row.role : DEFAULT_ROLE,
+    isPlatformAdmin: row.isPlatformAdmin,
     companyId: row.companyId ?? null,
     expenseInboundSlug: row.expenseInboundSlug ?? null,
     uiPrefs: (row.uiPrefs as Record<string, unknown> | null) ?? {},
@@ -172,7 +168,7 @@ export async function listUserMemberships(
 
 /**
  * Upsert a membership. Does not change `users.companyId` unless the user has
- * no selected company yet. Refuses platform operators.
+ * no selected company yet.
  */
 export async function upsertMembership(
   userId: string,
@@ -184,20 +180,6 @@ export async function upsertMembership(
   }
 
   const db = getDb();
-  const [target] = await db
-    .select({ role: users.role, email: users.email })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-  if (
-    target &&
-    resolvePlatformAdmin({
-      role: target.role,
-      email: target.email,
-    })
-  ) {
-    throw new PlatformAdminCompanyError();
-  }
 
   const existing = await getMembership(userId, companyId);
   if (existing) {
@@ -275,6 +257,13 @@ export async function removeMembership(
   return { remaining: remaining.length };
 }
 
+/**
+ * A member as the company sees them. Leaves out `isPlatformAdmin`: company
+ * admins see this list, and which of their members are Alfa operators is not
+ * theirs to know.
+ */
+export type CompanyMember = Omit<LocalUser, "isPlatformAdmin">;
+
 /** List users who are members of a company (membership role, not selected). */
 function companyUsersQuery(companyId: string) {
   return getDb()
@@ -296,7 +285,7 @@ function companyUsersQuery(companyId: string) {
     .orderBy(asc(users.email), asc(users.id));
 }
 
-function toLocalUser(row: Awaited<ReturnType<typeof companyUsersQuery>>[number]): LocalUser {
+function toCompanyMember(row: Awaited<ReturnType<typeof companyUsersQuery>>[number]): CompanyMember {
   return {
     id: row.id,
     clerkUserId: row.clerkUserId,
@@ -311,12 +300,12 @@ function toLocalUser(row: Awaited<ReturnType<typeof companyUsersQuery>>[number])
   };
 }
 
-export async function listUsers(companyId: string): Promise<LocalUser[]> {
-  return (await companyUsersQuery(companyId)).map(toLocalUser);
+export async function listUsers(companyId: string): Promise<CompanyMember[]> {
+  return (await companyUsersQuery(companyId)).map(toCompanyMember);
 }
 
 /** One page of the company's members, by email. */
-export async function listUserPage(companyId: string, paging: ListPaging): Promise<Paged<LocalUser>> {
+export async function listUserPage(companyId: string, paging: ListPaging): Promise<Paged<CompanyMember>> {
   const page = await fetchPage(
     paging,
     async () =>
@@ -328,7 +317,7 @@ export async function listUserPage(companyId: string, paging: ListPaging): Promi
       )[0]?.n ?? 0,
     ({ limit, offset }) => companyUsersQuery(companyId).limit(limit).offset(offset),
   );
-  return { ...page, rows: page.rows.map(toLocalUser) };
+  return { ...page, rows: page.rows.map(toCompanyMember) };
 }
 
 export async function countAdminUsers(companyId: string): Promise<number> {
@@ -350,7 +339,8 @@ export async function countAdminUsers(companyId: string): Promise<number> {
  * or invite). Claims a seeded/invited row (same email, no Clerk id) instead of
  * inserting a duplicate. Updates email/name only — never overwrites role from Clerk.
  * New self-serve users get companyId = null until onboarding.
- * Platform allowlist emails get role `platform_admin` on insert.
+ * Platform allowlist emails get `isPlatformAdmin` on insert (their company
+ * role starts as pending like anyone else's).
  *
  * Claiming a row and the platform role both need a verified email: an invite
  * is only as safe as the proof that the person signing in owns the address.
@@ -448,7 +438,8 @@ export async function ensureLocalUser(identity: Identity): Promise<string> {
       clerkUserId: identity.userId,
       email: identity.email ?? `${identity.userId}@clerk.local`,
       name: identity.name?.trim() || null,
-      role: verified && isPlatformAdminEmail(identity.email) ? PLATFORM_ADMIN_ROLE : DEFAULT_ROLE,
+      role: DEFAULT_ROLE,
+      isPlatformAdmin: verified && isPlatformAdminEmail(identity.email),
       companyId: null,
     })
     .returning({ id: users.id });
@@ -470,20 +461,8 @@ export async function assignUserCompany(
     .limit(1);
   if (!current) return;
 
-  if (
-    resolvePlatformAdmin({
-      role: current.role,
-      email: current.email,
-    })
-  ) {
-    throw new PlatformAdminCompanyError();
-  }
-
   const role: TenantRole = options?.role
     ?? (isTenantRole(current.role) ? current.role : DEFAULT_ROLE);
-  if (!isTenantRole(role)) {
-    throw new PlatformAdminCompanyError();
-  }
   const name =
     options?.name !== undefined
       ? options.name?.trim() || null

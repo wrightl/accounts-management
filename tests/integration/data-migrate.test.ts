@@ -76,7 +76,7 @@ describe("runDataMigrations", () => {
     const rows = await db.select().from(users);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.email).toBe(PLATFORM_ADMIN_BOOTSTRAP_EMAIL);
-    expect(rows[0]?.role).toBe("platform_admin");
+    expect(rows[0]?.isPlatformAdmin).toBe(true);
 
     const ledger = await db.select().from(dataMigrations);
     expect(ledger).toHaveLength(1);

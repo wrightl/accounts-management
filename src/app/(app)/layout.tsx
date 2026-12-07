@@ -40,8 +40,8 @@ export default async function AppLayout({
   if (hasDatabaseClient()) {
     localUserId = await ensureLocalUser(user);
     const local = await findLocalUser(user.userId);
-    // A support view keeps the company and role getCurrentUser gave it: the
-    // platform admin's own row has no company.
+    // A support view keeps the company and role getCurrentUser gave it, not
+    // the platform admin's own (they may have no company, or a different one).
     if (local && !user.support) {
       user = {
         ...user,

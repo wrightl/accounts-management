@@ -21,7 +21,8 @@ export const maxDuration = 300;
 export default async function DemoPage() {
   const user = await getCurrentUser();
   if (!user) redirect("/sign-up?demo=1");
-  if (isPlatformAdmin(user)) redirect("/platform");
+  // A platform admin with no company uses the shared demo from the portal.
+  if (isPlatformAdmin(user) && !user.companyId) redirect("/platform");
 
   let copies = { ltd: null as Date | null | undefined, sole_trader: null as Date | null | undefined };
   let ownCompany = false;

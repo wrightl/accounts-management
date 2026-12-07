@@ -300,7 +300,7 @@ describe("deleteCompanyAsPlatform", () => {
       clerkUserId: "user_clerk_ops",
       email: "ops@example.com",
       name: "Ops Admin",
-      role: "platform_admin",
+      isPlatformAdmin: true,
       companyId: null,
     });
 

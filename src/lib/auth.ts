@@ -33,7 +33,14 @@ export interface SessionUser {
    */
   emailVerified: boolean;
   name: string | null;
+  /** The person's role in `companyId`. Platform access is separate: {@link isPlatformAdmin}. */
   role: Role;
+  /**
+   * May use the platform portal: `users.isPlatformAdmin`, or a verified
+   * `PLATFORM_ADMIN_EMAILS` address. Held alongside the company role, so
+   * the same session can use Alfa and `/platform`.
+   */
+  isPlatformAdmin: boolean;
   /** Local users.id when known. */
   localUserId: string | null;
   /** Null until onboarding completes. */
@@ -104,6 +111,7 @@ export async function getCurrentUser(options: CurrentUserOptions = {}): Promise<
   const clerkName = clerkDisplayName(clerkUser);
 
   let role: Role = DEFAULT_ROLE;
+  let platformFlag = false;
   let localUserId: string | null = null;
   let companyId: string | null = null;
   let entityType: EntityType | null = null;
@@ -117,6 +125,7 @@ export async function getCurrentUser(options: CurrentUserOptions = {}): Promise<
       const local = await findLocalUser(userId);
       if (local) {
         role = local.role;
+        platformFlag = local.isPlatformAdmin;
         localUserId = local.id;
         companyId = local.companyId;
         localEmail = local.email;
@@ -134,7 +143,10 @@ export async function getCurrentUser(options: CurrentUserOptions = {}): Promise<
         // A platform admin with a live support view sees that company, read-only.
         if (
           options.support !== false &&
-          resolvePlatformAdmin({ role: local.role, email: clerkEmail ?? local.email })
+          resolvePlatformAdmin({
+            isPlatformAdmin: local.isPlatformAdmin,
+            email: clerkEmail ?? local.email,
+          })
         ) {
           support = await resolveSupportView(userId);
           if (support) {
@@ -157,17 +169,21 @@ export async function getCurrentUser(options: CurrentUserOptions = {}): Promise<
         }),
       );
       role = DEFAULT_ROLE;
+      platformFlag = false;
       support = null;
       companyId = null;
     }
   }
 
+  const email = clerkEmail ?? localEmail;
+
   return {
     userId,
-    email: clerkEmail ?? localEmail,
+    email,
     emailVerified,
     name: clerkName ?? localName,
     role,
+    isPlatformAdmin: resolvePlatformAdmin({ isPlatformAdmin: platformFlag, email }),
     localUserId,
     companyId,
     entityType,
@@ -286,14 +302,7 @@ export async function guardTenantPage(
 > {
   const user = await guardPage(permission);
   if (!user.companyId || !user.entityType) {
-    if (
-      resolvePlatformAdmin({
-        role: user.role,
-        email: user.email,
-      })
-    ) {
-      redirect("/platform");
-    }
+    if (user.isPlatformAdmin) redirect("/platform");
     redirect("/onboarding");
   }
   return {

@@ -4,7 +4,6 @@ import { hasRealCompany } from "@/lib/demo/copy";
 import { DEMO_INTENT_COOKIE } from "@/lib/demo/intent";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth";
-import { isPlatformAdmin } from "@/lib/platform";
 import { ensureLocalUser, findLocalUser } from "@/lib/users";
 import { requireCurrentTerms } from "@/lib/terms";
 import { hasDatabaseClient } from "@/db";
@@ -35,11 +34,9 @@ export default async function OnboardingPage() {
     }
   }
 
-  if (isPlatformAdmin(user)) {
-    redirect("/platform");
-  }
+  // Platform admins may set up a company too: the platform portal links here.
   if (hasDatabaseClient()) {
-    requireCurrentTerms(user, terms, "/onboarding");
+    requireCurrentTerms(user, terms, "/onboarding", { settingUpCompany: true });
   }
   // Someone exploring only a demo copy still sets up their own business here.
   if (user.companyId && (!user.localUserId || (await hasRealCompany(user.localUserId)))) {

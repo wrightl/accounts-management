@@ -8,7 +8,7 @@ import { buildIcsCalendar, type CalendarEvent } from "@/lib/calendar/ics";
 import { formatIsoDateLong, todayIsoDate } from "@/lib/dates";
 import { DEADLINE_HREF, effortLabel, startByDate } from "@/lib/deadlines/effort";
 import { getDeadlines } from "@/lib/deadlines/queries";
-import { can, type Role } from "@/lib/roles";
+import { can, isRole, type Role } from "@/lib/roles";
 import { getMembership } from "@/lib/users";
 
 /** The permission the deadlines page needs; the feed shows the same deadlines. */
@@ -39,7 +39,7 @@ async function roleIn(userId: string, companyId: string): Promise<Role | null> {
     .from(users)
     .where(and(eq(users.id, userId), eq(users.companyId, companyId)))
     .limit(1);
-  return row?.role ?? null;
+  return isRole(row?.role) ? row.role : null;
 }
 
 /** When this person's current link was made, or null if they have none. */

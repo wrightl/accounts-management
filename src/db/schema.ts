@@ -62,6 +62,11 @@ function taxCodeMatchesRate(t: { taxCode: AnyPgColumn; vatRate: AnyPgColumn }) {
   return sql`${t.taxCode} IS NULL OR ${t.taxCode} IN ('standard', 'reduced') OR ${t.vatRate} = 0`;
 }
 
+/**
+ * `platform_admin` is no longer used: platform access is `users.is_platform_admin`.
+ * It stays in the enum because Postgres can't drop an enum value in place, and
+ * the `users_role_not_platform_admin` check keeps it from being written.
+ */
 export const roleEnum = pgEnum("role", [
   "admin",
   "user",
@@ -436,7 +441,9 @@ export const recordCounters = pgTable(
 );
 
 /** Local mirror of Clerk users, with the app role and optional tenant.
- *  Platform operators use role `platform_admin` and have no company.
+ *  Platform operators have `isPlatformAdmin` set. It sits alongside their
+ *  company role and memberships, so one account can use both Alfa and the
+ *  platform portal.
  */
 export const users = pgTable(
   "users",
@@ -446,6 +453,11 @@ export const users = pgTable(
     email: text("email").notNull(),
     name: text("name"),
     role: roleEnum("role").notNull().default("pending"),
+    /**
+     * May use the platform portal (`/platform`). Independent of `role` and
+     * `companyId`. `PLATFORM_ADMIN_EMAILS` grants the same access without it.
+     */
+    isPlatformAdmin: boolean("is_platform_admin").notNull().default(false),
     /** Null until onboarding completes (self-serve) or invite claims a company. */
     companyId: uuid("company_id").references(() => companies.id, {
       onDelete: "restrict",
@@ -479,10 +491,7 @@ export const users = pgTable(
     uniqueIndex("uniq_users_company_expense_inbound_slug")
       .on(t.companyId, t.expenseInboundSlug)
       .where(sql`${t.companyId} is not null and ${t.expenseInboundSlug} is not null`),
-    check(
-      "users_platform_admin_detached",
-      sql`${t.role} <> 'platform_admin' or (${t.companyId} is null and ${t.expenseInboundSlug} is null)`,
-    ),
+    check("users_role_not_platform_admin", sql`${t.role} <> 'platform_admin'`),
   ],
 );
 
@@ -490,7 +499,7 @@ export const users = pgTable(
  * Per-company membership. Accountants may belong to many companies;
  * founders (admin/user) stay 1:1. `users.companyId` / `users.role` mirror
  * the currently selected membership for session tenancy.
- * `platform_admin` is a users-only role, never stored on memberships.
+ * `platform_admin` is never stored on memberships (or anywhere: see `roleEnum`).
  */
 export const companyMemberships = pgTable(
   "company_memberships",

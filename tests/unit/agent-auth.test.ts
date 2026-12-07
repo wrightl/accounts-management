@@ -9,10 +9,12 @@ import {
 
 const founders: FounderCandidate[] = [
   {
+    // A founder who is also a platform admin: skipped for the flag alone.
     email: "ops@example.com",
     clerkUserId: "user_ops",
-    role: "platform_admin",
-    companyId: null,
+    role: "admin",
+    companyId: "co_1",
+    isPlatformAdmin: true,
   },
   {
     email: "pending@example.com",

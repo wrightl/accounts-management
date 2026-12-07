@@ -1,5 +1,3 @@
-import { isPlatformAdminRole } from "@/lib/roles";
-
 function parseEmailList(value: string | undefined): string[] {
   if (value === undefined) return [];
   return value
@@ -25,12 +23,13 @@ export function isPlatformAdminEmail(email: string | null | undefined): boolean 
 }
 
 /**
- * Combined check: `platform_admin` role or env break-glass email.
- * Pure helper for tests and session resolution.
+ * Combined check: the `users.isPlatformAdmin` flag or an env break-glass
+ * email. Independent of the person's company role, so a platform admin can
+ * also belong to companies. Pure helper for tests and session resolution.
  */
 export function resolvePlatformAdmin(params: {
-  role?: string | null;
+  isPlatformAdmin?: boolean | null;
   email: string | null | undefined;
 }): boolean {
-  return isPlatformAdminRole(params.role) || isPlatformAdminEmail(params.email);
+  return params.isPlatformAdmin === true || isPlatformAdminEmail(params.email);
 }

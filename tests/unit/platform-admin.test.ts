@@ -19,10 +19,10 @@ describe("platformAdminEmails / resolvePlatformAdmin", () => {
     expect(isPlatformAdminEmail("admin@dotanddashconsulting.com")).toBe(false);
   });
 
-  it("grants access when role is platform_admin", () => {
+  it("grants access when the isPlatformAdmin flag is set", () => {
     expect(
       resolvePlatformAdmin({
-        role: "platform_admin",
+        isPlatformAdmin: true,
         email: "anyone@example.com",
       }),
     ).toBe(true);
@@ -34,20 +34,21 @@ describe("platformAdminEmails / resolvePlatformAdmin", () => {
     expect(isPlatformAdminEmail("admin@dotanddashconsulting.com")).toBe(false);
     expect(
       resolvePlatformAdmin({
-        role: "pending",
+        isPlatformAdmin: false,
         email: "ops@example.com",
       }),
     ).toBe(true);
   });
 
-  it("denies when neither role nor email matches", () => {
+  it("denies when neither the flag nor the email matches", () => {
     process.env.PLATFORM_ADMIN_EMAILS = "ops@example.com";
     expect(
       resolvePlatformAdmin({
-        role: "user",
+        isPlatformAdmin: false,
         email: "user@example.com",
       }),
     ).toBe(false);
+    expect(resolvePlatformAdmin({ email: "user@example.com" })).toBe(false);
   });
 
   it("treats empty PLATFORM_ADMIN_EMAILS as no allowlist", () => {

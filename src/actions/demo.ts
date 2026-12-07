@@ -68,8 +68,8 @@ export async function startDemoCopy(story: string, name?: string): Promise<Actio
   const givenName = parsed.data.name ?? null;
   const authz = await requireActionUser();
   if (!authz.ok) return authz;
-  if (isPlatformAdmin(authz.user)) {
-    return { ok: false, error: "Platform operators can't join a company. Use the shared demo from the platform portal." };
+  if (isPlatformAdmin(authz.user) && !authz.user.companyId) {
+    return { ok: false, error: "Use the shared demo from the platform portal, or set up your own company first." };
   }
   if (!givenName && !authz.user.name?.trim()) {
     return { ok: false, error: "Enter your name.", fieldErrors: { name: "Enter your name." } };

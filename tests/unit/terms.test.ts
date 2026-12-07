@@ -43,7 +43,7 @@ describe("hasAcceptedCurrentTerms", () => {
 });
 
 describe("requireCurrentTerms", () => {
-  const person = { role: "admin", email: "someone@example.com" };
+  const person = { isPlatformAdmin: false, companyId: "company-1" };
 
   it("sends someone who hasn't agreed to the gate", () => {
     expect(() => requireCurrentTerms(person, { termsAcceptedVersion: "2020-01-01" }, "/dashboard")).toThrow(
@@ -57,9 +57,29 @@ describe("requireCurrentTerms", () => {
     ).not.toThrow();
   });
 
-  it("leaves platform operators alone", () => {
+  it("leaves platform operators with no company alone", () => {
     expect(() =>
-      requireCurrentTerms({ role: "platform_admin", email: "ops@example.com" }, null, "/dashboard"),
+      requireCurrentTerms({ isPlatformAdmin: true, companyId: null }, null, "/dashboard"),
     ).not.toThrow();
+  });
+
+  it("gates a platform operator who uses a company", () => {
+    expect(() =>
+      requireCurrentTerms({ isPlatformAdmin: true, companyId: "company-1" }, null, "/dashboard"),
+    ).toThrow("REDIRECT:/accept-terms?next=%2Fdashboard");
+  });
+
+  it("leaves a support view alone", () => {
+    expect(() =>
+      requireCurrentTerms({ isPlatformAdmin: true, companyId: "company-1", support: {} }, null, "/dashboard"),
+    ).not.toThrow();
+  });
+
+  it("gates a platform operator setting up a company", () => {
+    expect(() =>
+      requireCurrentTerms({ isPlatformAdmin: true, companyId: null }, null, "/onboarding", {
+        settingUpCompany: true,
+      }),
+    ).toThrow("REDIRECT:/accept-terms?next=%2Fonboarding");
   });
 });

@@ -60,6 +60,7 @@ async function loadFounders(connectionString: string): Promise<FounderCandidate[
         clerkUserId: users.clerkUserId,
         role: users.role,
         companyId: users.companyId,
+        isPlatformAdmin: users.isPlatformAdmin,
       })
       .from(users)
       .where(
@@ -76,6 +77,7 @@ async function loadFounders(connectionString: string): Promise<FounderCandidate[
       clerkUserId: row.clerkUserId,
       role: row.role,
       companyId: row.companyId,
+      isPlatformAdmin: row.isPlatformAdmin,
     }));
   } finally {
     await client.end();

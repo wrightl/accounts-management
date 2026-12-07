@@ -32,11 +32,17 @@ describe("/forgot-password", () => {
     await expect(ForgotPasswordPage()).rejects.toThrow("REDIRECT:/profile#password");
   });
 
-  it("sends platform operators to the platform profile", async () => {
-    getCurrentUser.mockResolvedValue({ userId: "u1" });
+  it("sends platform operators with no company to the platform profile", async () => {
+    getCurrentUser.mockResolvedValue({ userId: "u1", companyId: null });
     isPlatformAdmin.mockReturnValue(true);
     await expect(ForgotPasswordPage()).rejects.toThrow(
       "REDIRECT:/platform/profile#password",
     );
+  });
+
+  it("sends platform operators who run a company to their own profile", async () => {
+    getCurrentUser.mockResolvedValue({ userId: "u1", companyId: "company-1" });
+    isPlatformAdmin.mockReturnValue(true);
+    await expect(ForgotPasswordPage()).rejects.toThrow("REDIRECT:/profile#password");
   });
 });

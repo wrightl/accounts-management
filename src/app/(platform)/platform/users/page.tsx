@@ -44,7 +44,7 @@ export default async function PlatformUsersPage({
         <div>
           <h1 className="font-display text-2xl font-semibold">Users</h1>
           <p className="mt-1 text-muted">
-            Platform operators only. They cannot belong to a company.
+            People with platform access. They may also belong to companies in Alfa.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

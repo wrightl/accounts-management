@@ -3,7 +3,7 @@
  * All entities use fixed document numbers (900x suffix) and fictional UK clients.
  */
 import { sterlingTotals } from "@/lib/currency";
-import { and, asc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { Database } from "@/db";
 import {
   bankAccounts,
@@ -24,7 +24,6 @@ import {
   reimbursements,
   users,
 } from "@/db/schema";
-import { PLATFORM_ADMIN_ROLE } from "@/lib/roles";
 import { inferStoredTaxCode } from "@/lib/tax-codes";
 
 /** Fixed promo document numbers — safe to upsert by. */
@@ -113,12 +112,7 @@ async function findDemoActor(
     const [byCompany] = await db
       .select()
       .from(users)
-      .where(
-        and(
-          eq(users.companyId, opts.companyId),
-          ne(users.role, PLATFORM_ADMIN_ROLE),
-        ),
-      )
+      .where(eq(users.companyId, opts.companyId))
       .orderBy(asc(users.createdAt))
       .limit(1);
     if (byCompany) return byCompany;
@@ -137,11 +131,6 @@ async function findDemoActor(
     if (!byEmail) {
       throw new Error(`No user found for email=${opts.actorEmail}`);
     }
-    if (byEmail.role === PLATFORM_ADMIN_ROLE) {
-      throw new Error(
-        "Refusing to seed promo data for a platform_admin user. Use a founder account.",
-      );
-    }
     if (!byEmail.companyId) {
       throw new Error(
         `User ${opts.actorEmail} has no company. Complete onboarding first.`,
@@ -153,9 +142,7 @@ async function findDemoActor(
   const [withCompany] = await db
     .select()
     .from(users)
-    .where(
-      and(isNotNull(users.companyId), ne(users.role, PLATFORM_ADMIN_ROLE)),
-    )
+    .where(isNotNull(users.companyId))
     .orderBy(asc(users.createdAt))
     .limit(1);
   if (withCompany) return withCompany;

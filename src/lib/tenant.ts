@@ -9,7 +9,6 @@ import {
   type SessionUser,
 } from "@/lib/auth";
 import { redirect } from "next/navigation";
-import { resolvePlatformAdmin } from "@/lib/bootstrap";
 import { openUtr } from "@/lib/company-utr";
 
 // ForbiddenError is the canonical name in auth.ts.
@@ -67,14 +66,7 @@ export async function requireTenant(): Promise<{
 }> {
   const session = await requireUser();
   if (!session.companyId || !session.entityType) {
-    if (
-      resolvePlatformAdmin({
-        role: session.role,
-        email: session.email,
-      })
-    ) {
-      redirect("/platform");
-    }
+    if (session.isPlatformAdmin) redirect("/platform");
     redirect("/onboarding");
   }
   return {

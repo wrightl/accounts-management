@@ -28,6 +28,16 @@ export function clerkErrorMessage(err: unknown): string {
   return "Clerk request failed";
 }
 
+/** Clerk answered 404: the user (or invitation) is already gone. */
+export function isClerkNotFound(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "status" in err &&
+    (err as { status?: unknown }).status === 404
+  );
+}
+
 export function isExistingInviteError(message: string): boolean {
   const lower = message.toLowerCase();
   return lower.includes("already") || lower.includes("exists");

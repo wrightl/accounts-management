@@ -15,10 +15,13 @@ function userInitials(userName: string | null): string {
 export function PlatformShell({
   userName,
   avatarUrl,
+  hasCompany,
   children,
 }: {
   userName: string | null;
   avatarUrl?: string | null;
+  /** The admin also belongs to a company, so the sidebar links back to it. */
+  hasCompany: boolean;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
@@ -56,7 +59,13 @@ export function PlatformShell({
             );
           })}
         </nav>
-        <div className="shrink-0 border-t border-white/10 px-3 py-3">
+        <div className="shrink-0 space-y-1 border-t border-white/10 px-3 py-3">
+          <Link
+            href={hasCompany ? "/dashboard" : "/onboarding"}
+            className="block whitespace-nowrap rounded-xl px-3 py-2 text-sm text-white/70 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            {hasCompany ? "Back to Alfa" : "Set up a company"}
+          </Link>
           <Link
             href="/platform/profile"
             aria-current={profileActive ? "page" : undefined}

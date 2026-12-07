@@ -34,11 +34,8 @@ export default async function SubscribeReturnPage({
     }
   }
 
-  if (isPlatformAdmin(user)) {
-    redirect("/platform");
-  }
   if (!user.companyId) {
-    redirect("/onboarding");
+    redirect(isPlatformAdmin(user) ? "/platform" : "/onboarding");
   }
 
   if (params.checkout === "cancel") {

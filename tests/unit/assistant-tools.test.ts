@@ -45,7 +45,7 @@ describe("assistant tools by role", () => {
     ]);
   });
 
-  it("gives pending and platform roles nothing", () => {
+  it("gives pending and unknown roles nothing", () => {
     expect(names("pending", true)).toEqual([]);
     expect(names("platform_admin", true)).toEqual([]);
     expect(names(null, true)).toEqual([]);
@@ -69,7 +69,7 @@ describe("figure explanations through the assistant", () => {
   });
 
   it("never give a role a figure its screens don't show", () => {
-    const roles = ["admin", "user", "accountant", "pending", "platform_admin"] as const;
+    const roles = ["admin", "user", "accountant", "pending"] as const;
     for (const role of roles) {
       for (const tool of assistantToolsFor({ role, isLtd: true })) {
         const figure = (tool.inputSchema as z.ZodObject<{ figure?: z.ZodEnum }>).shape?.figure;

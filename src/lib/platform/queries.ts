@@ -15,7 +15,6 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { getDb } from "@/db";
-import { PLATFORM_ADMIN_ROLE } from "@/lib/roles";
 import {
   auditLog,
   companies,
@@ -349,7 +348,7 @@ export async function getPlatformOverviewStats() {
 
 function platformUserWhere(opts?: { q?: string }): SQL | undefined {
   const q = opts?.q?.trim();
-  const filters: SQL[] = [eq(users.role, PLATFORM_ADMIN_ROLE)];
+  const filters: SQL[] = [eq(users.isPlatformAdmin, true)];
   if (q) {
     filters.push(
       or(ilike(users.email, `%${q}%`), ilike(users.name, `%${q}%`))!,
@@ -366,7 +365,7 @@ export async function countPlatformUsers(opts?: { q?: string }): Promise<number>
   return Number(row?.count ?? 0);
 }
 
-/** Platform operators only (`platform_admin` role). Env break-glass emails appear once seeded. */
+/** Platform operators only (`users.isPlatformAdmin`). Env break-glass emails appear once seeded. */
 export async function listPlatformUsers(
   opts?: { q?: string; limit?: number; offset?: number },
 ) {

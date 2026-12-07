@@ -63,8 +63,8 @@ export function PlatformAdminActions({
             const ok = await confirm({
               title: pendingInvite ? "Cancel invite?" : "Remove platform admin?",
               message: pendingInvite
-                ? `${email}'s invitation will be revoked.`
-                : `${email} will lose platform access and their account will be deleted.`,
+                ? `${email} will lose platform access. If they aren't joining a company, their invitation will be revoked.`
+                : `${email} will lose platform access. If they don't belong to a company, their account will be deleted too.`,
               confirmLabel: pendingInvite ? "Cancel invite" : "Remove admin",
               variant: "destructive",
             });
