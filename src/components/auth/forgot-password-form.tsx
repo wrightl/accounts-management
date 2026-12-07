@@ -157,8 +157,8 @@ export function ForgotPasswordForm() {
       }
       const finalized = await signIn.finalize({
         navigate: ({ decorateUrl }) => {
-          // Platform operators have no company, so the (app) layout sends
-          // them on from /dashboard to /platform.
+          // A platform operator with no company is sent on from /dashboard
+          // to /platform by the (app) layout.
           const url = decorateUrl("/dashboard");
           if (url.startsWith("http")) window.location.href = url;
           else router.push(url);

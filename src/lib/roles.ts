@@ -7,13 +7,16 @@
  *                    view of what the export contains, and can raise queries, lock
  *                    the books and set opening balances. Cannot change records.
  *  - pending:        signed in, no permissions until an admin assigns a role.
- *  - platform_admin: platform operator — `/platform` only, no tenant.
+ *
+ * Platform operator access (`/platform`) is not a role: it is
+ * `users.isPlatformAdmin` (or `PLATFORM_ADMIN_EMAILS`), held alongside any of
+ * these, so one account can run a company and the platform. See
+ * src/lib/bootstrap.ts.
  */
 export const TENANT_ROLES = ["admin", "user", "accountant", "pending"] as const;
-export const PLATFORM_ADMIN_ROLE = "platform_admin" as const;
-export const ROLES = [...TENANT_ROLES, PLATFORM_ADMIN_ROLE] as const;
+export const ROLES = TENANT_ROLES;
 export type TenantRole = (typeof TENANT_ROLES)[number];
-export type Role = (typeof ROLES)[number];
+export type Role = TenantRole;
 
 /** Roles an admin can invite someone as. `pending` grants nothing, so it is not one. */
 export const INVITABLE_ROLES = ["user", "accountant", "admin"] as const;
@@ -27,10 +30,6 @@ export function isRole(value: unknown): value is Role {
 
 export function isTenantRole(value: unknown): value is TenantRole {
   return typeof value === "string" && (TENANT_ROLES as readonly string[]).includes(value);
-}
-
-export function isPlatformAdminRole(value: unknown): boolean {
-  return value === PLATFORM_ADMIN_ROLE;
 }
 
 export type Permission =
@@ -103,7 +102,6 @@ const PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     "tax:prepare",
   ]),
   pending: new Set<Permission>(),
-  platform_admin: new Set<Permission>(),
 };
 
 /**
@@ -150,7 +148,5 @@ export function roleLabel(role: Role): string {
       return "Accountant";
     case "pending":
       return "Pending access";
-    case "platform_admin":
-      return "Platform admin";
   }
 }

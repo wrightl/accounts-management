@@ -9,7 +9,6 @@ import {
   type SessionUser,
 } from "@/lib/auth";
 import { writeAudit } from "@/lib/audit";
-import { resolvePlatformAdmin } from "@/lib/bootstrap";
 import { ensureLocalUser } from "@/lib/users";
 import type { ActionResult } from "@/actions/result";
 import type { MutateAudit } from "@/lib/mutate";
@@ -19,13 +18,14 @@ export type PlatformMutateContext = {
   localUserId: string;
 };
 
-/** Whether the session is a platform operator (`platform_admin` role or env email). */
-export function isPlatformAdmin(session: SessionUser | null | undefined): boolean {
-  if (!session) return false;
-  return resolvePlatformAdmin({
-    role: session.role,
-    email: session.email,
-  });
+/**
+ * Whether the session is a platform operator (`users.isPlatformAdmin` or env
+ * email). Says nothing about the person's company: they may have one too.
+ */
+export function isPlatformAdmin(
+  session: Pick<SessionUser, "isPlatformAdmin"> | null | undefined,
+): boolean {
+  return session?.isPlatformAdmin === true;
 }
 
 /**

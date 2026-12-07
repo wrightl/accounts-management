@@ -22,12 +22,13 @@ export default async function PlatformLayout({
         name: user.name ?? local.name,
         localUserId: local.id,
         role: local.role,
+        companyId: local.companyId,
       };
     }
   }
 
   return (
-    <PlatformShell userName={user.name} avatarUrl={avatarUrl}>
+    <PlatformShell userName={user.name} avatarUrl={avatarUrl} hasCompany={user.companyId != null}>
       {children}
     </PlatformShell>
   );

@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { hasDatabaseClient } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { ensureLocalUser, findLocalUser } from "@/lib/users";
-import { hasAcceptedCurrentTerms, safeNextPath, termsGateApplies } from "@/lib/terms";
+import { hasAcceptedCurrentTerms, safeNextPath } from "@/lib/terms";
 import { Logo } from "@/components/brand/logo";
 import { AcceptTermsForm } from "@/components/legal/accept-terms-form";
 
@@ -26,7 +26,10 @@ export default async function AcceptTermsPage({
   if (hasDatabaseClient()) {
     await ensureLocalUser(user);
     const local = await findLocalUser(user.userId);
-    if (!termsGateApplies(local ?? user) || hasAcceptedCurrentTerms(local)) {
+    // Only the gates (requireCurrentTerms) send people here, so this page
+    // doesn't ask termsGateApplies again: a platform operator with no company
+    // is exempt in the app but is sent here to set one up, and must agree.
+    if (hasAcceptedCurrentTerms(local)) {
       redirect(next);
     }
     previousVersion = local?.termsAcceptedVersion ?? null;

@@ -30,11 +30,8 @@ export default async function SubscribePage({
     }
   }
 
-  if (isPlatformAdmin(user)) {
-    redirect("/platform");
-  }
   if (!user.companyId) {
-    redirect("/onboarding");
+    redirect(isPlatformAdmin(user) ? "/platform" : "/onboarding");
   }
 
   const db = getDb();

@@ -15,7 +15,7 @@ export default async function ForgotPasswordPage() {
   const user = await getCurrentUser();
   if (user) {
     redirect(
-      isPlatformAdmin(user) ? "/platform/profile#password" : "/profile#password",
+      isPlatformAdmin(user) && !user.companyId ? "/platform/profile#password" : "/profile#password",
     );
   }
 

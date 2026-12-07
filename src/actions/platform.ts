@@ -1,12 +1,13 @@
 "use server";
 
 import { z } from "zod";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, notExists, sql } from "drizzle-orm";
 import { clerkClient } from "@clerk/nextjs/server";
 import { getDb } from "@/db";
 import {
   companies,
   companyBilling,
+  companyMemberships,
   companySupportNotes,
   inboundEmailJobs,
   sendJobs,
@@ -43,9 +44,7 @@ import { logPlatformEvent } from "@/lib/platform-log";
 import { clerkErrorMessage, sendClerkInvitation } from "@/lib/clerk-invite";
 import type { ActionResult } from "@/actions/result";
 import {
-  isPlatformAdminRole,
   isTenantRole,
-  PLATFORM_ADMIN_ROLE,
   TENANT_ROLES,
   type TenantRole,
 } from "@/lib/roles";
@@ -327,20 +326,7 @@ export async function platformInviteCompanyAdmin(
 
   return platformMutate(
     async ({ localUserId }) => {
-      if (isPlatformAdminEmail(email)) {
-        return {
-          ok: false,
-          error: "Platform operators cannot be invited to a company.",
-        };
-      }
-
       const existing = await findUserByEmail(email);
-      if (isPlatformAdminRole(existing?.role)) {
-        return {
-          ok: false,
-          error: "Platform operators cannot be invited to a company.",
-        };
-      }
       if (existing) {
         const alreadyMember = await getMembership(existing.id, companyId);
         if (alreadyMember || existing.companyId === companyId) {
@@ -425,8 +411,9 @@ export async function platformInviteCompanyAdmin(
 }
 
 /**
- * Invite a new platform operator. Rejects any email that already exists as a
- * user so platform admins never share an identity with a company member.
+ * Make someone a platform operator. An existing user keeps their company and
+ * memberships and gains platform access alongside them; a new email gets a
+ * user row with no company and a Clerk invitation.
  */
 export async function invitePlatformAdmin(
   formData: FormData,
@@ -448,23 +435,26 @@ export async function invitePlatformAdmin(
   return platformMutate(
     async ({ localUserId }) => {
       const existing = await findUserByEmail(email);
+      const db = getDb();
       if (existing) {
-        return {
-          ok: false,
-          error:
-            isPlatformAdminRole(existing.role)
-              ? "This email is already a platform admin."
-              : "This email already belongs to a user. Platform operators cannot belong to a company.",
-        };
+        if (existing.isPlatformAdmin) {
+          return { ok: false, error: "This email is already a platform admin." };
+        }
+        // They already have an account (or a pending company invite), so
+        // there is nothing to send: their next sign-in can open the portal.
+        await db
+          .update(users)
+          .set({ isPlatformAdmin: true })
+          .where(eq(users.id, existing.id));
+        return { ok: true, id: existing.id };
       }
 
-      const db = getDb();
       const [created] = await db
         .insert(users)
         .values({
           email,
           name,
-          role: PLATFORM_ADMIN_ROLE,
+          isPlatformAdmin: true,
           companyId: null,
           clerkUserId: null,
         })
@@ -1108,22 +1098,36 @@ export async function platformResendCompanyInvite(
   );
 }
 
+/** Clerk refused to delete the account, so the local delete is rolled back. */
+class ClerkRemovalFailed extends Error {
+  constructor(readonly result: ActionResult) {
+    super("clerk removal failed");
+  }
+}
+
 /**
- * Remove a platform operator: deletes their Clerk account (or pending invite)
- * and local row. Env-allowlisted emails are re-seeded, so they cannot be removed here.
+ * Take away someone's platform access. Someone who also belongs to a company
+ * keeps their account and only loses the portal. Someone who only ever had
+ * the portal loses their Clerk account (or pending invite) and local row.
+ * Env-allowlisted emails are re-seeded, so they cannot be removed here.
  */
 export async function removePlatformAdmin(userId: string): Promise<ActionResult> {
   if (!uuidSchema.safeParse(userId).success) return { ok: false, error: "Invalid user" };
 
   let email: string | null = null;
+  let accountDeleted = false;
   return platformMutate(
     async ({ localUserId }) => {
       if (userId === localUserId) {
         return { ok: false, error: "You cannot remove yourself." };
       }
       const db = getDb();
-      const [target] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
-      if (!target || !isPlatformAdminRole(target.role)) {
+      const [target] = await db
+        .select({ email: users.email, clerkUserId: users.clerkUserId, isPlatformAdmin: users.isPlatformAdmin })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1);
+      if (!target?.isPlatformAdmin) {
         return { ok: false, error: "Platform admin not found" };
       }
       email = target.email;
@@ -1135,19 +1139,57 @@ export async function removePlatformAdmin(userId: string): Promise<ActionResult>
         };
       }
 
-      if (target.clerkUserId) {
-        try {
-          const client = await clerkClient();
-          await client.users.deleteUser(target.clerkUserId);
-        } catch (err) {
-          return { ok: false, error: clerkErrorMessage(err) };
-        }
-      } else {
-        const revoked = await revokeClerkInvitations(target.email);
-        if (!revoked.ok) return revoked;
+      try {
+        return await db.transaction(async (tx) => {
+          // Whether they belong to a company is decided in the delete itself,
+          // so a membership added meanwhile is never deleted with the row.
+          const [deleted] = await tx
+            .delete(users)
+            .where(
+              and(
+                eq(users.id, userId),
+                eq(users.isPlatformAdmin, true),
+                isNull(users.companyId),
+                notExists(
+                  tx
+                    .select({ one: sql`1` })
+                    .from(companyMemberships)
+                    .where(eq(companyMemberships.userId, users.id)),
+                ),
+              ),
+            )
+            .returning({ id: users.id });
+
+          if (!deleted) {
+            const [cleared] = await tx
+              .update(users)
+              .set({ isPlatformAdmin: false })
+              .where(and(eq(users.id, userId), eq(users.isPlatformAdmin, true)))
+              .returning({ id: users.id });
+            if (!cleared) return { ok: false, error: "Platform admin not found" };
+            return { ok: true, id: userId };
+          }
+
+          // Portal-only account: remove it from Clerk too. A failure rolls the
+          // local delete back so the admin can retry.
+          if (target.clerkUserId) {
+            try {
+              const client = await clerkClient();
+              await client.users.deleteUser(target.clerkUserId);
+            } catch (err) {
+              throw new ClerkRemovalFailed({ ok: false, error: clerkErrorMessage(err) });
+            }
+          } else {
+            const revoked = await revokeClerkInvitations(target.email);
+            if (!revoked.ok) throw new ClerkRemovalFailed(revoked);
+          }
+          accountDeleted = true;
+          return { ok: true, id: userId };
+        });
+      } catch (err) {
+        if (err instanceof ClerkRemovalFailed) return err.result;
+        throw err;
       }
-      await db.delete(users).where(eq(users.id, userId));
-      return { ok: true, id: userId };
     },
     {
       audit: () => ({
@@ -1155,7 +1197,7 @@ export async function removePlatformAdmin(userId: string): Promise<ActionResult>
         entityType: "user",
         entityId: userId,
         companyId: null,
-        meta: { email },
+        meta: { email, accountDeleted },
       }),
       paths: ["/platform/users"],
     },
@@ -1168,11 +1210,11 @@ export async function resendPlatformAdminInvite(userId: string): Promise<ActionR
   return platformMutate(
     async ({ localUserId }) => {
       const [target] = await getDb()
-        .select({ email: users.email, role: users.role, clerkUserId: users.clerkUserId })
+        .select({ email: users.email, isPlatformAdmin: users.isPlatformAdmin, clerkUserId: users.clerkUserId })
         .from(users)
         .where(eq(users.id, userId))
         .limit(1);
-      if (!target || !isPlatformAdminRole(target.role)) {
+      if (!target?.isPlatformAdmin) {
         return { ok: false, error: "Platform admin not found" };
       }
       if (target.clerkUserId) {

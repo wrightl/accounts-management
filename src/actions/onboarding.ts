@@ -10,7 +10,6 @@ import { saveOwnUiPrefs } from "@/lib/ui-prefs.server";
 import { requireActionUser } from "@/lib/auth";
 import { writeAudit } from "@/lib/audit";
 import { uniquifyCompanySlug } from "@/lib/expenses/inbound-mailbox";
-import { isPlatformAdmin } from "@/lib/platform";
 import { ensureLocalUser, assignUserCompany, findLocalUser } from "@/lib/users";
 import { TERMS_NOT_ACCEPTED_ERROR, hasAcceptedCurrentTerms } from "@/lib/terms";
 import {
@@ -59,12 +58,6 @@ export async function completeOnboarding(
     };
   }
 
-  if (isPlatformAdmin(session)) {
-    return {
-      ok: false,
-      error: "Platform operators cannot join a company. Use the platform portal.",
-    };
-  }
   // A demo copy doesn't count: its owner still sets up their own business.
   if (session.companyId && (await hasRealCompany(localUserId))) {
     redirect("/dashboard");

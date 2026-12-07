@@ -115,7 +115,7 @@ function mailbox(userSlug: string, slug = companySlug) {
 async function insertMailboxUser(values: typeof users.$inferInsert) {
   const rows = await db.insert(users).values(values).returning();
   const [row] = rows;
-  if (row.companyId && row.role !== "platform_admin") {
+  if (row.companyId) {
     await db.insert(companyMemberships).values({
       userId: row.id,
       companyId: row.companyId,

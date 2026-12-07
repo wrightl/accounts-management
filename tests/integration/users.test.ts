@@ -131,7 +131,7 @@ afterEach(async () => {
 });
 
 describe("inviteUser", () => {
-  it("rejects inviting a PLATFORM_ADMIN_EMAILS address", async () => {
+  it("invites a PLATFORM_ADMIN_EMAILS address like anyone else", async () => {
     await seedAdmin();
     const prev = process.env.PLATFORM_ADMIN_EMAILS;
     process.env.PLATFORM_ADMIN_EMAILS = "ops@example.com";
@@ -142,20 +142,21 @@ describe("inviteUser", () => {
 
     try {
       const result = await inviteUser(form);
-      expect(result.ok).toBe(false);
-      if (!result.ok) expect(result.error).toMatch(/platform operators/i);
-      expect(createInvitation).not.toHaveBeenCalled();
+      expect(result.ok).toBe(true);
+      expect(createInvitation).toHaveBeenCalled();
+      const invited = await findUserByEmail("ops@example.com");
+      expect(await getMembership(invited!.id, companyId)).toEqual({ role: "user" });
     } finally {
       if (prev === undefined) delete process.env.PLATFORM_ADMIN_EMAILS;
       else process.env.PLATFORM_ADMIN_EMAILS = prev;
     }
   });
 
-  it("rejects inviting an existing platform_admin user", async () => {
+  it("invites an existing platform admin, who keeps platform access", async () => {
     await seedAdmin();
     await db.insert(users).values({
       email: "portal@example.com",
-      role: "platform_admin",
+      isPlatformAdmin: true,
       companyId: null,
     });
 
@@ -164,9 +165,10 @@ describe("inviteUser", () => {
     form.set("role", "user");
 
     const result = await inviteUser(form);
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toMatch(/platform operators/i);
-    expect(createInvitation).not.toHaveBeenCalled();
+    expect(result.ok).toBe(true);
+    const invited = await findUserByEmail("portal@example.com");
+    expect(invited).toMatchObject({ isPlatformAdmin: true });
+    expect(await getMembership(invited!.id, companyId)).toEqual({ role: "user" });
   });
 
   it("creates an invited row and sends a Clerk invitation", async () => {
@@ -1020,10 +1022,10 @@ describe("ensureLocalUser with an invited row", () => {
     process.env.PLATFORM_ADMIN_EMAILS = "ops@example.com";
     try {
       await ensureLocalUser({ emailVerified: false, userId: "user_clerk_a", email: "ops@example.com", name: null });
-      expect((await findLocalUser("user_clerk_a"))?.role).toBe("pending");
+      expect(await findLocalUser("user_clerk_a")).toMatchObject({ role: "pending", isPlatformAdmin: false });
 
       await ensureLocalUser({ emailVerified: true, userId: "user_clerk_b", email: "ops@example.com", name: null });
-      expect((await findLocalUser("user_clerk_b"))?.role).toBe("platform_admin");
+      expect(await findLocalUser("user_clerk_b")).toMatchObject({ role: "pending", isPlatformAdmin: true });
     } finally {
       if (prev === undefined) delete process.env.PLATFORM_ADMIN_EMAILS;
       else process.env.PLATFORM_ADMIN_EMAILS = prev;

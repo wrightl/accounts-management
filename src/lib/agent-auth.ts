@@ -8,6 +8,8 @@ export type FounderCandidate = {
   clerkUserId: string | null;
   role: string;
   companyId: string | null;
+  /** Platform operators are skipped: a dev sign-in shouldn't open the portal too. */
+  isPlatformAdmin?: boolean;
 };
 
 const DEFAULT_APP_ORIGIN = "http://localhost:3001";
@@ -40,7 +42,7 @@ export function assertAgentAuthAllowed(env: {
 
 /**
  * Pick the first tenant founder (admin/user with company + Clerk id).
- * Never returns platform_admin or users without a company.
+ * Never returns platform admins (`users.isPlatformAdmin`) or users without a company.
  */
 export function pickFounder(
   candidates: FounderCandidate[],
@@ -50,6 +52,7 @@ export function pickFounder(
     (u) =>
       (u.role === "admin" || u.role === "user") &&
       u.companyId != null &&
+      u.isPlatformAdmin !== true &&
       Boolean(u.clerkUserId?.trim()),
   );
 

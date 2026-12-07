@@ -128,7 +128,6 @@ async function findExistingDemoFounder(): Promise<{
              join users u on u.company_id = c.id
              where c.company_number = $1
                and c.name = $2
-               and u.role <> 'platform_admin'
                and u.clerk_user_id is not null
              order by c.created_at desc`,
             [DEMO.companyNumber, DEMO.tradingName],

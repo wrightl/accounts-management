@@ -10,7 +10,7 @@ import { users } from "@/db/schema";
 import { requireActionUser } from "@/lib/auth";
 import { writeAudit } from "@/lib/audit";
 import { mutate } from "@/lib/mutate";
-import { isPlatformAdminRole, isTenantRole, type TenantRole } from "@/lib/roles";
+import { isTenantRole, type TenantRole } from "@/lib/roles";
 import {
   countUserMemberships,
   ensureLocalUser,
@@ -20,7 +20,6 @@ import {
   normalizeEmail,
   upsertMembership,
 } from "@/lib/users";
-import { isPlatformAdminEmail } from "@/lib/bootstrap";
 import {
   clerkErrorMessage,
   sendClerkInvitation,
@@ -113,13 +112,6 @@ export async function inviteUser(formData: FormData): Promise<ActionResult> {
     async ({ session, companyId, localUserId }) => {
       const refused = refuseInDemo(session);
       if (refused) return refused;
-      if (isPlatformAdminEmail(email)) {
-        return {
-          ok: false,
-          error: "Platform operators cannot be invited to a company.",
-        };
-      }
-
       const { canInviteUser } = await import("@/lib/billing/entitlements");
       const inviteGate = await canInviteUser(companyId);
       if (!inviteGate.ok) {
@@ -127,12 +119,6 @@ export async function inviteUser(formData: FormData): Promise<ActionResult> {
       }
 
       const existing = await findUserByEmail(email);
-      if (isPlatformAdminRole(existing?.role)) {
-        return {
-          ok: false,
-          error: "Platform operators cannot be invited to a company.",
-        };
-      }
       if (existing) {
         const alreadyMember = await getMembership(existing.id, companyId);
         if (alreadyMember || existing.companyId === companyId) {

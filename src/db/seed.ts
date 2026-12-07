@@ -1,8 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { platformAdminEmails } from "@/lib/bootstrap";
-import { PLATFORM_ADMIN_ROLE } from "@/lib/roles";
 import type { Database } from "@/db";
-import { companyMemberships, users } from "./schema";
+import { users } from "./schema";
 
 export interface SeedResult {
   inserted: string[];
@@ -11,8 +10,9 @@ export interface SeedResult {
 }
 
 /**
- * Idempotent platform-admin upsert. Inserts a `users` row for each email
- * (or sets role `platform_admin` on an existing row and detaches any company).
+ * Idempotent platform-admin upsert. Inserts a `users` row for each email, or
+ * sets `isPlatformAdmin` on an existing row. An existing user keeps their
+ * company and memberships: platform access sits alongside them.
  * Used by install-time data migrations and tests — not a CLI seed entrypoint.
  */
 export async function seedPlatformAdmins(
@@ -28,7 +28,7 @@ export async function seedPlatformAdmins(
     const [existing] = await db
       .select({
         id: users.id,
-        role: users.role,
+        isPlatformAdmin: users.isPlatformAdmin,
       })
       .from(users)
       .where(sql`lower(${users.email}) = ${email}`)
@@ -37,24 +37,17 @@ export async function seedPlatformAdmins(
     if (!existing) {
       await db.insert(users).values({
         email,
-        role: PLATFORM_ADMIN_ROLE,
+        isPlatformAdmin: true,
         companyId: null,
       });
       result.inserted.push(email);
       continue;
     }
 
-    if (existing.role !== PLATFORM_ADMIN_ROLE) {
-      await db
-        .delete(companyMemberships)
-        .where(eq(companyMemberships.userId, existing.id));
+    if (!existing.isPlatformAdmin) {
       await db
         .update(users)
-        .set({
-          role: PLATFORM_ADMIN_ROLE,
-          companyId: null,
-          expenseInboundSlug: null,
-        })
+        .set({ isPlatformAdmin: true })
         .where(eq(users.id, existing.id));
       result.updated.push(email);
       continue;

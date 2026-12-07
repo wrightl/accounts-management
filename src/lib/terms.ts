@@ -1,5 +1,4 @@
 import { redirect } from "next/navigation";
-import { resolvePlatformAdmin } from "@/lib/bootstrap";
 import { LEGAL_TERMS_VERSION } from "@/lib/legal";
 
 /** Where the terms gate sends people once they have agreed, unless told otherwise. */
@@ -35,16 +34,20 @@ export function safeNextPath(raw: unknown, fallback = DEFAULT_TERMS_NEXT): strin
 }
 
 /**
- * Platform operators run the service rather than use it, so the gate leaves
- * them alone, in a support view of a company too (its role there is accountant).
+ * Whether the person must have agreed to the current terms to be here.
+ * Anyone using a company does, platform operators included. A platform
+ * operator with no company runs the service rather than uses it, so the gate
+ * leaves them alone, and so does a support view (that is the operator, not
+ * the customer). Setting up a company always needs them: see
+ * `requireCurrentTerms`'s `settingUpCompany`.
  */
 export function termsGateApplies(session: {
-  role?: string | null;
-  email: string | null | undefined;
+  isPlatformAdmin?: boolean | null;
+  companyId?: string | null;
   support?: unknown;
 }): boolean {
   if (session.support) return false;
-  return !resolvePlatformAdmin({ role: session.role, email: session.email });
+  return !(session.isPlatformAdmin === true && !session.companyId);
 }
 
 /**
@@ -55,7 +58,12 @@ export function requireCurrentTerms(
   session: Parameters<typeof termsGateApplies>[0],
   local: TermsHolder,
   next: string,
+  options: {
+    /** Onboarding: about to become a customer, so the gate applies to anyone. */
+    settingUpCompany?: boolean;
+  } = {},
 ): void {
-  if (!termsGateApplies(session) || hasAcceptedCurrentTerms(local)) return;
+  if (hasAcceptedCurrentTerms(local)) return;
+  if (!options.settingUpCompany && !termsGateApplies(session)) return;
   redirect(`/accept-terms?next=${encodeURIComponent(safeNextPath(next))}`);
 }

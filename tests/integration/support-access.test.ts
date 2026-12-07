@@ -143,7 +143,7 @@ beforeEach(async () => {
     .values({ companyId: companyB, clerkUserId: "user_admin_b", email: "admin@b.example", name: "Bo", role: "admin", ...accepted });
   [{ id: ops }] = await db
     .insert(users)
-    .values({ clerkUserId: "user_ops", email: "ops@alfa.example", name: "Ops", role: "platform_admin" })
+    .values({ clerkUserId: "user_ops", email: "ops@alfa.example", name: "Ops", isPlatformAdmin: true })
     .returning({ id: users.id });
 });
 
@@ -218,7 +218,8 @@ describe("opening a support view", () => {
     // Nothing written to the platform admin's own row.
     const [opsRow] = await db.select().from(users).where(eq(users.id, ops));
     expect(opsRow!.companyId).toBeNull();
-    expect(opsRow!.role).toBe("platform_admin");
+    expect(opsRow!.role).toBe("pending");
+    expect(opsRow!.isPlatformAdmin).toBe(true);
 
     const views = await db
       .select()
@@ -358,7 +359,8 @@ describe("opening a support view", () => {
     await grantAsAdminA();
     await openAsOps(companyA);
     const own = await requirePlatformAdmin();
-    expect(own.role).toBe("platform_admin");
+    expect(own.isPlatformAdmin).toBe(true);
+    expect(own.role).toBe("pending");
     expect(own.companyId).toBeNull();
     expect(own.support).toBeNull();
   });
@@ -367,7 +369,8 @@ describe("opening a support view", () => {
     await grantAsAdminA();
     await openAsOps(companyA);
     const own = (await getCurrentUser({ support: false }))!;
-    expect(own.role).toBe("platform_admin");
+    expect(own.isPlatformAdmin).toBe(true);
+    expect(own.role).toBe("pending");
     expect(own.companyId).toBeNull();
     expect(own.support ?? null).toBeNull();
     expect((await getCurrentUser())!.companyId).toBe(companyA);
@@ -379,6 +382,22 @@ describe("opening a support view", () => {
     expect(await exitSupportView()).toEqual({ href: `/platform/companies/${companyA}` });
     expect(req.cookies.has(SUPPORT_COOKIE)).toBe(false);
     expect((await getCurrentUser())!.companyId).toBeNull();
+  });
+
+  it("shows a platform admin who runs a company the customer's books, then their own again", async () => {
+    // Ops also runs company B, so one account uses Alfa and the portal.
+    await db.update(users).set({ companyId: companyB, role: "admin" }).where(eq(users.id, ops));
+    signInAs("ops");
+    expect(await getCurrentUser()).toMatchObject({ companyId: companyB, role: "admin", isPlatformAdmin: true });
+
+    await grantAsAdminA();
+    await openAsOps(companyA);
+    expect(await getCurrentUser()).toMatchObject({ companyId: companyA, role: "accountant" });
+    // The portal still acts as the platform admin, with their own company.
+    expect(await requirePlatformAdmin()).toMatchObject({ companyId: companyB, role: "admin", support: null });
+
+    await exitSupportView();
+    expect(await getCurrentUser()).toMatchObject({ companyId: companyB, role: "admin", support: null });
   });
 });
 
@@ -446,7 +465,7 @@ describe("when access ends", () => {
       .set({ expiresAt: new Date(Date.now() - 1000) })
       .where(eq(supportAccessGrants.id, id));
     const session = await getCurrentUser();
-    expect(session).toMatchObject({ companyId: null, role: "platform_admin", support: null });
+    expect(session).toMatchObject({ companyId: null, role: "pending", isPlatformAdmin: true, support: null });
   });
 
   it("falls back as soon as the admin revokes it", async () => {
@@ -482,7 +501,7 @@ describe("a grant only ever opens its own company", () => {
       clerkUserId: "user_ops_2",
       email: "ops2@alfa.example",
       name: "Ops 2",
-      role: "platform_admin",
+      isPlatformAdmin: true,
     });
     req.clerkUserId = "user_ops_2";
     req.email = "ops2@alfa.example";

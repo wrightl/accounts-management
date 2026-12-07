@@ -7,7 +7,7 @@ import {
   assignUserCompany,
   ensureLocalUser,
   findLocalUser,
-  PlatformAdminCompanyError,
+  getMembership,
 } from "@/lib/users";
 import { seedCompany } from "@/lib/test/seed-company";
 
@@ -42,12 +42,13 @@ describe("seedPlatformAdmins", () => {
 
     const rows = await db.select().from(users);
     expect(rows).toHaveLength(1);
-    expect(rows[0]?.role).toBe("platform_admin");
+    expect(rows[0]?.isPlatformAdmin).toBe(true);
+    expect(rows[0]?.role).toBe("pending");
     expect(rows[0]?.companyId).toBeNull();
     expect(rows[0]?.clerkUserId).toBeNull();
   });
 
-  it("grants platform_admin on an existing row and detaches any company", async () => {
+  it("grants platform access on an existing row and keeps its company", async () => {
     const company = await seedCompany(db);
     const [existing] = await db
       .insert(users)
@@ -71,18 +72,21 @@ describe("seedPlatformAdmins", () => {
 
     const rows = await db.select().from(users);
     expect(rows).toHaveLength(1);
-    expect(rows[0]?.role).toBe("platform_admin");
-    expect(rows[0]?.companyId).toBeNull();
-    expect(rows[0]?.expenseInboundSlug).toBeNull();
+    expect(rows[0]).toMatchObject({
+      isPlatformAdmin: true,
+      role: "accountant",
+      companyId: company.id,
+      expenseInboundSlug: "admin",
+    });
 
     const memberships = await db.select().from(companyMemberships);
-    expect(memberships).toHaveLength(0);
+    expect(memberships).toHaveLength(1);
   });
 
   it("does not overwrite when already platform admin", async () => {
     await db.insert(users).values({
       email: "admin@dotanddashconsulting.com",
-      role: "platform_admin",
+      isPlatformAdmin: true,
     });
 
     const result = await seedPlatformAdmins(db as unknown as Database, [
@@ -94,7 +98,7 @@ describe("seedPlatformAdmins", () => {
 });
 
 describe("ensureLocalUser with a seeded platform admin", () => {
-  it("attaches the Clerk id and keeps platform_admin", async () => {
+  it("attaches the Clerk id and keeps platform access", async () => {
     await seedPlatformAdmins(db as unknown as Database, [
       "admin@dotanddashconsulting.com",
     ]);
@@ -108,7 +112,7 @@ describe("ensureLocalUser with a seeded platform admin", () => {
 
     const local = await findLocalUser("user_clerk_admin");
     expect(local?.id).toBe(id);
-    expect(local?.role).toBe("platform_admin");
+    expect(local?.isPlatformAdmin).toBe(true);
     expect(local?.name).toBe("Platform Admin");
 
     const rows = await db.select().from(users);
@@ -117,7 +121,7 @@ describe("ensureLocalUser with a seeded platform admin", () => {
 });
 
 describe("assignUserCompany", () => {
-  it("refuses to attach a platform operator to a company", async () => {
+  it("attaches a platform admin to a company, who keeps platform access", async () => {
     const company = await seedCompany(db);
     await seedPlatformAdmins(db as unknown as Database, [
       "admin@dotanddashconsulting.com",
@@ -129,11 +133,10 @@ describe("assignUserCompany", () => {
       name: "Ops",
     });
 
-    await expect(assignUserCompany(id, company.id, { role: "admin" })).rejects.toBeInstanceOf(
-      PlatformAdminCompanyError,
-    );
+    await assignUserCompany(id, company.id, { role: "admin" });
 
     const local = await findLocalUser("user_clerk_ops");
-    expect(local?.companyId).toBeNull();
+    expect(local).toMatchObject({ companyId: company.id, role: "admin", isPlatformAdmin: true });
+    expect(await getMembership(id, company.id)).toEqual({ role: "admin" });
   });
 });

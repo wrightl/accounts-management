@@ -47,7 +47,8 @@ export function InvitePlatformAdminButton() {
         className="max-w-md"
       >
         <p className="text-sm text-muted">
-          Sends a Clerk invitation. The email must not already exist as a user.
+          A new email gets a Clerk invitation. Someone who already uses Alfa
+          keeps their company and gets platform access too.
         </p>
         <form
           ref={formRef}
