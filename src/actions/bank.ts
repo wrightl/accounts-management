@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { requireActionPermission } from "@/lib/auth";
 import { writeAudit } from "@/lib/audit";
 import { recordScopeFor, forAccountant } from "@/lib/accountant/record-scope";
@@ -85,13 +85,14 @@ import {
   deleteUnusedBankSpendingCategory,
   renameBankSpendingCategory,
 } from "@/lib/bank/spending-categories";
+import { resolveBankFieldsFromForm } from "@/lib/bank/resolve-bank-fields";
 import type { ActionResult } from "@/actions/result";
 
 async function resolveCompanyBankProvider(
   companyId: string,
 ): Promise<
   | { ok: true; provider: BankProviderId; bankName: string | null }
-  | { ok: false; error: string }
+  | { ok: false; error: string; needsBank?: true }
 > {
   const db = getDb();
   const [company] = await db
@@ -117,6 +118,7 @@ async function resolveCompanyBankProvider(
     return {
       ok: false,
       error: "Choose your bank in Settings before importing a CSV.",
+      needsBank: true,
     };
   }
 
@@ -176,6 +178,45 @@ export async function loadBankTransactionsPage(input: {
   };
 }
 
+/**
+ * Choose the bank from the import dialog, so a new business can upload its
+ * first statement without going through Settings. Only fills the bank in while
+ * none is chosen (checked in the same statement as the write): changing an
+ * existing one stays in Settings, behind settings:manage.
+ */
+export async function chooseImportBank(formData: FormData): Promise<ActionResult> {
+  const bank = resolveBankFieldsFromForm({
+    bankProvider: formData.get("bankProvider"),
+    bankName: formData.get("bankName"),
+    required: true,
+  });
+  if (!bank.ok) {
+    const field = bank.error.toLowerCase().includes("bank name") ? "bankName" : "bankProvider";
+    return { ok: false, error: bank.error, fieldErrors: { [field]: bank.error } };
+  }
+
+  return mutate(
+    "accounts:write",
+    async ({ companyId }): Promise<ActionResult> => {
+      // A bank chosen meanwhile (another tab, Settings) is kept; the dialog
+      // reloads and imports as that one.
+      await getDb()
+        .update(companies)
+        .set({
+          bankProvider: bank.value.bankProvider,
+          bankName: bank.value.bankName,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(companies.id, companyId), isNull(companies.bankProvider)));
+      return { ok: true, id: companyId };
+    },
+    {
+      audit: { action: "settings.bank_chosen", entityType: "company_settings" },
+      paths: ["/transactions", "/settings/business", "/welcome"],
+    },
+  );
+}
+
 export async function getBankImportContext(): Promise<
   | {
       ok: true;
@@ -185,7 +226,7 @@ export async function getBankImportContext(): Promise<
       importHelp: string | null;
       expectedColumns: string[];
     }
-  | { ok: false; error: string }
+  | { ok: false; error: string; needsBank?: true }
 > {
   return mutateWide("accounts:write", async ({ companyId }) => {
     const resolved = await resolveCompanyBankProvider(companyId);

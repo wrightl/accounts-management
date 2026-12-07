@@ -9,7 +9,9 @@ import { scheduleFocusFirstFieldError } from "@/components/ui/focus-first-field-
 import { preventResetSubmit } from "@/components/ui/prevent-reset-submit";
 import { useFieldErrors } from "@/components/ui/use-field-errors";
 import { toast } from "@/components/ui/toast";
+import { BankFields } from "@/components/settings/bank-fields";
 import {
+  chooseImportBank,
   getBankImportContext,
   importBankCsv,
   type SuggestedMatch,
@@ -90,6 +92,10 @@ export function BankImportForm({
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [fileKey, setFileKey] = useState(0);
 
+  // Bumped after the bank is chosen here, to load the import settings again.
+  const [contextVersion, setContextVersion] = useState(0);
+  const [needsBank, setNeedsBank] = useState(false);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -97,9 +103,11 @@ export function BankImportForm({
       if (cancelled) return;
       setLoadingContext(false);
       if (!ctx.ok) {
-        setError(ctx.error);
+        setNeedsBank(ctx.needsBank === true);
+        if (!ctx.needsBank) setError(ctx.error);
         return;
       }
+      setNeedsBank(false);
       setProvider(ctx.provider);
       setBankLabelText(ctx.bankLabel);
       setImportHelp(ctx.importHelp);
@@ -111,7 +119,7 @@ export function BankImportForm({
     return () => {
       cancelled = true;
     };
-  }, [setError]);
+  }, [setError, contextVersion]);
 
   const isOther = provider === "other";
   const needsMapping = isOther || forceMapper;
@@ -178,6 +186,17 @@ export function BankImportForm({
 
   if (loadingContext) {
     return <p className="text-sm text-muted">Loading import settings…</p>;
+  }
+
+  if (needsBank) {
+    return (
+      <ChooseBankForm
+        onChosen={() => {
+          setLoadingContext(true);
+          setContextVersion((v) => v + 1);
+        }}
+      />
+    );
   }
 
   if (!provider) {
@@ -411,6 +430,52 @@ export function BankImportForm({
           disabled={pending || (needsMapping && headers.length === 0)}
         >
           {pending ? "Importing…" : "Import"}
+        </Button>
+      </FormStickyActions>
+    </form>
+  );
+}
+
+/** Shown when no bank is chosen yet: which bank the statement comes from. */
+function ChooseBankForm({ onChosen }: { onChosen: () => void }) {
+  const { fieldErrors, error, clearAll, clearField, applyFail } = useFieldErrors();
+  const formRef = useRef<HTMLFormElement>(null);
+  const [pending, startTransition] = useTransition();
+
+  return (
+    <form
+      ref={formRef}
+      noValidate
+      className="space-y-3"
+      onSubmit={preventResetSubmit((formData) => {
+        clearAll();
+        startTransition(async () => {
+          const result = await chooseImportBank(formData);
+          if (!result.ok) {
+            applyFail(result);
+            scheduleFocusFirstFieldError(formRef.current, result.fieldErrors);
+            return;
+          }
+          onChosen();
+        });
+      })}
+    >
+      <p className="text-sm text-muted">
+        Which bank is this statement from? Alfa uses this to read the file. You can
+        change it later in Settings.
+      </p>
+      <BankFields
+        showAccountDetails={false}
+        startEmpty
+        disabled={pending}
+        errors={fieldErrors}
+        onClearError={clearField}
+      />
+      <FormStickyActions
+        error={error && !fieldErrors.bankProvider && !fieldErrors.bankName ? error : null}
+      >
+        <Button type="submit" disabled={pending}>
+          {pending ? "Saving…" : "Continue"}
         </Button>
       </FormStickyActions>
     </form>
