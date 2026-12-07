@@ -88,6 +88,29 @@ describe("choosing the bank from the import dialog", () => {
     expect(await bankChosenAudits()).toHaveLength(0);
   });
 
+  it("replaces a stored bank that isn't on the list, so the import can go ahead", async () => {
+    await db
+      .update(companies)
+      .set({ bankProvider: "old-bank", bankName: null })
+      .where(eq(companies.id, companyId));
+    expect(await getBankImportContext()).toMatchObject({ ok: false, needsBank: true });
+
+    expect(await chooseImportBank(bankForm("hsbc"))).toMatchObject({ ok: true });
+    expect(await companyBank()).toEqual({ bankProvider: "hsbc", bankName: "HSBC" });
+    expect(await getBankImportContext()).toMatchObject({ ok: true, provider: "hsbc" });
+  });
+
+  it("keeps an old bank name the import already reads", async () => {
+    await db
+      .update(companies)
+      .set({ bankProvider: null, bankName: "Barclays Business" })
+      .where(eq(companies.id, companyId));
+
+    expect(await chooseImportBank(bankForm("lloyds"))).toMatchObject({ ok: true });
+    expect(await companyBank()).toEqual({ bankProvider: null, bankName: "Barclays Business" });
+    expect(await bankChosenAudits()).toHaveLength(0);
+  });
+
   it("keeps the first of two choices that arrive together", async () => {
     const results = await Promise.all([
       chooseImportBank(bankForm("lloyds")),

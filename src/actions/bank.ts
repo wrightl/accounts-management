@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, notInArray, or } from "drizzle-orm";
 import { requireActionPermission } from "@/lib/auth";
 import { writeAudit } from "@/lib/audit";
 import { recordScopeFor, forAccountant } from "@/lib/accountant/record-scope";
@@ -27,6 +27,7 @@ import {
   getPresetExpectedColumns,
 } from "@/lib/bank/import-help";
 import {
+  BANK_PROVIDERS,
   bankLabel,
   isBankProviderId,
   isPresetBankProviderId,
@@ -179,6 +180,18 @@ export async function loadBankTransactionsPage(input: {
 }
 
 /**
+ * True for a company row with no bank to import as: the same rule as
+ * `resolveCompanyBankProvider`, which falls back to the old free-text
+ * bank name when there's no recognised provider.
+ */
+function noBankChosen() {
+  return and(
+    or(isNull(companies.bankProvider), notInArray(companies.bankProvider, BANK_PROVIDERS.map((p) => p.id))),
+    or(isNull(companies.bankName), eq(companies.bankName, "")),
+  );
+}
+
+/**
  * Choose the bank from the import dialog, so a new business can upload its
  * first statement without going through Settings. Only fills the bank in while
  * none is chosen (checked in the same statement as the write): changing an
@@ -207,7 +220,7 @@ export async function chooseImportBank(formData: FormData): Promise<ActionResult
           bankName: bank.value.bankName,
           updatedAt: new Date(),
         })
-        .where(and(eq(companies.id, companyId), isNull(companies.bankProvider)))
+        .where(and(eq(companies.id, companyId), noBankChosen()))
         .returning({ id: companies.id });
       // Audited only when this call chose the bank, not when one was kept.
       if (chosen.length > 0) {
