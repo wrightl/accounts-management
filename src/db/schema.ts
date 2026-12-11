@@ -626,6 +626,11 @@ export const invoices = pgTable(
     broughtForward: boolean("brought_forward").notNull().default(false),
     /** Whether reminders and overdue alerts apply. Imports start off until the user opts in. */
     chaseEnabled: boolean("chase_enabled").notNull().default(true),
+    /**
+     * Whether emails about this invoice carry the "View and pay online" link.
+     * Only off when the user sent it without one, to be paid by bank transfer.
+     */
+    emailPaymentLink: boolean("email_payment_link").notNull().default(true),
     /** The PDF the client actually received, served instead of a generated one. */
     originalDocumentPath: text("original_document_path"),
     originalDocumentFilename: text("original_document_filename"),

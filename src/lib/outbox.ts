@@ -22,17 +22,23 @@ import { formatIsoDateUk } from "@/lib/dates";
 import { latePaymentCharge } from "@/lib/late-payment";
 import { dueReminderStep } from "@/lib/reminders/schedule";
 
-/** "View and pay online" when the company takes card payments, else "View online". */
+/**
+ * "View and pay online" when the company takes card payments, else "View online".
+ * An invoice sent to be paid by bank transfer gets no link at all, so the
+ * client isn't steered to pay by card.
+ */
 function invoiceLink(
   token: string,
   company: { stripeConnectAccountId: string | null; stripeConnectChargesEnabled: boolean },
+  emailPaymentLink: boolean,
 ): { html: string; text: string } {
+  const takesCards = onlinePaymentsStatus(company) === "enabled";
+  if (takesCards && !emailPaymentLink) return { html: "", text: "" };
   const url = publicInvoiceUrl(token);
-  const label =
-    onlinePaymentsStatus(company) === "enabled" ? "View and pay online" : "View online";
+  const label = takesCards ? "View and pay online" : "View online";
   return {
     html: `<p><a href="${escapeHtml(url)}">${label}</a></p>`,
-    text: `${label}: ${url}`,
+    text: `\n\n${label}: ${url}`,
   };
 }
 
@@ -341,7 +347,11 @@ async function deliverInvoice(invoiceId: string, actorUserId?: string | null) {
   const companyName = escapeHtml(company.name);
   const invoiceNumber = escapeHtml(detail.invoice.number);
   const amount = escapeHtml(detail.invoice.grossFormatted);
-  const link = invoiceLink(detail.invoice.publicToken, company);
+  const link = invoiceLink(
+    detail.invoice.publicToken,
+    company,
+    detail.invoice.emailPaymentLink,
+  );
   const sender = await resolveClientEmailSender({
     companyId: invRow.companyId,
     companyName: company.name,
@@ -355,7 +365,7 @@ async function deliverInvoice(invoiceId: string, actorUserId?: string | null) {
     replyTo: sender.replyTo,
     subject: `Invoice ${detail.invoice.number} from ${company.name}`,
     html: `<p>Hi,</p><p>Please find attached invoice <strong>${invoiceNumber}</strong> for ${amount}.</p>${link.html}<p>Kind regards,<br/>${companyName}</p>`,
-    text: `Please find attached invoice ${detail.invoice.number} for ${detail.invoice.grossFormatted}.\n\n${link.text}`,
+    text: `Please find attached invoice ${detail.invoice.number} for ${detail.invoice.grossFormatted}.${link.text}`,
     attachments: [
       {
         filename,
@@ -409,7 +419,7 @@ async function deliverReminder(
   const amountDue = detail?.balanceMinor ?? row.invoice.grossMinor;
   if (amountDue <= 0) return false;
   const currency = row.invoice.currency;
-  const link = invoiceLink(row.invoice.publicToken, company);
+  const link = invoiceLink(row.invoice.publicToken, company, row.invoice.emailPaymentLink);
   const name = escapeHtml(row.clientName);
   const number = escapeHtml(row.invoice.number);
   const amount = escapeHtml(formatMoney(amountDue, currency));
@@ -461,7 +471,7 @@ async function deliverReminder(
     replyTo: sender.replyTo,
     subject,
     html: `<p>Hi ${name},</p><p>${leadHtml}</p>${chargeText ? `<p>${escapeHtml(chargeText)}</p>` : ""}${link.html}<p>Kind regards,<br/>${escapeHtml(company.name)}</p>`,
-    text: `${lead}${chargeText ? `\n\n${chargeText}` : ""}\n\n${link.text}`,
+    text: `${lead}${chargeText ? `\n\n${chargeText}` : ""}${link.text}`,
   });
   return true;
 }
