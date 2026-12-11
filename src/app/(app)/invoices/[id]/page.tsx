@@ -30,7 +30,8 @@ import { InvoiceDueDate } from "@/components/invoices/invoice-due-date";
 import { InvoiceStatusSelect } from "@/components/invoices/invoice-status-select";
 import { CreditNoteStatusBadge } from "@/components/credit-notes/credit-note-status-badge";
 import { CopyButton } from "@/components/ui/copy-button";
-import { publicInvoiceUrl } from "@/lib/payments/online-status";
+import { onlinePaymentsStatus, publicInvoiceUrl } from "@/lib/payments/online-status";
+import { getCompanySettings } from "@/lib/settings/queries";
 import {
   formatDiscountPercent,
   formatDocumentAmount,
@@ -80,12 +81,13 @@ export default async function InvoiceDetailPage({
   const stored = storedStatus(invoice.status);
   const canCredit =
     canWrite && (stored === "sent" || stored === "paid") && creditableMinor > 0;
-  const [recurring, settlements, latePayment, writeOffs, linkedPayments] = await Promise.all([
+  const [recurring, settlements, latePayment, writeOffs, linkedPayments, company] = await Promise.all([
     getRecurringTemplateForInvoice(companyId, invoice.recurringInvoiceId),
     listBankSettlements(companyId, { invoiceId: invoice.id }),
     getLatePaymentClaims(companyId, invoice.id, invoice.latePaymentForInvoiceId),
     listInvoiceWriteOffs(companyId, invoice.id),
     linkedPaymentIds(companyId, invoice.id),
+    getCompanySettings(companyId),
   ]);
   // In the invoice's currency; exchange differences are sterling-only and listed below.
   const writtenOffMinor = writeOffs.reduce((acc, w) => acc + w.amountMinor, 0);
@@ -199,6 +201,7 @@ export default async function InvoiceDetailPage({
             clientName={client.name}
             companyName={client.companyName}
             isImported={invoice.source === "import"}
+            takesCardPayments={onlinePaymentsStatus(company) === "enabled"}
             extraActions={
               <>
                 {copyLink}

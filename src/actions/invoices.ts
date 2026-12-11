@@ -32,7 +32,8 @@ import { enqueueSendJob, processSendJob } from "@/lib/outbox";
 import { creditAdjustmentForInvoice } from "@/lib/credit-notes/adjustments";
 import { periodLockError } from "@/lib/period-lock";
 import { checkPeriodOpen } from "@/lib/period-lock-queries";
-import { getOrCreateCompanySettings } from "@/lib/settings/queries";
+import { getCompanySettings, getOrCreateCompanySettings } from "@/lib/settings/queries";
+import { onlinePaymentsStatus } from "@/lib/payments/online-status";
 import { checkRebillExpenses } from "@/lib/profitability/queries";
 import type { ActionResult } from "@/actions/result";
 
@@ -218,7 +219,14 @@ export async function voidInvoice(id: string): Promise<ActionResult> {
 
 export async function sendInvoice(
   id: string,
-  options: { confirmedImported?: boolean } = {},
+  options: {
+    confirmedImported?: boolean;
+    /**
+     * Include the "View and pay online" link. Only asked of companies that take
+     * card payments, and off unless chosen, so clients pay by bank transfer.
+     */
+    paymentLink?: boolean;
+  } = {},
 ): Promise<ActionResult> {
   return mutate(
     "accounts:write",
@@ -241,6 +249,15 @@ export async function sendInvoice(
         if (locked) return { ok: false, error: locked };
       }
 
+      // Kept on the invoice so reminders follow the same choice.
+      const company = await getCompanySettings(companyId);
+      const emailPaymentLink =
+        onlinePaymentsStatus(company) === "enabled" ? options.paymentLink === true : true;
+      await getDb()
+        .update(invoices)
+        .set({ emailPaymentLink })
+        .where(and(eq(invoices.id, id), eq(invoices.companyId, companyId)));
+
       const jobId = await enqueueSendJob("invoice_send", companyId, id, localUserId);
       const delivered = await processSendJob(jobId);
       if (!delivered.ok) {
@@ -256,7 +273,7 @@ export async function sendInvoice(
         action: "invoice.send",
         entityType: "invoice",
         entityId: id,
-        meta: { to: detail.client.email, jobId },
+        meta: { to: detail.client.email, jobId, paymentLink: emailPaymentLink },
       });
 
       return { ok: true, id };
