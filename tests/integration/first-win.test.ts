@@ -336,10 +336,11 @@ describe("the welcome page", () => {
     expect(await findAll(tree, HistoryChecklist)).toHaveLength(1);
   });
 
-  it("sends someone to the dashboard when the first step and the checklist are both put away", async () => {
+  it("says everything is done, rather than bouncing, when the first step and the checklist are both put away", async () => {
     await expect(skipFirstWin()).rejects.toThrow("REDIRECT:/welcome");
     await db.insert(dataOnboarding).values({ companyId, status: "dismissed" });
-    await expect(page()).rejects.toThrow("REDIRECT:/dashboard");
+    const rendered = (await page()) as { props: unknown };
+    expect(rendered.props).toEqual({ hidden: false });
   });
 
   it("doesn't open a first step for a company past its first 30 days", async () => {

@@ -6,6 +6,8 @@ import { setTestDb, type Database } from "@/db";
 import { auditLog, companyMemberships, dataOnboarding, users } from "@/db/schema";
 import { seedCompany } from "@/lib/test/seed-company";
 import { hideGettingStarted, showGettingStarted } from "@/actions/getting-started";
+import { finishDataOnboarding } from "@/actions/data-onboarding";
+import { stepsFor } from "@/lib/data-onboarding/steps";
 import {
   getGettingStarted,
   getGettingStartedFlags,
@@ -15,7 +17,11 @@ import {
 import { updateTag } from "next/cache";
 import { reportError } from "@/lib/errors/report";
 import DashboardPage from "@/app/(app)/dashboard/page";
+import WelcomePage from "@/app/(app)/welcome/page";
+import { BringBackGettingStartedButton } from "@/components/getting-started/bring-back-getting-started-button";
+import { HistoryChecklist } from "@/components/data-onboarding/history-checklist";
 import { MenuQuestionsCard } from "@/components/menu/menu-questions-card";
+import { PageHeader } from "@/components/ui/page-header";
 
 vi.mock("server-only", () => ({}));
 // The cache passes calls through, and records how each was tagged.
@@ -103,6 +109,23 @@ async function addPerson(clerkUserId: string, role: "admin" | "user" | "pending"
     .returning();
   await db.insert(companyMemberships).values({ userId: person!.id, companyId, role });
   return person!.id;
+}
+
+/** A checklist under way with every step marked as not applying. */
+async function finishedChecklist(status: "active" | "paused" = "active") {
+  const at = new Date().toISOString();
+  await db.insert(dataOnboarding).values({
+    companyId,
+    status,
+    overrides: Object.fromEntries(
+      stepsFor("limited_company").map((step) => [step.id, { state: "not_applicable", at, byUserId: a }]),
+    ),
+  });
+}
+
+async function statusOf() {
+  const [row] = await db.select().from(dataOnboarding).where(eq(dataOnboarding.companyId, companyId));
+  return row?.status;
 }
 
 function view(userId: string) {
@@ -197,6 +220,61 @@ describe("Getting started", () => {
     const [row] = await db.select().from(dataOnboarding).where(eq(dataOnboarding.companyId, companyId));
     expect(row!.status).toBe("dismissed");
     expect(await getGettingStartedFlags(pending, companyId)).toEqual({ hidden: false });
+  });
+});
+
+describe("a finished history checklist", () => {
+  beforeEach(async () => {
+    await db.insert(auditLog).values({ companyId, action: "onboarding.first_win_skipped" });
+  });
+
+  it("stays on Getting started, as \"Your history is in\", until someone presses Done", async () => {
+    await finishedChecklist();
+    const started = await view(a);
+    expect(started).toMatchObject({ visible: true, historyOpen: true, history: { checklist: { complete: true } } });
+    expect(await isGettingStartedOpen({ userId: a, companyId, entityType: "limited_company" })).toBe(true);
+    expect(await findAll(await WelcomePage({ searchParams: Promise.resolve({}) }), HistoryChecklist)).toHaveLength(1);
+  });
+
+  it("is put away for the company by Done, which expires the menu item's cache", async () => {
+    await finishedChecklist("paused");
+    vi.mocked(updateTag).mockClear();
+    expect(await finishDataOnboarding()).toMatchObject({ ok: true });
+    expect(await statusOf()).toBe("completed");
+    expect(updateTag).toHaveBeenCalledWith(gettingStartedTag(companyId));
+    expect(await view(b)).toEqual({ visible: false, hidden: false });
+  });
+
+  it("isn't put away by Done while steps are left", async () => {
+    await db.insert(dataOnboarding).values({ companyId, status: "active" });
+    expect(await finishDataOnboarding()).toMatchObject({ ok: false });
+    expect(await statusOf()).toBe("active");
+  });
+
+  it("isn't started by Done when no one has started it", async () => {
+    await finishDataOnboarding();
+    expect(await statusOf()).toBeUndefined();
+  });
+});
+
+describe("Getting started's page once it is closed", () => {
+  const page = () => WelcomePage({ searchParams: Promise.resolve({}) });
+
+  it("says it was hidden, with a way to bring it back, rather than bouncing to the dashboard", async () => {
+    await hideGettingStarted();
+    const rendered = await page();
+    expect(await findAll(rendered, BringBackGettingStartedButton)).toHaveLength(1);
+    expect(await findAll(rendered, HistoryChecklist)).toHaveLength(0);
+  });
+
+  it("says everything is done once it is", async () => {
+    await db.insert(auditLog).values({ companyId, action: "onboarding.first_win_skipped" });
+    await db.insert(dataOnboarding).values({ companyId, status: "completed", completedAt: new Date() });
+    const rendered = (await page()) as ReactElement<{ hidden: boolean }>;
+    expect(rendered.props).toEqual({ hidden: false });
+    const [header] = await findAll(rendered, PageHeader);
+    expect((header!.props as { description: string }).description).toMatch(/^Everything here is done/);
+    expect(await findAll(rendered, BringBackGettingStartedButton)).toHaveLength(0);
   });
 });
 

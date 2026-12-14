@@ -1,9 +1,10 @@
 "use server";
 
-import { eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { dataOnboarding, type DataOnboardingOverride } from "@/db/schema";
 import { parseIsoDate, todayIsoDate } from "@/lib/dates";
+import { getDataOnboarding } from "@/lib/data-onboarding/queries";
 import { isStepId } from "@/lib/data-onboarding/steps";
 import { expireGettingStarted } from "@/lib/getting-started/queries";
 import { mutate } from "@/lib/mutate";
@@ -45,6 +46,38 @@ export async function startDataOnboarding(): Promise<ActionResult> {
       return { ok: true, id: companyId };
     },
     after("data_onboarding.start"),
+  );
+}
+
+/**
+ * "Done" on a finished checklist: put it away for the company, so it leaves
+ * Getting started. Only a checklist that is under way and has every step
+ * resolved; one that was never started stays unstarted (no row is created).
+ */
+export async function finishDataOnboarding(): Promise<ActionResult> {
+  return mutate(
+    "accounts:write",
+    async ({ companyId, entityType }) => {
+      // Steps are worked out from the books, so this can't be part of the update. A step
+      // only comes undone if records are deleted, and the update below still needs a
+      // checklist under way.
+      const view = await getDataOnboarding(companyId, entityType, "iso");
+      if (!view.checklist.complete) {
+        return { ok: false, error: "There are still steps to do on the checklist." };
+      }
+      await getDb()
+        .update(dataOnboarding)
+        .set({ status: "completed", completedAt: new Date(), pausedAt: null, updatedAt: new Date() })
+        .where(
+          and(
+            eq(dataOnboarding.companyId, companyId),
+            inArray(dataOnboarding.status, ["active", "paused"]),
+          ),
+        );
+      expireGettingStarted(companyId);
+      return { ok: true, id: companyId };
+    },
+    after("data_onboarding.finish"),
   );
 }
 

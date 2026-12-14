@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition, type ReactNode } from "react";
 import { ArrowRight, CircleCheck, CircleDashed, CircleDot, CircleMinus, RotateCcw } from "lucide-react";
 import {
+  finishDataOnboarding,
   markStepVisited,
   setRecordsStartDate,
   setStepOverride,
@@ -121,6 +122,11 @@ export function HistoryChecklist({
           </p>
           {checklist.complete ? null : <MovingGuide stepIds={checklist.steps.map((s) => s.id)} />}
         </div>
+        {canWrite && checklist.complete ? (
+          <Button type="button" disabled={pending} onClick={() => run(finishDataOnboarding, "Checklist put away.")}>
+            Done
+          </Button>
+        ) : null}
         {canWrite && !checklist.complete && continueStep?.href && allowedSteps.includes(continueStep.id) ? (
                   <Button
                     type="button"

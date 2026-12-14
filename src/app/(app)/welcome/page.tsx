@@ -19,6 +19,7 @@ import { todayIsoDate } from "@/lib/dates";
 import { ensureLocalUser } from "@/lib/users";
 import { HistoryChecklist } from "@/components/data-onboarding/history-checklist";
 import { HideGettingStartedButton } from "@/components/getting-started/hide-getting-started-button";
+import { BringBackGettingStartedButton } from "@/components/getting-started/bring-back-getting-started-button";
 import { MenuQuestionsCard } from "@/components/menu/menu-questions-card";
 import { PageHeader } from "@/components/ui/page-header";
 import { AccountantInvite } from "@/components/first-win/accountant-invite";
@@ -57,7 +58,9 @@ export default async function WelcomePage({
 
   const userId = session.localUserId ?? (await ensureLocalUser(session));
   const started = await getGettingStarted({ userId, companyId, entityType, fmt: await getDateFormat() });
-  if (!started.visible) redirect("/dashboard");
+  // Say why there's nothing here, rather than bounce: a "Back to checklist" link from a
+  // step's page, or an old bookmark, still lands somewhere that makes sense.
+  if (!started.visible) return <GettingStartedClosed hidden={started.hidden} />;
   const menuQuestionsOpen = (await getMenuState(userId, companyId)).enabled === null;
 
   return (
@@ -95,6 +98,28 @@ export default async function WelcomePage({
           </p>
           <HideGettingStartedButton />
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** Getting started has nothing to show this person: they hid it, or everything is done. */
+function GettingStartedClosed({ hidden }: { hidden: boolean }) {
+  return (
+    <div className="mx-auto max-w-2xl">
+      <PageHeader
+        title="Getting started"
+        description={
+          hidden
+            ? "You hid Getting started. Bring it back to see your first step and the history checklist again."
+            : "Everything here is done: the first step is settled and the history checklist is put away."
+        }
+      />
+      <div className="flex flex-wrap items-center gap-4">
+        {hidden ? <BringBackGettingStartedButton /> : null}
+        <Link href="/dashboard" className={buttonClasses(hidden ? "ghost" : "primary")}>
+          Go to the dashboard
+        </Link>
       </div>
     </div>
   );

@@ -20,7 +20,7 @@ export type GettingStarted =
       /** The first-step chooser is still on offer (a new company that hasn't settled it). */
       firstStepOpen: boolean;
       history: DataOnboardingView;
-      /** The history checklist still has something to do and wasn't put away for the company. */
+      /** The history checklist hasn't been put away for the company (finished ones stay until Done). */
       historyOpen: boolean;
     };
 
@@ -42,10 +42,15 @@ export async function getGettingStartedFlags(
   return { hidden: Boolean(row?.hiddenAt) };
 }
 
-/** Whether the history checklist still has something for Getting started to show. */
+/**
+ * Whether the history checklist is on Getting started: until it is put away
+ * for the company. A finished checklist stays, showing "Your history is in",
+ * until someone presses Done, as the dashboard card did, so a link back to it
+ * from a step's page still lands. Only the checklist's status decides, so it
+ * changes only through the data-onboarding actions, which expire the cache.
+ */
 export function historyOpen(view: DataOnboardingView): boolean {
-  if (view.status === "dismissed" || view.status === "completed") return false;
-  return !view.checklist.complete;
+  return view.status !== "dismissed" && view.status !== "completed";
 }
 
 /**
@@ -78,9 +83,9 @@ export function gettingStartedTag(companyId: string): string {
 }
 
 /**
- * After a change to the first step or the checklist, so the menu item shows
- * it at once. Server Actions only (updateTag). Other changes to the books that
- * finish a step show within the minute the cache lasts.
+ * After a change to the first step or the checklist's status, so the menu item
+ * shows it at once. Server Actions only (updateTag). Nothing else changes the
+ * answer, apart from the first step's 30-day window closing.
  */
 export function expireGettingStarted(companyId: string): void {
   updateTag(gettingStartedTag(companyId));
