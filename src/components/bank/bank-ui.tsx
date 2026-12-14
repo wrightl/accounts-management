@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, CreditCard, MessageSquareText, MoreHorizontal, Pencil, Plus, Receipt, RefreshCw, Tags, Trash2, Upload, X, type LucideIcon } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Check, CreditCard, Download, MessageSquareText, MoreHorizontal, Pencil, Plus, Receipt, RefreshCw, Tags, Trash2, Upload, X, type LucideIcon } from "lucide-react";
+import { Button, buttonClasses } from "@/components/ui/button";
 import { useAlert } from "@/components/ui/alert-dialog";
 import { Dialog, DialogActions } from "@/components/ui/dialog";
 import { overlayPortalTarget } from "@/components/ui/portal-target";
@@ -279,6 +279,7 @@ export function BankToolbar({
   accountCards = [],
   importOpenByDefault = false,
   labels,
+  isDemo = false,
 }: {
   canWrite: boolean;
   customCategories: BankSpendingCategoryRow[];
@@ -288,6 +289,8 @@ export function BankToolbar({
   importOpenByDefault?: boolean;
   /** Shared labels, for the Labels button. Omitted when labels don't apply. */
   labels?: LabelWithUsage[];
+  /** A demo company, which gets a sample statement to try the import with. */
+  isDemo?: boolean;
 }) {
   const router = useRouter();
   const [importOpen, setImportOpen] = useState(importOpenByDefault);
@@ -332,6 +335,12 @@ export function BankToolbar({
           <CreditCard className="h-4 w-4" />
           Company cards
         </Button>
+        {isDemo ? (
+          <a href="/api/demo/bank-statement" download className={buttonClasses("ghost")}>
+            <Download className="h-4 w-4" />
+            Download sample bank statement
+          </a>
+        ) : null}
         <Button type="button" onClick={() => setImportOpen(true)}>
           <Upload className="h-4 w-4" />
           Import

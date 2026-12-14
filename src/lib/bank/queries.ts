@@ -910,7 +910,7 @@ function toSuggestedTx(tx: typeof bankTransactions.$inferSelect) {
 }
 
 /** Open invoices with their balances, loaded once per run however many there are. */
-async function loadOpenInvoiceBalances(
+export async function loadOpenInvoiceBalances(
     db: ReturnType<typeof getDb>,
     companyId: string,
 ) {
