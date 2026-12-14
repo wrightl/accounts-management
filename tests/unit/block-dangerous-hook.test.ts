@@ -157,6 +157,14 @@ describe("the block-dangerous hook and the GitHub API", () => {
         // A brace inside a string can't close the mutation early.
         q(`mutation { resolveReviewThread(input: {threadId: "}"}) { thread { id } } ${merge} }`),
         q(`# resolveReviewThread\nmutation { ${merge} }`),
+        // A block-string quote inside a comment is part of the comment, so it can't hide the
+        // lines between two of them (#171).
+        q(`# """\nmutation { ${merge} }\n# """`),
+        q(`# "\nmutation { ${merge} }\n# "`),
+        // A comment mark inside a string is part of the string.
+        q(`mutation { resolveReviewThread(input: {threadId: "#"}) { thread { id } } ${merge} }`),
+        q(`mutation { resolveReviewThread(input: {threadId: """ # """}) { thread { id } } ${merge} }`),
+        q(`mutation { resolveReviewThread(input: {threadId: """ \\""" } """}) { thread { id } } ${merge} }`),
         q(`mutation { addPullRequestReview(input: {pullRequestId: "PR_1", event: APPROVE}) { clientMutationId } }`),
         q(`subscription { x }`),
       ]) {
@@ -171,6 +179,9 @@ describe("the block-dangerous hook and the GitHub API", () => {
         `${q("{ viewer { login } }")} -f query='mutation { ${merge} }'`,
         "gh api graphql",
         q(`mutation { ${resolve} `),
+        // A string left open can't be read, so nothing after it is trusted.
+        q(`mutation { resolveReviewThread(input: {threadId: """x}) { thread { id } } }`),
+        q(`mutation { resolveReviewThread(input: {threadId: "x\n"}) { thread { id } } }`),
       ]) {
         expect(allowed(command), command).toBe(false);
       }

@@ -86,6 +86,50 @@ function shellWords(text) {
 const GRAPHQL_MUTATIONS = new Set(["resolveReviewThread", "unresolveReviewThread"]);
 
 /**
+ * A GraphQL document with its comments removed and each string replaced by a
+ * plain value, so braces and words inside them can't change what the check
+ * sees. One pass from left to right, as GraphQL reads it: a `"""` inside a
+ * comment is part of the comment, and a `#` inside a string is part of the
+ * string. Null for a string left open.
+ */
+function graphqlSkeleton(source) {
+  let out = "";
+  let i = 0;
+  while (i < source.length) {
+    if (source[i] === "#") {
+      // A comment runs to the end of the line.
+      while (i < source.length && source[i] !== "\n" && source[i] !== "\r") i++;
+    } else if (source.startsWith('"""', i)) {
+      // A block string ends at the next """ that isn't escaped as \""".
+      let j = i + 3;
+      for (;;) {
+        if (j >= source.length) return null;
+        if (source.startsWith('\\"""', j)) j += 4;
+        else if (source.startsWith('"""', j)) break;
+        else j++;
+      }
+      out += " 0 ";
+      i = j + 3;
+    } else if (source[i] === '"') {
+      // A string ends at the next unescaped quote, on the same line.
+      let j = i + 1;
+      for (;;) {
+        if (j >= source.length || source[j] === "\n" || source[j] === "\r") return null;
+        if (source[j] === "\\") j += 2;
+        else if (source[j] === '"') break;
+        else j++;
+      }
+      out += " 0 ";
+      i = j + 1;
+    } else {
+      out += source[i];
+      i++;
+    }
+  }
+  return out;
+}
+
+/**
  * Why a `gh api graphql` call is refused, or null. Reads are allowed. A
  * document with a mutation may name only GRAPHQL_MUTATIONS at its top level,
  * so merging, approving or changing settings stay refused. The document must
@@ -100,12 +144,8 @@ function graphqlProblem(fields) {
   if (query.expands || (query.typed && query.value.startsWith("@"))) {
     return "calling the GitHub GraphQL API with a query the hook can't see";
   }
-  // Strings can hold braces, and comments can hold anything: blank both out first.
-  const text = query.value
-    .replace(/"""[\s\S]*?"""/g, " 0 ")
-    .replace(/"(?:[^"\\\n]|\\.)*"/g, " 0 ")
-    .replace(/#[^\n]*/g, "");
-  if (/"/.test(text)) return "calling the GitHub GraphQL API with a string the hook can't read";
+  const text = graphqlSkeleton(query.value);
+  if (text === null) return "calling the GitHub GraphQL API with a string the hook can't read";
   if (/\bsubscription\b/.test(text)) return "GitHub GraphQL subscriptions";
   if (!/\bmutation\b/.test(text)) return null;
   // Every field at the top of every operation and fragment must be an allowed mutation.
