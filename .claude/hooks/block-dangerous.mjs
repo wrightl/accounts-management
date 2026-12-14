@@ -82,6 +82,57 @@ function shellWords(text) {
   return words;
 }
 
+/** The only GraphQL mutations agents may send: resolving a review thread, or reopening one. */
+const GRAPHQL_MUTATIONS = new Set(["resolveReviewThread", "unresolveReviewThread"]);
+
+/**
+ * Why a `gh api graphql` call is refused, or null. Reads are allowed. A
+ * document with a mutation may name only GRAPHQL_MUTATIONS at its top level,
+ * so merging, approving or changing settings stay refused. The document must
+ * be one literal `query` field, so the hook sees exactly what is sent. It
+ * fails closed: a fragment spread, unbalanced braces or anything it can't
+ * read at the top level is refused.
+ */
+function graphqlProblem(fields) {
+  const queries = fields.filter((f) => f.name === "query");
+  if (queries.length !== 1) return "calling the GitHub GraphQL API without exactly one query it can check";
+  const [query] = queries;
+  if (query.expands || (query.typed && query.value.startsWith("@"))) {
+    return "calling the GitHub GraphQL API with a query the hook can't see";
+  }
+  // Strings can hold braces, and comments can hold anything: blank both out first.
+  const text = query.value
+    .replace(/"""[\s\S]*?"""/g, " 0 ")
+    .replace(/"(?:[^"\\\n]|\\.)*"/g, " 0 ")
+    .replace(/#[^\n]*/g, "");
+  if (/"/.test(text)) return "calling the GitHub GraphQL API with a string the hook can't read";
+  if (/\bsubscription\b/.test(text)) return "GitHub GraphQL subscriptions";
+  if (!/\bmutation\b/.test(text)) return null;
+  // Every field at the top of every operation and fragment must be an allowed mutation.
+  let braces = 0;
+  let parens = 0;
+  const tokens = text.match(/\.\.\.|[A-Za-z_]\w*|[{}():]/g) ?? [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token === "{") braces++;
+    else if (token === "}") braces--;
+    else if (token === "(") parens++;
+    else if (token === ")") parens--;
+    else if (braces === 1 && parens === 0) {
+      if (token === "...") return "a GitHub GraphQL mutation with a fragment the hook can't check";
+      if (token === ":") continue;
+      // `alias: field`: the field is the word after the colon.
+      if (tokens[i + 1] === ":") continue;
+      if (!GRAPHQL_MUTATIONS.has(token)) {
+        return `the GitHub GraphQL API beyond reading and resolving review threads (${token})`;
+      }
+    }
+    if (braces < 0 || parens < 0) return "calling the GitHub GraphQL API with braces the hook can't follow";
+  }
+  if (braces !== 0 || parens !== 0) return "calling the GitHub GraphQL API with braces the hook can't follow";
+  return null;
+}
+
 // `gh api` flags that take a value, so the value isn't mistaken for the endpoint.
 const LONG_VALUE_FLAGS = new Set(["--raw-field", "--field", "--header", "--method", "--input", "--jq", "--template", "--cache", "--preview", "--hostname"]);
 const SHORT_VALUE_FLAGS = { f: "--raw-field", F: "--field", H: "--header", X: "--method", q: "--jq", t: "--template", p: "--preview" };
@@ -145,7 +196,7 @@ export function ghApiProblem(args) {
       const name = (eq < 0 ? value : value.slice(0, eq)).trim();
       // A body may quote "$(cat notes.md)", but a field name or review event must be literal.
       if (valueExpands && (/[$`]/.test(name) || name === "event")) return EXPANDED;
-      fields.push({ name, value: eq < 0 ? "" : value.slice(eq + 1), typed: flag === "--field" });
+      fields.push({ name, value: eq < 0 ? "" : value.slice(eq + 1), typed: flag === "--field", expands: valueExpands });
     }
   }
   if (positional.length !== 1) return "calling the GitHub API without exactly one endpoint it can check";
@@ -154,6 +205,7 @@ export function ghApiProblem(args) {
   // A path that climbs out of an allowed prefix, or hides characters, is never pull request work.
   if (/(^|\/)\.\.?(\/|$)|%|\\/.test(endpoint)) return "calling the GitHub API with a path it can't check";
   if (method === "DELETE") return "deleting through the GitHub API";
+  if (endpoint === "graphql") return graphqlProblem(fields);
   if (fields.some((f) => f.name === "event" && /^approve$/i.test(f.value))) return "approving PRs (a human approves)";
   if (/\/merges?$|auto_merge|\/(secrets|variables|keys|hooks|collaborators|branches\/[^/]+\/protection)\b/.test(endpoint)) {
     return "merging PRs or changing repo settings or secrets";
