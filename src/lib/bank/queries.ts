@@ -19,6 +19,7 @@ import {
     isNull,
     lt,
     lte,
+    notExists,
     or,
     sql,
     sum,
@@ -990,6 +991,21 @@ async function findIncomingMatch(
                 eq(payments.amountPence, tx.amountPence),
                 // Money received before cutover can't be what's in this statement.
                 paymentCountsInAccounts,
+                // A payment already linked to a bank line, or suggested for
+                // one, isn't this one. Left in, an earlier payment of the same
+                // amount (a retainer) would outscore the open invoice this
+                // money pays, and then be skipped, suggesting nothing.
+                notExists(
+                    db
+                        .select({ id: reconciliationMatches.id })
+                        .from(reconciliationMatches)
+                        .where(
+                            and(
+                                eq(reconciliationMatches.paymentId, payments.id),
+                                matchOfCompany(companyId),
+                            ),
+                        ),
+                ),
             ),
         );
 

@@ -83,9 +83,12 @@ afterAll(async () => {
 describe("demo sample bank statement", () => {
   it("is not found for a real company", async () => {
     clerk.userId = "user_clerk_real_tester";
-    const res = await GET();
-    expect(res.status).toBe(404);
-    clerk.userId = "user_clerk_demo_tester";
+    try {
+      const res = await GET();
+      expect(res.status).toBe(404);
+    } finally {
+      clerk.userId = "user_clerk_demo_tester";
+    }
   });
 
   it("downloads as a Starling CSV for a demo company", async () => {
