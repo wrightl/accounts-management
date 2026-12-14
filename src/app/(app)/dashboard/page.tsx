@@ -15,7 +15,7 @@ import { Card, CardTitle, CardValue } from "@/components/ui/card";
 import { MenuSuggestionCard } from "@/components/menu/menu-suggestion-card";
 import { MenuQuestionsCard } from "@/components/menu/menu-questions-card";
 import { bundlesFor } from "@/lib/menu/features";
-import { isGettingStartedOpen } from "@/lib/getting-started/queries";
+import { getGettingStarted } from "@/lib/getting-started/queries";
 import {
   NAV_GROUPS,
   flattenNavItems,
@@ -50,22 +50,28 @@ async function loadMenuPrompt(
   const state = await getMenuState(user.localUserId, user.companyId);
   if (state.enabled === null) {
     const { localUserId, companyId } = user;
+    // Checked fresh, as Getting started itself checks, not through the menu item's cache:
+    // otherwise for a moment each page could think the other shows the questions.
     // If Getting started can't be checked, show the questions here rather than lose them.
     const onGettingStarted =
       allowed(user, "accounts:write") &&
-      (await isGettingStartedOpen({
+      (await getGettingStarted({
         userId: localUserId,
         companyId,
         entityType: user.entityType,
-      }).catch((err) => {
-        void reportError({
-          source: "dashboard.getting_started",
-          error: err,
-          companyId,
-          actorUserId: localUserId,
-        });
-        return false;
-      }));
+        fmt: await getDateFormat(),
+      }).then(
+        (started) => started.visible,
+        (err) => {
+          void reportError({
+            source: "dashboard.getting_started",
+            error: err,
+            companyId,
+            actorUserId: localUserId,
+          });
+          return false;
+        },
+      ));
     if (!onGettingStarted) return { kind: "questions" };
   }
   const hiddenItems = flattenNavItems(

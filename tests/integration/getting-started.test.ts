@@ -29,16 +29,19 @@ vi.mock("next/cache", () => ({
   updateTag: vi.fn(),
 }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
-// Lets a test make the Getting started check fail, as a database error would.
-const failure = vi.hoisted(() => ({ gettingStarted: false }));
+// Lets a test make the Getting started check fail, as a database error would, or make the
+// menu item's cached answer stale (still "open").
+const failure = vi.hoisted(() => ({ gettingStarted: false, staleCacheOpen: false }));
 vi.mock("@/lib/getting-started/queries", async (importActual) => {
   const actual = await importActual<typeof import("@/lib/getting-started/queries")>();
   return {
     ...actual,
-    isGettingStartedOpen: (...args: Parameters<typeof actual.isGettingStartedOpen>) =>
+    getGettingStarted: (...args: Parameters<typeof actual.getGettingStarted>) =>
       failure.gettingStarted
         ? Promise.reject(new Error("database unavailable"))
-        : actual.isGettingStartedOpen(...args),
+        : actual.getGettingStarted(...args),
+    isGettingStartedOpen: (...args: Parameters<typeof actual.isGettingStartedOpen>) =>
+      failure.staleCacheOpen ? Promise.resolve(true) : actual.isGettingStartedOpen(...args),
   };
 });
 vi.mock("@/lib/errors/report", () => ({ reportError: vi.fn(async () => {}) }));
@@ -170,6 +173,13 @@ describe("Getting started", () => {
     expect(row!.status).toBe("paused");
   });
 
+  it("doesn't start the checklist for the company when bringing it back before anyone has", async () => {
+    await hideGettingStarted();
+    expect(await showGettingStarted()).toMatchObject({ ok: true });
+    expect(await db.select().from(dataOnboarding).where(eq(dataOnboarding.companyId, companyId))).toHaveLength(0);
+    expect(await view(a)).toMatchObject({ visible: true, history: { status: "not_started" } });
+  });
+
   it("leaves a finished checklist finished when brought back", async () => {
     await hideGettingStarted();
     await db.insert(dataOnboarding).values({ companyId, status: "completed", completedAt: new Date() });
@@ -242,6 +252,17 @@ describe("the menu questions for someone who never answered them", () => {
       );
     } finally {
       failure.gettingStarted = false;
+    }
+  });
+
+  it("follow Getting started itself, not the menu item's cache, which may lag", async () => {
+    await db.insert(auditLog).values({ companyId, action: "onboarding.first_win_skipped" });
+    await db.insert(dataOnboarding).values({ companyId, status: "dismissed" });
+    failure.staleCacheOpen = true;
+    try {
+      expect(await findAll(await dashboard(), MenuQuestionsCard)).toHaveLength(1);
+    } finally {
+      failure.staleCacheOpen = false;
     }
   });
 

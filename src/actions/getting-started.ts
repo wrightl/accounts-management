@@ -58,15 +58,14 @@ export async function showGettingStarted(): Promise<ActionResult> {
           eq(companyMemberships.companyId, ctx.companyId),
         ),
       );
-    // Only a checklist put away for the company reopens: an active or paused one keeps its state.
+    // Only a checklist put away for the company reopens, checked in the same statement. An
+    // active, paused or finished one keeps its state, and one never started stays unstarted.
     await tx
-      .insert(dataOnboarding)
-      .values({ companyId: ctx.companyId, status: "active" })
-      .onConflictDoUpdate({
-        target: dataOnboarding.companyId,
-        set: { status: "active", pausedAt: null, completedAt: null, updatedAt: new Date() },
-        setWhere: eq(dataOnboarding.status, "dismissed"),
-      });
+      .update(dataOnboarding)
+      .set({ status: "active", pausedAt: null, completedAt: null, updatedAt: new Date() })
+      .where(
+        and(eq(dataOnboarding.companyId, ctx.companyId), eq(dataOnboarding.status, "dismissed")),
+      );
   });
   expireGettingStarted(ctx.companyId);
   await writeAudit({
