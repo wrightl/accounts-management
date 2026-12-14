@@ -1,0 +1,1 @@
+ALTER TABLE "invoices" ADD COLUMN "email_payment_link" boolean DEFAULT true NOT NULL;

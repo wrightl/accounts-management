@@ -1,5 +1,5 @@
 {
-  "id": "a452dfe6-198f-441e-aa68-d92858d5e35b",
+  "id": "4ff66a92-6127-4e1d-8efd-53c6464c9cb5",
   "prevId": "79e1bc68-0534-4351-a996-4034b75d7ccf",
   "version": "7",
   "dialect": "postgresql",
@@ -2947,12 +2947,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'{}'"
-        },
-        "getting_started_hidden_at": {
-          "name": "getting_started_hidden_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
         },
         "inbound_alias": {
           "name": "inbound_alias",
@@ -6782,6 +6776,13 @@
         },
         "chase_enabled": {
           "name": "chase_enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "email_payment_link": {
+          "name": "email_payment_link",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,

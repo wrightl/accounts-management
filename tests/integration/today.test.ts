@@ -37,6 +37,9 @@ let colleagueId: string;
 let invoiceId: string;
 const today = todayIsoDate();
 const admin = (p: Parameters<typeof can>[1]) => can("admin", p);
+// Filing deadlines depend on today's date, so a test of where other items rank
+// leaves them out; one falling within the month would push an item off the list.
+const adminNoFiling = (p: Parameters<typeof can>[1]) => p !== "filing:read" && admin(p);
 
 async function addUser(company: string, email: string, clerkUserId: string, role: "admin" | "accountant" = "admin") {
   const [u] = await db
@@ -106,7 +109,7 @@ afterEach(async () => {
 
 describe("the Today list", () => {
   it("puts the overdue invoice first, with one place to deal with each item", async () => {
-    const { items } = await getTodayList(companyId, meId, admin, today);
+    const { items } = await getTodayList(companyId, meId, adminNoFiling, today);
     expect(items.length).toBeLessThanOrEqual(3);
     expect(items[0]).toMatchObject({
       key: `chase:${invoiceId}`,
@@ -153,7 +156,7 @@ describe("the Today list", () => {
       itemKey: "receipts",
       until: addDays(today, 1),
     });
-    const { items } = await getTodayList(companyId, meId, admin, today);
+    const { items } = await getTodayList(companyId, meId, adminNoFiling, today);
     expect(items.map((i) => i.key)).toContain("receipts");
   });
 

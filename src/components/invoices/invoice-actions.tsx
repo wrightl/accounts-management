@@ -4,6 +4,7 @@ import { Download, PoundSterling, Send } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition, type ReactNode } from "react";
 import { Button, buttonClasses } from "@/components/ui/button";
+import { SplitButton } from "@/components/ui/split-button";
 import { FieldError, Input, Label } from "@/components/ui/form";
 import { scheduleFocusFirstFieldError } from "@/components/ui/focus-first-field-error";
 import { preventResetSubmit } from "@/components/ui/prevent-reset-submit";
@@ -60,6 +61,7 @@ export function InvoiceActions({
   clientName,
   companyName,
   isImported = false,
+  takesCardPayments = false,
   extraActions,
 }: {
   invoiceId: string;
@@ -75,6 +77,8 @@ export function InvoiceActions({
   companyName: string | null;
   /** Sending an imported invoice emails a client about something issued elsewhere. */
   isImported?: boolean;
+  /** The company takes card payments, so sending can include or leave out the online payment link. */
+  takesCardPayments?: boolean;
   /** More buttons for the same row, shown between Download PDF and the payment and send buttons. */
   extraActions?: ReactNode;
 }) {
@@ -99,6 +103,29 @@ export function InvoiceActions({
   const [manualEntry, setManualEntry] = useState(false);
   const matchRequestId = useRef(0);
   const formRef = useRef<HTMLFormElement>(null);
+
+  const sendLabel = pending
+    ? "Sending…"
+    : status === "draft"
+      ? "Send invoice"
+      : "Resend invoice";
+
+  async function send(paymentLink: boolean) {
+    if (isImported) {
+      const ok = await confirm({
+        title: "Email this imported invoice",
+        message: `${clientName} will be emailed about ${invoiceNumber}, which you issued before using Alfa.`,
+        confirmLabel: "Send email",
+      });
+      if (!ok) return;
+    }
+    clearAll();
+    startTransition(async () => {
+      const result = await sendInvoice(invoiceId, { confirmedImported: isImported, paymentLink });
+      if (!result.ok) setError(result.error);
+      else refresh();
+    });
+  }
 
   const selectedMatch =
     [...matches, ...otherReceipts].find((m) => m.bankTransactionId === selectedMatchId) ?? null;
@@ -208,33 +235,41 @@ export function InvoiceActions({
           Download PDF
         </a>
         {extraActions}
-        {(status === "draft" || status === "sent" || status === "overdue") && (
-          <Button
-            type="button"
-            // Pink while it is a draft; once sent, recording payment is the main job.
-            variant={status === "draft" ? "primary" : "ghost"}
-            disabled={pending}
-            onClick={async () => {
-              if (isImported) {
-                const ok = await confirm({
-                  title: "Email this imported invoice",
-                  message: `${clientName} will be emailed about ${invoiceNumber}, which you issued before using Alfa.`,
-                  confirmLabel: "Send email",
-                });
-                if (!ok) return;
-              }
-              clearAll();
-              startTransition(async () => {
-                const result = await sendInvoice(invoiceId, { confirmedImported: isImported });
-                if (!result.ok) setError(result.error);
-                else refresh();
-              });
-            }}
-          >
-            <Send className="h-4 w-4" />
-            {pending ? "Sending…" : status === "draft" ? "Send invoice" : "Resend invoice"}
-          </Button>
-        )}
+        {(status === "draft" || status === "sent" || status === "overdue") &&
+          (takesCardPayments ? (
+            <SplitButton
+              // Pink while it is a draft; once sent, recording payment is the main job.
+              variant={status === "draft" ? "primary" : "ghost"}
+              disabled={pending}
+              icon={<Send className="h-4 w-4" />}
+              primaryLabel={sendLabel}
+              onPrimary={() => void send(false)}
+              menuAriaLabel="Send options"
+              options={[
+                {
+                  key: "without-link",
+                  label: "Send without online payment link",
+                  onSelect: () => void send(false),
+                },
+                {
+                  key: "with-link",
+                  label: "Send with online payment link",
+                  onSelect: () => void send(true),
+                },
+              ]}
+            />
+          ) : (
+            <Button
+              type="button"
+              // Pink while it is a draft; once sent, recording payment is the main job.
+              variant={status === "draft" ? "primary" : "ghost"}
+              disabled={pending}
+              onClick={() => void send(false)}
+            >
+              <Send className="h-4 w-4" />
+              {sendLabel}
+            </Button>
+          ))}
         {(status === "sent" || status === "overdue") && (
           <Button
             type="button"
