@@ -13,6 +13,7 @@ import {
   isGettingStartedOpen,
 } from "@/lib/getting-started/queries";
 import { updateTag } from "next/cache";
+import { reportError } from "@/lib/errors/report";
 import DashboardPage from "@/app/(app)/dashboard/page";
 import { MenuQuestionsCard } from "@/components/menu/menu-questions-card";
 
@@ -28,6 +29,19 @@ vi.mock("next/cache", () => ({
   updateTag: vi.fn(),
 }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
+// Lets a test make the Getting started check fail, as a database error would.
+const failure = vi.hoisted(() => ({ gettingStarted: false }));
+vi.mock("@/lib/getting-started/queries", async (importActual) => {
+  const actual = await importActual<typeof import("@/lib/getting-started/queries")>();
+  return {
+    ...actual,
+    isGettingStartedOpen: (...args: Parameters<typeof actual.isGettingStartedOpen>) =>
+      failure.gettingStarted
+        ? Promise.reject(new Error("database unavailable"))
+        : actual.isGettingStartedOpen(...args),
+  };
+});
+vi.mock("@/lib/errors/report", () => ({ reportError: vi.fn(async () => {}) }));
 vi.mock("next/navigation", () => ({
   notFound: () => {
     throw new Error("NOT_FOUND");
@@ -217,6 +231,18 @@ describe("the menu questions for someone who never answered them", () => {
   it("come back to the dashboard once Getting started is hidden", async () => {
     await hideGettingStarted();
     expect(await findAll(await dashboard(), MenuQuestionsCard)).toHaveLength(1);
+  });
+
+  it("stay on the dashboard, and the failure is reported, when Getting started can't be checked", async () => {
+    failure.gettingStarted = true;
+    try {
+      expect(await findAll(await dashboard(), MenuQuestionsCard)).toHaveLength(1);
+      expect(reportError).toHaveBeenCalledWith(
+        expect.objectContaining({ source: "dashboard.getting_started", companyId }),
+      );
+    } finally {
+      failure.gettingStarted = false;
+    }
   });
 
   it("come back to the dashboard once Getting started is finished for the company", async () => {

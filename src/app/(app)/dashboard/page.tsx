@@ -49,12 +49,22 @@ async function loadMenuPrompt(
   if (!user.companyId || !user.localUserId) return null;
   const state = await getMenuState(user.localUserId, user.companyId);
   if (state.enabled === null) {
+    const { localUserId, companyId } = user;
+    // If Getting started can't be checked, show the questions here rather than lose them.
     const onGettingStarted =
       allowed(user, "accounts:write") &&
       (await isGettingStartedOpen({
-        userId: user.localUserId,
-        companyId: user.companyId,
+        userId: localUserId,
+        companyId,
         entityType: user.entityType,
+      }).catch((err) => {
+        void reportError({
+          source: "dashboard.getting_started",
+          error: err,
+          companyId,
+          actorUserId: localUserId,
+        });
+        return false;
       }));
     if (!onGettingStarted) return { kind: "questions" };
   }
