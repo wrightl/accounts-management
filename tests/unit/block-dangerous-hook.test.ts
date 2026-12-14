@@ -45,7 +45,7 @@ describe("the block-dangerous hook and the GitHub API", () => {
       `gh api -X PUT ${R}/branches/main/protection`,
       `gh api -X PATCH ${R} -f default_branch=dev`,
       `gh api ${R}/hooks`,
-      `gh api graphql -f query='{ viewer { login } }'`,
+      `gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }'`,
       `gh api user`,
       "gh secret set TOKEN",
       "gh repo edit --visibility public",
@@ -130,6 +130,51 @@ describe("the block-dangerous hook and the GitHub API", () => {
     expect(allowed(`gh api ${R}/issues/12/comments -f body="$(cat notes.md)"`)).toBe(true);
     expect(allowed(`gh api ${R}/pulls/12/comments --jq '.[] | {id, body}'`)).toBe(true);
     expect(allowed(`gh api '${R}/pulls/12/comments/$X'`)).toBe(true);
+  });
+
+  describe("GraphQL", () => {
+    const q = (query: string) => `gh api graphql -f query='${query}'`;
+    const resolve = `resolveReviewThread(input: {threadId: "PRRT_1"}) { thread { isResolved } }`;
+    const merge = `mergePullRequest(input: {pullRequestId: "PR_1"}) { clientMutationId }`;
+
+    it("lets reads and resolving or reopening review threads through", () => {
+      for (const command of [
+        q(`{ viewer { login } }`),
+        q(`query { repository(owner: "acme", name: "app") { pullRequest(number: 12) { reviewThreads(first: 50) { nodes { id isResolved } } } } }`),
+        q(`mutation { ${resolve} }`),
+        q(`mutation($id: ID!) { a: resolveReviewThread(input: {threadId: $id}) { thread { id } } b: unresolveReviewThread(input: {threadId: "PRRT_2"}) { thread { id } } }`) + " -f id=PRRT_1",
+      ]) {
+        expect(allowed(command), command).toBe(true);
+      }
+    });
+
+    it("refuses every other mutation, however it is dressed up", () => {
+      for (const command of [
+        q(`mutation { ${merge} }`),
+        q(`mutation { ${resolve} ${merge} }`),
+        q(`mutation { a: ${merge} }`),
+        q(`mutation { ...F } fragment F on Mutation { ${merge} }`),
+        // A brace inside a string can't close the mutation early.
+        q(`mutation { resolveReviewThread(input: {threadId: "}"}) { thread { id } } ${merge} }`),
+        q(`# resolveReviewThread\nmutation { ${merge} }`),
+        q(`mutation { addPullRequestReview(input: {pullRequestId: "PR_1", event: APPROVE}) { clientMutationId } }`),
+        q(`subscription { x }`),
+      ]) {
+        expect(allowed(command), command).toBe(false);
+      }
+    });
+
+    it("refuses a query the hook can't see in full", () => {
+      for (const command of [
+        "gh api graphql -F query=@mutation.graphql",
+        `gh api graphql -f query="$Q"`,
+        `${q("{ viewer { login } }")} -f query='mutation { ${merge} }'`,
+        "gh api graphql",
+        q(`mutation { ${resolve} `),
+      ]) {
+        expect(allowed(command), command).toBe(false);
+      }
+    });
   });
 
   it("keeps its other rules", () => {
