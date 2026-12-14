@@ -3,6 +3,7 @@
  * Pure: no database, no clock. The same inputs always give the same rows.
  */
 import { documentTotals, sterlingTotals, toSterlingPence } from "@/lib/currency";
+import { contentHashExternalId } from "@/lib/bank/csv";
 import type {
   accountantQueries,
   accountantQueryMessages,
@@ -2076,14 +2077,28 @@ class DemoBuilder {
         Number(b.amountPence > 0) - Number(a.amountPence > 0) ||
         a.order - b.order,
     );
+    // The same id a Starling CSV import gives the row, so a downloaded sample
+    // statement that repeats a row is skipped as a duplicate. Two identical
+    // rows on one account and day would break the unique index, so a repeat
+    // keeps the old numbered id instead.
+    const usedIds: Record<BankEvent["account"], Set<string>> = { current: new Set(), savings: new Set() };
     final.forEach((e, n) => {
       running[e.account] += e.amountPence;
       const id = this.id();
       const accountId = e.account === "current" ? current!.id! : savings!.id!;
+      const hashId = contentHashExternalId({
+        bookedAt: e.date,
+        amountPence: e.amountPence,
+        counterparty: e.counterparty || null,
+        reference: e.reference || null,
+        description: e.type || null,
+      });
+      const externalId = usedIds[e.account].has(hashId) ? `demo-${String(n + 1).padStart(5, "0")}` : hashId;
+      usedIds[e.account].add(externalId);
       this.out.bankTransactions.push({
         id,
         bankAccountId: accountId,
-        externalId: `demo-${String(n + 1).padStart(5, "0")}`,
+        externalId,
         bookedAt: e.date,
         amountPence: e.amountPence,
         counterparty: e.counterparty,

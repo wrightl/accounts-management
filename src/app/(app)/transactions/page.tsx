@@ -38,7 +38,7 @@ export default async function TransactionsPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
-  const { companyId, role, entityType, allows } = await guardTenantPage("records:read");
+  const { companyId, role, entityType, allows, isDemo } = await guardTenantPage("records:read");
   const inPack = recordScopeFor(role) === "pack";
   const canRaiseQuery = allows("queries:raise");
   const canWrite = await hasPermission("accounts:write");
@@ -146,6 +146,7 @@ export default async function TransactionsPage({
             accountCards={accountCards}
             importOpenByDefault={sp.import === "1"}
             labels={inPack ? undefined : labels}
+            isDemo={isDemo && !inPack}
           />
         }
       />
