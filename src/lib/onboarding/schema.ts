@@ -175,3 +175,48 @@ export function parseOnboardingInput(
 ): ParseOk<OnboardingParsed> | ParseFail {
   return parseWithFieldErrors(onboardingSchema, raw);
 }
+
+/** The steps of the sign-up wizard after the plan and business type. */
+export type OnboardingStepId = "essentials" | "tax" | "about" | "work";
+
+/**
+ * Which step asks each field, so a step checks only its own fields and an
+ * error found at the end opens the step that has the field. Everything
+ * required is on "essentials"; the other steps can be skipped. "work" posts
+ * only `easier` and the menu answers, which aren't in the schema.
+ */
+export const ONBOARDING_STEP_FIELDS: Record<OnboardingStepId, readonly string[]> = {
+  essentials: [
+    "entityType",
+    "userName",
+    "name",
+    "legalName",
+    "companyNumber",
+    "incorporatedOn",
+    "accountsDue",
+    "confirmationStatementDue",
+    "directorNames",
+    "addressLines",
+    "financialYearEndMonth",
+    "vatRegistered",
+    "vatNumber",
+  ],
+  tax: ["utr", "mtdIncome"],
+  about: ["email", "businessDoes", "clientKind", "paidBy", "yearlyIncome"],
+  work: [],
+};
+
+/** The wizard's steps for a business type: only a sole trader has tax questions. */
+export function onboardingStepsFor(entityType: "limited_company" | "sole_trader"): OnboardingStepId[] {
+  return entityType === "sole_trader"
+    ? ["essentials", "tax", "about", "work"]
+    : ["essentials", "about", "work"];
+}
+
+/** The step that asks a field; anything unknown counts as essentials, the step that can't be skipped. */
+export function onboardingStepOf(field: string): OnboardingStepId {
+  const step = (Object.keys(ONBOARDING_STEP_FIELDS) as OnboardingStepId[]).find((id) =>
+    ONBOARDING_STEP_FIELDS[id].includes(field),
+  );
+  return step ?? "essentials";
+}

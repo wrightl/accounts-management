@@ -9,6 +9,7 @@ import { requireActionPermission } from "@/lib/auth";
 import { mutate, mutateWide } from "@/lib/mutate";
 import { firstWinDestination, isFirstWinPath } from "@/lib/first-win/paths";
 import { recordBankFirstWin } from "@/lib/first-win/queries";
+import { expireGettingStarted } from "@/lib/getting-started/queries";
 import { poundsInputToPence } from "@/lib/income-tax/mtd";
 import { parseWithFieldErrors } from "@/lib/validation/field-errors";
 import { inviteUser } from "@/actions/users";
@@ -84,6 +85,7 @@ export async function createFirstInvoice(formData: FormData): Promise<FirstInvoi
         entityId: invoiceId,
         meta: { path: "get_paid" },
       });
+      expireGettingStarted(companyId);
       return { ok: true, id: invoiceId, href: `/invoices/${invoiceId}` };
     },
     { paths: [...PATHS, "/invoices", "/clients"] },
@@ -103,20 +105,25 @@ export async function finishFirstWin(path: string): Promise<ActionResult & { hre
       if ((await recordBankFirstWin({ companyId, localUserId, path })) === "no_payments") {
         return { ok: false as const, error: "Bring in your bank first: connect it or upload a statement." };
       }
+      expireGettingStarted(companyId);
       return { ok: true as const, id: companyId, href: firstWinDestination(path, entityType) };
     },
     { paths: PATHS },
   );
 }
 
-/** Skip goes to the dashboard, and stops it offering the first step. */
+/** Skip stops offering the first step, and goes back to the rest of Getting started. */
 export async function skipFirstWin(): Promise<void> {
   await mutate(
     "accounts:write",
-    async ({ companyId }) => ({ ok: true, id: companyId }),
+    async ({ companyId }) => {
+      expireGettingStarted(companyId);
+      return { ok: true, id: companyId };
+    },
     { audit: { action: "onboarding.first_win_skipped", entityType: "company" }, paths: PATHS },
   );
-  redirect("/dashboard");
+  // Getting started sends on to the dashboard when nothing else is left there.
+  redirect("/welcome");
 }
 
 /** Invite the person's accountant with the accountant role, as Users does. */

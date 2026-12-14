@@ -15,6 +15,15 @@ describe("roles", () => {
     expect(isRole(undefined)).toBe(false);
   });
 
+  // Getting started (/welcome and its menu item) needs accounts:write. It replaced a
+  // dashboard card that read-only people could also see, so it relies on there being none.
+  // A role that can read the books but not write them needs a read-only view first (#169).
+  it("has no role that can read the books but not change them", () => {
+    for (const role of ROLES) {
+      if (can(role, "accounts:read")) expect(can(role, "accounts:write"), role).toBe(true);
+    }
+  });
+
   it("grants admin every permission", () => {
     expect(can("admin", "accounts:write")).toBe(true);
     expect(can("admin", "users:manage")).toBe(true);

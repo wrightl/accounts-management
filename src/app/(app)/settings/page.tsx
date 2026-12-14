@@ -5,8 +5,10 @@ import { ChevronRight } from "lucide-react";
 import { guardTenantPage } from "@/lib/auth";
 import { visibleSettingsPages, type SettingsPage } from "@/components/dashboard/nav";
 import { NAV_ICONS } from "@/components/dashboard/nav-icons";
-import { ReopenDataOnboardingButton } from "@/components/data-onboarding/reopen-data-onboarding-button";
+import { BringBackGettingStartedButton } from "@/components/getting-started/bring-back-getting-started-button";
 import { getDataOnboardingRow } from "@/lib/data-onboarding/queries";
+import { getGettingStartedFlags } from "@/lib/getting-started/queries";
+import { ensureLocalUser } from "@/lib/users";
 import { PageHeader } from "@/components/ui/page-header";
 import { cardClasses, Card } from "@/components/ui/card";
 
@@ -22,11 +24,16 @@ export default async function SettingsHubPage() {
     hmrc: hmrcConnectEnabled(),
     bankFeeds: bankFeedsEnabled(),
   });
-  // Once hidden, the history checklist comes back from here.
-  const onboarding = session.allows("accounts:write")
-    ? await getDataOnboardingRow(session.companyId)
-    : null;
-  const canReopen = onboarding?.status === "dismissed" || onboarding?.status === "completed";
+  // Once hidden (by this person, or the checklist for the whole company), Getting started comes back from here.
+  let canBringBack = false;
+  if (session.allows("accounts:write")) {
+    const userId = session.localUserId ?? (await ensureLocalUser(session));
+    const [flags, onboarding] = await Promise.all([
+      getGettingStartedFlags(userId, session.companyId),
+      getDataOnboardingRow(session.companyId),
+    ]);
+    canBringBack = flags.hidden || onboarding?.status === "dismissed";
+  }
 
   return (
     <div>
@@ -73,17 +80,17 @@ export default async function SettingsHubPage() {
             </section>
           );
         })}
-        {canReopen ? (
-          <section aria-labelledby="settings-history">
-            <h2 id="settings-history" className="mb-3 font-display text-lg font-semibold">
-              History setup
+        {canBringBack ? (
+          <section aria-labelledby="settings-getting-started">
+            <h2 id="settings-getting-started" className="mb-3 font-display text-lg font-semibold">
+              Getting started
             </h2>
             <Card className="flex flex-wrap items-center gap-4">
               <p className="min-w-0 flex-1 text-sm text-muted">
-                The checklist for loading past bank statements, invoices, expenses and
-                balances. Open it again on your dashboard.
+                Your first step and the checklist for bringing in past bank statements,
+                invoices, expenses and balances. Bring it back to your menu.
               </p>
-              <ReopenDataOnboardingButton />
+              <BringBackGettingStartedButton />
             </Card>
           </section>
         ) : null}

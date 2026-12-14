@@ -15,6 +15,7 @@ import { Card, CardTitle, CardValue } from "@/components/ui/card";
 import { MenuSuggestionCard } from "@/components/menu/menu-suggestion-card";
 import { MenuQuestionsCard } from "@/components/menu/menu-questions-card";
 import { bundlesFor } from "@/lib/menu/features";
+import { getGettingStarted } from "@/lib/getting-started/queries";
 import {
   NAV_GROUPS,
   flattenNavItems,
@@ -26,10 +27,6 @@ import { getMenuSuggestions, type MenuSuggestion } from "@/lib/menu/suggestions"
 import { DisplayDate } from "@/components/date-format-provider";
 import { getDateFormat } from "@/lib/date-format.server";
 import { todayIsoDate } from "@/lib/dates";
-import { DataOnboardingCard } from "@/components/data-onboarding/data-onboarding-card";
-import { offerFirstWin } from "@/lib/first-win/queries";
-import { getDataOnboarding, type DataOnboardingView } from "@/lib/data-onboarding/queries";
-import { stepsFor } from "@/lib/data-onboarding/steps";
 import { PageHeader } from "@/components/ui/page-header";
 import { TodayCard } from "@/components/today/today-card";
 import { getTodayList, type TodayList } from "@/lib/today/queries";
@@ -41,16 +38,42 @@ type MenuPrompt =
   | { kind: "suggestion"; suggestion: MenuSuggestion; labels: string[] };
 
 /**
- * The menu questions for someone who never answered them (an invited member),
- * otherwise the first suggestion to add a hidden page, based on the business's
- * data.
+ * The menu questions for someone who never answered them (an invited member)
+ * and can't see them on Getting started: it isn't theirs to see, or it is
+ * hidden or finished. Otherwise the first suggestion to add a hidden page,
+ * based on the business's data.
  */
 async function loadMenuPrompt(
   user: Awaited<ReturnType<typeof requireUser>>,
 ): Promise<MenuPrompt | null> {
   if (!user.companyId || !user.localUserId) return null;
   const state = await getMenuState(user.localUserId, user.companyId);
-  if (state.enabled === null) return { kind: "questions" };
+  if (state.enabled === null) {
+    const { localUserId, companyId } = user;
+    // Checked fresh, as Getting started itself checks, not through the menu item's cache:
+    // otherwise for a moment each page could think the other shows the questions.
+    // If Getting started can't be checked, show the questions here rather than lose them.
+    const onGettingStarted =
+      allowed(user, "accounts:write") &&
+      (await getGettingStarted({
+        userId: localUserId,
+        companyId,
+        entityType: user.entityType,
+        fmt: await getDateFormat(),
+      }).then(
+        (started) => started.visible,
+        (err) => {
+          void reportError({
+            source: "dashboard.getting_started",
+            error: err,
+            companyId,
+            actorUserId: localUserId,
+          });
+          return false;
+        },
+      ));
+    if (!onGettingStarted) return { kind: "questions" };
+  }
   const hiddenItems = flattenNavItems(
     hiddenNavGroups(NAV_GROUPS, {
       permissionCheck: (permission) => allowed(user, permission),
@@ -149,36 +172,6 @@ export default async function DashboardOverview({
     }
   }
 
-  // Shown even when the overview fails: new companies have the least to show.
-  const canWrite = allowed(user, "accounts:write");
-  let dataOnboarding: DataOnboardingView | null = null;
-  if (user.companyId && allowed(user, "accounts:read")) {
-    dataOnboarding = await getDataOnboarding(
-      user.companyId,
-      user.entityType,
-      await getDateFormat(),
-    ).catch((err) => {
-      void reportError({
-        source: "dashboard.data_onboarding",
-        error: err,
-        companyId: user.companyId,
-        actorUserId: user.localUserId,
-      });
-      return null;
-    });
-  }
-  // A new company that hasn't had its first win yet gets a way back to it.
-  const firstWinOpen =
-    user.companyId && canWrite
-      ? await offerFirstWin(user.companyId).catch(() => false)
-      : false;
-
-  const showDataOnboarding =
-    dataOnboarding !== null &&
-    (dataOnboarding.status === "active" ||
-      dataOnboarding.status === "paused" ||
-      (dataOnboarding.status === "not_started" && canWrite));
-
   return (
     <div>
       <PageHeader
@@ -202,27 +195,6 @@ export default async function DashboardOverview({
         }
       />
 
-      {firstWinOpen ? (
-        <p className="mb-6 rounded-2xl border border-border bg-wash px-4 py-3 text-sm">
-          Pick up where you left off:{" "}
-          <Link href="/welcome" className="font-medium text-navy underline underline-offset-2">
-            finish your first step
-          </Link>
-          .
-        </p>
-      ) : null}
-
-      {showDataOnboarding && dataOnboarding ? (
-        <DataOnboardingCard
-          view={dataOnboarding}
-          canWrite={canWrite}
-          allowedSteps={stepsFor(user.entityType)
-            .filter((step) => allowed(user, step.permission))
-            .map((step) => step.id)}
-          today={todayIsoDate()}
-        />
-      ) : null}
-
       {!overview ? (
         <p className="mt-6 text-sm text-muted">
           {loadError === "no_permission"
@@ -237,7 +209,7 @@ export default async function DashboardOverview({
         <>
           {menuPrompt?.kind === "questions" ? (
             <MenuQuestionsCard bundles={bundlesFor(user.entityType)} />
-          ) : menuPrompt?.kind === "suggestion" ? (
+          ) : menuPrompt ? (
             <MenuSuggestionCard
               suggestion={menuPrompt.suggestion}
               labels={menuPrompt.labels}

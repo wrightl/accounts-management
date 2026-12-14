@@ -14,30 +14,26 @@ const SELECT_CLASS = "w-full rounded-xl border border-border bg-surface px-3 py-
 
 /**
  * "About your business": everyday questions Alfa turns into settings.
- * Posts businessDoes, clientKind, paidBy, yearlyIncome, vatRegistered and,
- * when registered, vatNumber.
+ * Posts businessDoes, clientKind, paidBy and yearlyIncome. The VAT question
+ * is separate (VatQuestion), since it is required; its answer decides whether
+ * the VAT threshold note shows here.
  */
 export function BusinessQuestions({
   disabled,
   errors,
   onClearError,
+  vatRegistered,
 }: {
   disabled: boolean;
   errors: Record<string, string | undefined>;
   onClearError: (name: string) => void;
+  vatRegistered: boolean;
 }) {
   const [yearlyIncome, setYearlyIncome] = useState<YearlyIncome | null>(null);
-  const [vat, setVat] = useState<"yes" | "no" | null>(null);
-  const note = vatThresholdNote(yearlyIncome, vat === "yes");
+  const note = vatThresholdNote(yearlyIncome, vatRegistered);
 
   return (
-    <div className="space-y-4 rounded-xl border border-border bg-surface/50 p-4">
-      <div>
-        <h2 className="font-display text-base font-semibold">About your business</h2>
-        <p className="mt-1 text-sm text-muted">
-          A few everyday questions. Alfa sets up the accounting side from your answers.
-        </p>
-      </div>
+    <div className="space-y-4">
 
       <div>
         <Label htmlFor="businessDoes">What does your business do? (optional)</Label>
@@ -100,53 +96,6 @@ export function BusinessQuestions({
           Before costs. A guess is fine.
         </p>
       </div>
-
-      <fieldset
-        aria-describedby={errors.vatRegistered ? "vatRegistered-error" : undefined}
-        className="rounded-xl border border-border bg-surface px-4 py-3"
-      >
-        {/* float keeps the legend inside the bordered box */}
-        <legend className="float-left w-full text-sm font-medium text-foreground">
-          Is the business registered for VAT?
-        </legend>
-        <div className="clear-left mt-2 flex gap-6 pt-0.5 text-sm">
-          {(["yes", "no"] as const).map((option) => (
-            <label key={option} className="flex items-center gap-2">
-              <input
-                type="radio"
-                name="vatRegistered"
-                value={option}
-                disabled={disabled}
-                checked={vat === option}
-                onChange={() => {
-                  setVat(option);
-                  onClearError("vatRegistered");
-                  onClearError("vatNumber");
-                }}
-              />
-              {option === "yes" ? "Yes" : "No"}
-            </label>
-          ))}
-        </div>
-        <FieldError id="vatRegistered-error">{errors.vatRegistered}</FieldError>
-        {vat === "yes" ? (
-          <div className="mt-3">
-            <Label htmlFor="vatNumber" required>
-              VAT number
-            </Label>
-            <Input
-              id="vatNumber"
-              name="vatNumber"
-              placeholder="GB123456789"
-              disabled={disabled}
-              aria-invalid={Boolean(errors.vatNumber)}
-              aria-describedby={errors.vatNumber ? "vatNumber-error" : undefined}
-              onChange={() => onClearError("vatNumber")}
-            />
-            <FieldError id="vatNumber-error">{errors.vatNumber}</FieldError>
-          </div>
-        ) : null}
-      </fieldset>
 
       {note ? (
         <p role="status" className="rounded-xl bg-wash px-3 py-2 text-sm">

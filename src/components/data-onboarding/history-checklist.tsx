@@ -3,12 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition, type ReactNode } from "react";
-import { ArrowRight, CircleCheck, CircleDashed, CircleDot, CircleMinus, History, Pause, RotateCcw } from "lucide-react";
+import { ArrowRight, CircleCheck, CircleDashed, CircleDot, CircleMinus, RotateCcw } from "lucide-react";
 import {
-  hideDataOnboarding,
+  finishDataOnboarding,
   markStepVisited,
-  pauseDataOnboarding,
-  resumeDataOnboarding,
   setRecordsStartDate,
   setStepOverride,
   startDataOnboarding,
@@ -22,10 +20,7 @@ import type { DataOnboardingView } from "@/lib/data-onboarding/queries";
 import type { StepId } from "@/lib/data-onboarding/steps";
 import { MOVE_GUIDES, moveIntro } from "@/lib/data-onboarding/sources";
 import { cn } from "@/lib/utils";
-import { cardClasses } from "@/components/ui/card";
 
-/** Where "Back to checklist" lands. */
-export const DATA_ONBOARDING_ANCHOR = "data-setup";
 
 const STATE_ICON: Record<StepState, { Icon: typeof CircleCheck; className: string; label: string }> = {
   todo: { Icon: CircleDashed, className: "text-muted", label: "To do" },
@@ -35,19 +30,26 @@ const STATE_ICON: Record<StepState, { Icon: typeof CircleCheck; className: strin
   not_applicable: { Icon: CircleMinus, className: "text-muted", label: "Doesn't apply" },
 };
 
-export function DataOnboardingCard({
+/**
+ * "Bring in your history": the checklist of what to bring over from before,
+ * on Getting started. A paused checklist (from before Getting started) shows
+ * as active.
+ */
+export function HistoryChecklist({
   view,
   canWrite,
   allowedSteps,
   today,
 }: {
   view: DataOnboardingView;
-  /** Can start, pause and tick off steps. */
+  /** Can start the checklist and tick off steps. */
   canWrite: boolean;
   /** Steps this person has the permission to do. */
   allowedSteps: StepId[];
   today: string;
 }) {
+  const idPrefix = "data-setup";
+  const titleId = `${idPrefix}-title`;
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -81,63 +83,21 @@ export function DataOnboardingCard({
     </p>
   ) : null;
 
-  if (view.status === "not_started") {
-    return (
-      <section
-        id={DATA_ONBOARDING_ANCHOR}
-        aria-labelledby="data-setup-title"
-        className={cardClasses("mt-6 flex flex-wrap items-start gap-4")}
-      >
-        <History className="mt-0.5 h-5 w-5 shrink-0 text-muted" aria-hidden />
-        <div className="min-w-0 flex-1">
-          <h2 id="data-setup-title" className="font-medium text-foreground">
-            Bring in your history
-          </h2>
-          <p className="mt-0.5 text-sm text-muted">
-            {moveIntro(checklist.steps.map((s) => s.id))} A short checklist takes you through it, and you can
-            pause any time.
-          </p>
-          <MovingGuide stepIds={checklist.steps.map((s) => s.id)} />
-          {errorLine}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" disabled={pending} onClick={() => run(startDataOnboarding)}>
-            Start
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={pending}
-            onClick={() => run(hideDataOnboarding, "You can start this later from Settings.")}
-          >
-            Not now
-          </Button>
-        </div>
-      </section>
-    );
-  }
-
   const progress = `${checklist.resolvedCount} of ${checklist.total} done`;
 
-  if (view.status === "paused") {
+  if (view.status === "not_started") {
     return (
-      <section
-        id={DATA_ONBOARDING_ANCHOR}
-        aria-label="History setup"
-        className={cardClasses("mt-6 flex flex-wrap items-center gap-4")}
-      >
-        <Pause className="h-4 w-4 shrink-0 text-muted" aria-hidden />
-        <p className="min-w-0 flex-1 text-sm text-muted">
-          History setup paused · {progress}
+      <section aria-labelledby={titleId}>
+        <h2 id={titleId} className="font-display text-lg font-semibold">
+          Bring in your history
+        </h2>
+        <p className="mt-0.5 text-sm text-muted">
+          {moveIntro(checklist.steps.map((s) => s.id))} A short checklist takes you through it, in any order.
         </p>
+        <MovingGuide stepIds={checklist.steps.map((s) => s.id)} />
         {canWrite ? (
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={pending}
-            onClick={() => run(resumeDataOnboarding)}
-          >
-            Resume
+          <Button type="button" className="mt-3" disabled={pending} onClick={() => run(startDataOnboarding)}>
+            Start
           </Button>
         ) : null}
         {errorLine}
@@ -149,32 +109,25 @@ export function DataOnboardingCard({
   const percent = Math.round((checklist.resolvedCount / Math.max(checklist.total, 1)) * 100);
 
   return (
-    <section
-      id={DATA_ONBOARDING_ANCHOR}
-      aria-labelledby="data-setup-title"
-      className={cardClasses("mt-6")}
-    >
+    <section aria-labelledby={titleId}>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
-          <h2 id="data-setup-title" className="font-display text-lg font-semibold">
+          <h2 id={titleId} className="font-display text-lg font-semibold">
             {checklist.complete ? "Your history is in" : "Bring in your history"}
           </h2>
           <p className="mt-0.5 text-sm text-muted">
             {checklist.complete
               ? "Everything on the checklist is done. Your figures now cover your start date onwards."
-              : "Work through these in any order. Progress saves as you go, so you can pause and come back."}
+              : "Work through these in any order. Progress saves as you go, so you can stop and come back."}
           </p>
           {checklist.complete ? null : <MovingGuide stepIds={checklist.steps.map((s) => s.id)} />}
         </div>
-        {canWrite ? (
-          <div className="flex flex-wrap gap-2">
-            {checklist.complete ? (
-              <Button type="button" disabled={pending} onClick={() => run(hideDataOnboarding)}>
-                Hide
-              </Button>
-            ) : (
-              <>
-                {continueStep?.href && allowedSteps.includes(continueStep.id) ? (
+        {canWrite && checklist.complete ? (
+          <Button type="button" disabled={pending} onClick={() => run(finishDataOnboarding, "Checklist put away.")}>
+            Done
+          </Button>
+        ) : null}
+        {canWrite && !checklist.complete && continueStep?.href && allowedSteps.includes(continueStep.id) ? (
                   <Button
                     type="button"
                     disabled={pending}
@@ -190,18 +143,6 @@ export function DataOnboardingCard({
                     Continue
                     <ArrowRight className="h-4 w-4" aria-hidden />
                   </Button>
-                ) : null}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  disabled={pending}
-                  onClick={() => run(pauseDataOnboarding, "Paused. Resume from your dashboard.")}
-                >
-                  Pause
-                </Button>
-              </>
-            )}
-          </div>
         ) : null}
       </div>
 
@@ -225,6 +166,7 @@ export function DataOnboardingCard({
         {checklist.steps.map((step) => (
           <StepRow
             key={step.id}
+            idPrefix={idPrefix}
             step={step}
             current={step.id === checklist.continueStepId}
             canWrite={canWrite}
@@ -243,6 +185,7 @@ export function DataOnboardingCard({
 }
 
 function StepRow({
+  idPrefix,
   step,
   current,
   canWrite,
@@ -254,6 +197,7 @@ function StepRow({
   onOverride,
   onSaveStartDate,
 }: {
+  idPrefix: string;
   step: ChecklistStep;
   current: boolean;
   canWrite: boolean;
@@ -267,7 +211,7 @@ function StepRow({
 }) {
   const { Icon, className, label } = STATE_ICON[step.state];
   const resolved = step.state === "done" || step.state === "skipped" || step.state === "not_applicable";
-  const titleId = `data-setup-step-${step.id}`;
+  const titleId = `${idPrefix}-step-${step.id}`;
 
   return (
     <li
@@ -296,6 +240,7 @@ function StepRow({
         ) : null}
         {step.id === "start_date" && canWrite && allowed ? (
           <StartDateForm
+            id={`${idPrefix}-records-start-date`}
             defaultValue={recordsStartDate}
             today={today}
             pending={pending}
@@ -407,11 +352,13 @@ function MenuItem({
 }
 
 function StartDateForm({
+  id,
   defaultValue,
   today,
   pending,
   onSave,
 }: {
+  id: string;
   defaultValue: string;
   today: string;
   pending: boolean;
@@ -426,11 +373,11 @@ function StartDateForm({
       }}
     >
       <div>
-        <Label htmlFor="recordsStartDate" className="sr-only">
+        <Label htmlFor={id} className="sr-only">
           Records start date
         </Label>
         <Input
-          id="recordsStartDate"
+          id={id}
           name="recordsStartDate"
           type="date"
           required

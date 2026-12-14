@@ -1,12 +1,12 @@
 "use server";
 
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { dataOnboarding, type DataOnboardingOverride } from "@/db/schema";
-import { getDateFormat } from "@/lib/date-format.server";
 import { parseIsoDate, todayIsoDate } from "@/lib/dates";
 import { getDataOnboarding } from "@/lib/data-onboarding/queries";
 import { isStepId } from "@/lib/data-onboarding/steps";
+import { expireGettingStarted } from "@/lib/getting-started/queries";
 import { mutate } from "@/lib/mutate";
 import { FORM_FIELD_ERROR_SUMMARY } from "@/lib/validation/field-errors";
 import type { ActionResult } from "@/actions/result";
@@ -21,7 +21,7 @@ const OVERRIDE_STATES: readonly DataOnboardingOverride["state"][] = [
 function after(action: string, meta?: Record<string, unknown>) {
   return {
     audit: { action, entityType: "company", meta },
-    paths: ["/dashboard", "/settings"],
+    paths: ["/welcome", "/settings"],
   };
 }
 
@@ -34,9 +34,10 @@ async function upsert(companyId: string, set: Partial<typeof dataOnboarding.$inf
       target: dataOnboarding.companyId,
       set: { ...set, updatedAt: new Date() },
     });
+  expireGettingStarted(companyId);
 }
 
-/** Start the checklist, or reopen it after it was hidden. */
+/** Start the checklist. */
 export async function startDataOnboarding(): Promise<ActionResult> {
   return mutate(
     "accounts:write",
@@ -48,53 +49,35 @@ export async function startDataOnboarding(): Promise<ActionResult> {
   );
 }
 
-export async function pauseDataOnboarding(): Promise<ActionResult> {
-  return mutate(
-    "accounts:write",
-    async ({ companyId }) => {
-      await getDb()
-        .update(dataOnboarding)
-        .set({ status: "paused", pausedAt: new Date(), updatedAt: new Date() })
-        .where(and(eq(dataOnboarding.companyId, companyId), eq(dataOnboarding.status, "active")));
-      return { ok: true, id: companyId };
-    },
-    after("data_onboarding.pause"),
-  );
-}
-
-export async function resumeDataOnboarding(): Promise<ActionResult> {
-  return mutate(
-    "accounts:write",
-    async ({ companyId }) => {
-      await getDb()
-        .update(dataOnboarding)
-        .set({ status: "active", pausedAt: null, updatedAt: new Date() })
-        .where(and(eq(dataOnboarding.companyId, companyId), eq(dataOnboarding.status, "paused")));
-      return { ok: true, id: companyId };
-    },
-    after("data_onboarding.resume"),
-  );
-}
-
 /**
- * Hide the checklist: "Not now" before starting, or "Hide" once everything is
- * done. It is recorded as completed only when nothing is left to do.
+ * "Done" on a finished checklist: put it away for the company, so it leaves
+ * Getting started. Only a checklist that is under way and has every step
+ * resolved; one that was never started stays unstarted (no row is created).
  */
-export async function hideDataOnboarding(): Promise<ActionResult> {
+export async function finishDataOnboarding(): Promise<ActionResult> {
   return mutate(
     "accounts:write",
     async ({ companyId, entityType }) => {
-      const view = await getDataOnboarding(companyId, entityType, await getDateFormat());
-      const complete = view.status !== "not_started" && view.checklist.complete;
-      await upsert(
-        companyId,
-        complete
-          ? { status: "completed", completedAt: new Date() }
-          : { status: "dismissed" },
-      );
+      // Steps are worked out from the books, so this can't be part of the update. A step
+      // only comes undone if records are deleted, and the update below still needs a
+      // checklist under way.
+      const view = await getDataOnboarding(companyId, entityType, "iso");
+      if (!view.checklist.complete) {
+        return { ok: false, error: "There are still steps to do on the checklist." };
+      }
+      await getDb()
+        .update(dataOnboarding)
+        .set({ status: "completed", completedAt: new Date(), pausedAt: null, updatedAt: new Date() })
+        .where(
+          and(
+            eq(dataOnboarding.companyId, companyId),
+            inArray(dataOnboarding.status, ["active", "paused"]),
+          ),
+        );
+      expireGettingStarted(companyId);
       return { ok: true, id: companyId };
     },
-    after("data_onboarding.hide"),
+    after("data_onboarding.finish"),
   );
 }
 
@@ -149,6 +132,7 @@ export async function setStepOverride(
         .where(eq(dataOnboarding.companyId, companyId))
         .returning({ companyId: dataOnboarding.companyId });
       if (updated.length === 0) return { ok: false, error: "Start the checklist first." };
+      expireGettingStarted(companyId);
       return { ok: true, id: companyId };
     },
     after("data_onboarding.step", { stepId, state }),

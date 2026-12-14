@@ -10,6 +10,7 @@ import {
   clients,
   companies,
   companyMemberships,
+  dataOnboarding,
   invoices,
   users,
 } from "@/db/schema";
@@ -22,9 +23,16 @@ import {
 } from "@/actions/first-win";
 import { bankPaymentCount, hasAccountant, offerFirstWin } from "@/lib/first-win/queries";
 import { getDataOnboarding } from "@/lib/data-onboarding/queries";
+import { HistoryChecklist } from "@/components/data-onboarding/history-checklist";
+import { gettingStartedTag } from "@/lib/getting-started/queries";
+import { updateTag } from "next/cache";
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), unstable_cache: <T,>(fn: T) => fn }));
+vi.mock("next/cache", () => ({
+  revalidatePath: vi.fn(),
+  unstable_cache: <T,>(fn: T) => fn,
+  updateTag: vi.fn(),
+}));
 vi.mock("next/navigation", () => ({
   notFound: () => {
     throw new Error("NOT_FOUND");
@@ -265,7 +273,7 @@ describe("the bank paths", () => {
   });
 });
 
-describe("Skip and the dashboard's way back", () => {
+describe("Skip and the way back", () => {
   it("only counts the company's own first win or skip", async () => {
     const other = await seedCompany(db, { name: "Other Co", slug: "other-co" });
     await db.insert(auditLog).values([
@@ -277,8 +285,10 @@ describe("Skip and the dashboard's way back", () => {
 
   it("offers the first step to a new company until it's skipped", async () => {
     expect(await offerFirstWin(companyId)).toBe(true);
-    await expect(skipFirstWin()).rejects.toThrow("REDIRECT:/dashboard");
+    // Back to the rest of Getting started, which sends on to the dashboard if nothing is left.
+    await expect(skipFirstWin()).rejects.toThrow("REDIRECT:/welcome");
     expect(await audits("onboarding.first_win_skipped")).toHaveLength(1);
+    expect(updateTag).toHaveBeenCalledWith(gettingStartedTag(companyId));
     expect(await offerFirstWin(companyId)).toBe(false);
   });
 
@@ -314,9 +324,36 @@ describe("the welcome page", () => {
     expect(await findAll(await page(), AccountantInvite)).toHaveLength(0);
   });
 
-  it("sends someone who has had their first win, or skipped it, to the dashboard", async () => {
-    await expect(skipFirstWin()).rejects.toThrow("REDIRECT:/dashboard");
-    await expect(page()).rejects.toThrow("REDIRECT:/dashboard");
+  it("shows the history checklist under the first step", async () => {
+    const tree = await page();
+    expect(await findAll(tree, HistoryChecklist)).toHaveLength(1);
+  });
+
+  it("drops the first step once it's skipped, and keeps the checklist", async () => {
+    await expect(skipFirstWin()).rejects.toThrow("REDIRECT:/welcome");
+    const tree = await page();
+    expect(await findAll(tree, AccountantInvite)).toHaveLength(0);
+    expect(await findAll(tree, HistoryChecklist)).toHaveLength(1);
+  });
+
+  it("says everything is done, rather than bouncing, when the first step and the checklist are both put away", async () => {
+    await expect(skipFirstWin()).rejects.toThrow("REDIRECT:/welcome");
+    await db.insert(dataOnboarding).values({ companyId, status: "dismissed" });
+    const rendered = (await page()) as { props: unknown };
+    expect(rendered.props).toEqual({ hidden: false });
+  });
+
+  it("doesn't open a first step for a company past its first 30 days", async () => {
+    await db
+      .update(companies)
+      .set({ createdAt: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000) })
+      .where(eq(companies.id, companyId));
+    await expect(page("get_paid")).rejects.toThrow("REDIRECT:/dashboard");
+  });
+
+  it("still opens a first step on purpose after it's settled", async () => {
+    await expect(skipFirstWin()).rejects.toThrow("REDIRECT:/welcome");
+    expect(await findAll(await page("get_paid"), FirstInvoiceForm)).toHaveLength(1);
   });
 });
 

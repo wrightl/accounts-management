@@ -13,21 +13,21 @@ import {
 } from "@/db/schema";
 import { seedCompany } from "@/lib/test/seed-company";
 import {
-  hideDataOnboarding,
   markStepVisited,
-  pauseDataOnboarding,
-  resumeDataOnboarding,
   setRecordsStartDate,
   setStepOverride,
   startDataOnboarding,
 } from "@/actions/data-onboarding";
 import { getDataOnboarding, getOnboardingFacts } from "@/lib/data-onboarding/queries";
+import { gettingStartedTag } from "@/lib/getting-started/queries";
+import { updateTag } from "next/cache";
 import { migration as existingCompanies } from "@/db/data-migrations/0004_data_onboarding_existing";
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
   unstable_cache: <T,>(fn: T) => fn,
+  updateTag: vi.fn(),
 }));
 vi.mock("next/headers", () => ({
   cookies: async () => ({ get: () => undefined }),
@@ -72,19 +72,10 @@ beforeEach(async () => {
 });
 
 describe("data onboarding actions", () => {
-  it("starts, pauses and resumes", async () => {
+  it("starts", async () => {
     expect(await row()).toBeUndefined();
-
     expect(await startDataOnboarding()).toMatchObject({ ok: true });
     expect((await row())?.status).toBe("active");
-
-    expect(await pauseDataOnboarding()).toMatchObject({ ok: true });
-    const paused = await row();
-    expect(paused?.status).toBe("paused");
-    expect(paused?.pausedAt).not.toBeNull();
-
-    expect(await resumeDataOnboarding()).toMatchObject({ ok: true });
-    expect(await row()).toMatchObject({ status: "active", pausedAt: null });
   });
 
   it("remembers the step last opened", async () => {
@@ -116,24 +107,10 @@ describe("data onboarding actions", () => {
 
     await setStepOverride("expenses", null);
     expect(Object.keys((await row())!.overrides)).toEqual(["clients"]);
+    // Each choice refreshes the Getting started menu item at once.
+    expect(updateTag).toHaveBeenCalledWith(gettingStartedTag(companyId));
 
     expect(await setStepOverride("made_up", "done")).toMatchObject({ ok: false });
-  });
-
-  it("records hiding as completed only when nothing is left", async () => {
-    await startDataOnboarding();
-    await hideDataOnboarding();
-    expect((await row())?.status).toBe("dismissed");
-
-    await startDataOnboarding();
-    await setRecordsStartDate(form({ recordsStartDate: "2025-04-01" }));
-    for (const id of ["bank", "clients", "business_details", "accountant", "invoices", "expenses"]) {
-      await setStepOverride(id, "skipped");
-    }
-    await hideDataOnboarding();
-    const done = await row();
-    expect(done?.status).toBe("completed");
-    expect(done?.completedAt).not.toBeNull();
   });
 });
 
