@@ -10,6 +10,7 @@ export const NAV_COLLAPSED_COOKIE = 'dd-nav-collapsed';
 
 export type NavIcon =
     | 'overview'
+    | 'gettingStarted'
     | 'security'
     | 'close'
     | 'bookkeeper'
@@ -64,6 +65,8 @@ export interface NavItem {
     requiresVat?: true;
     /** Only shown to this kind of business. */
     requiresEntity?: 'sole_trader' | 'limited_company';
+    /** Only shown while Getting started is open for this person. */
+    requiresGettingStarted?: true;
     /** Other paths that highlight this item (e.g. pages under the Settings hub). */
     activePrefixes?: string[];
     /** Phase the section is planned for (shown as a badge in stubs). */
@@ -272,6 +275,13 @@ export const NAV_GROUPS: NavGroup[] = [
     {
         id: 'overview',
         items: [
+            {
+                href: '/welcome',
+                label: 'Getting started',
+                icon: 'gettingStarted',
+                permission: 'accounts:write',
+                requiresGettingStarted: true,
+            },
             {
                 href: '/dashboard',
                 label: 'Overview',
@@ -508,6 +518,8 @@ export interface NavFilter {
     enabledFeatures?: readonly MenuFeature[] | null;
     /** Whether the company is VAT registered; VAT-only items are hidden when false. */
     vatRegistered?: boolean;
+    /** Whether Getting started is open for this person; its item is hidden otherwise. */
+    gettingStartedOpen?: boolean;
 }
 
 /** Whether the item exists for this role and entity type, shown or not. */
@@ -516,6 +528,7 @@ function isAvailable(item: NavItem, filter: NavFilter): boolean {
     if (item.requiresAi && !filter.aiAvailable) return false;
     if (item.requiresVat && filter.vatRegistered === false) return false;
     if (item.requiresEntity && filter.entityType !== item.requiresEntity) return false;
+    if (item.requiresGettingStarted && !filter.gettingStartedOpen) return false;
     if (item.feature && !featureAppliesTo(item.feature, filter.entityType)) {
         return false;
     }

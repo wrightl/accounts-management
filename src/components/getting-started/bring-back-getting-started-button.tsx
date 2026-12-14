@@ -2,11 +2,11 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { startDataOnboarding } from "@/actions/data-onboarding";
+import { showGettingStarted } from "@/actions/getting-started";
 import { Button } from "@/components/ui/button";
 
-/** Bring the hidden history checklist back to the dashboard. */
-export function ReopenDataOnboardingButton() {
+/** Settings → bring Getting started back to the menu, and open it. */
+export function BringBackGettingStartedButton() {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -20,16 +20,16 @@ export function ReopenDataOnboardingButton() {
         onClick={() =>
           startTransition(async () => {
             setError(null);
-            const result = await startDataOnboarding();
+            const result = await showGettingStarted();
             if (!result.ok) {
               setError(result.error);
               return;
             }
-            router.push("/dashboard#data-setup");
+            router.push("/welcome");
           })
         }
       >
-        Open the checklist
+        Bring back Getting started
       </Button>
       {error ? (
         <p role="alert" className="mt-2 text-sm text-destructive">

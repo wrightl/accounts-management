@@ -523,6 +523,11 @@ export const companyMemberships = pgTable(
       .notNull()
       .default([]),
     /**
+     * When this person hid Getting started (the first step and the history
+     * checklist) for this company. Null shows it until it is finished.
+     */
+    gettingStartedHiddenAt: timestamp("getting_started_hidden_at", { withTimezone: true }),
+    /**
      * Short inbound expense mailbox (`{inboundAlias}@inbound.dotanddashconsulting.com`)
      * for this person in this company. Unique across all companies; the person can rename it.
      */

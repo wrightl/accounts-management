@@ -1,11 +1,9 @@
 "use server";
 
-import { and, eq, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { dataOnboarding, type DataOnboardingOverride } from "@/db/schema";
-import { getDateFormat } from "@/lib/date-format.server";
 import { parseIsoDate, todayIsoDate } from "@/lib/dates";
-import { getDataOnboarding } from "@/lib/data-onboarding/queries";
 import { isStepId } from "@/lib/data-onboarding/steps";
 import { mutate } from "@/lib/mutate";
 import { FORM_FIELD_ERROR_SUMMARY } from "@/lib/validation/field-errors";
@@ -21,7 +19,7 @@ const OVERRIDE_STATES: readonly DataOnboardingOverride["state"][] = [
 function after(action: string, meta?: Record<string, unknown>) {
   return {
     audit: { action, entityType: "company", meta },
-    paths: ["/dashboard", "/settings"],
+    paths: ["/welcome", "/settings"],
   };
 }
 
@@ -36,7 +34,7 @@ async function upsert(companyId: string, set: Partial<typeof dataOnboarding.$inf
     });
 }
 
-/** Start the checklist, or reopen it after it was hidden. */
+/** Start the checklist. */
 export async function startDataOnboarding(): Promise<ActionResult> {
   return mutate(
     "accounts:write",
@@ -45,56 +43,6 @@ export async function startDataOnboarding(): Promise<ActionResult> {
       return { ok: true, id: companyId };
     },
     after("data_onboarding.start"),
-  );
-}
-
-export async function pauseDataOnboarding(): Promise<ActionResult> {
-  return mutate(
-    "accounts:write",
-    async ({ companyId }) => {
-      await getDb()
-        .update(dataOnboarding)
-        .set({ status: "paused", pausedAt: new Date(), updatedAt: new Date() })
-        .where(and(eq(dataOnboarding.companyId, companyId), eq(dataOnboarding.status, "active")));
-      return { ok: true, id: companyId };
-    },
-    after("data_onboarding.pause"),
-  );
-}
-
-export async function resumeDataOnboarding(): Promise<ActionResult> {
-  return mutate(
-    "accounts:write",
-    async ({ companyId }) => {
-      await getDb()
-        .update(dataOnboarding)
-        .set({ status: "active", pausedAt: null, updatedAt: new Date() })
-        .where(and(eq(dataOnboarding.companyId, companyId), eq(dataOnboarding.status, "paused")));
-      return { ok: true, id: companyId };
-    },
-    after("data_onboarding.resume"),
-  );
-}
-
-/**
- * Hide the checklist: "Not now" before starting, or "Hide" once everything is
- * done. It is recorded as completed only when nothing is left to do.
- */
-export async function hideDataOnboarding(): Promise<ActionResult> {
-  return mutate(
-    "accounts:write",
-    async ({ companyId, entityType }) => {
-      const view = await getDataOnboarding(companyId, entityType, await getDateFormat());
-      const complete = view.status !== "not_started" && view.checklist.complete;
-      await upsert(
-        companyId,
-        complete
-          ? { status: "completed", completedAt: new Date() }
-          : { status: "dismissed" },
-      );
-      return { ok: true, id: companyId };
-    },
-    after("data_onboarding.hide"),
   );
 }
 

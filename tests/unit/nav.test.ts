@@ -27,11 +27,52 @@ const CORE_LABELS = [
   "Settings",
 ];
 
+describe("Getting started in the menu", () => {
+  const labels = (gettingStartedOpen?: boolean) =>
+    flattenNavItems(
+      filterNavGroups(NAV_GROUPS, {
+        permissionCheck: forRole("admin"),
+        aiAvailable: false,
+        gettingStartedOpen,
+      }),
+    ).map((item) => item.label);
+
+  it("shows only while Getting started is open for the person", () => {
+    expect(labels(true)[0]).toBe("Getting started");
+    expect(labels(false)).not.toContain("Getting started");
+    expect(labels(undefined)).not.toContain("Getting started");
+  });
+
+  it("isn't offered to someone who can't add records", () => {
+    const accountant = flattenNavItems(
+      filterNavGroups(NAV_GROUPS, {
+        permissionCheck: forRole("accountant"),
+        aiAvailable: false,
+        gettingStartedOpen: true,
+      }),
+    ).map((item) => item.label);
+    expect(accountant).not.toContain("Getting started");
+  });
+
+  it("is never a page people hide from their menu", () => {
+    const hidden = flattenNavItems(
+      hiddenNavGroups(NAV_GROUPS, {
+        permissionCheck: forRole("admin"),
+        aiAvailable: false,
+        enabledFeatures: [],
+        gettingStartedOpen: true,
+      }),
+    ).map((item) => item.label);
+    expect(hidden).not.toContain("Getting started");
+  });
+});
+
 describe("flattenNavItems", () => {
   it("returns all items across groups in order", () => {
     const flat = flattenNavItems(NAV_GROUPS);
-    expect(flat).toHaveLength(26);
-    expect(flat[0]?.label).toBe("Overview");
+    expect(flat).toHaveLength(27);
+    expect(flat[0]?.label).toBe("Getting started");
+    expect(flat[1]?.label).toBe("Overview");
     expect(flat[flat.length - 1]?.label).toBe("Settings");
     expect(flat.map((item) => item.href)).toContain("/deadlines");
     expect(flat.map((item) => item.href)).not.toContain(HELP_NAV_ITEM.href);
@@ -51,7 +92,9 @@ describe("flattenNavItems", () => {
   });
 
   it("keeps overview at /dashboard and other pages at /[page]", () => {
-    const [overview, ...rest] = flattenNavItems(NAV_GROUPS);
+    const items = flattenNavItems(NAV_GROUPS);
+    const overview = items.find((item) => item.label === "Overview");
+    const rest = items.filter((item) => item !== overview);
     expect(overview?.href).toBe("/dashboard");
     for (const item of rest) {
       expect(item.href.startsWith("/dashboard")).toBe(false);

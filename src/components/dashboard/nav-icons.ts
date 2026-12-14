@@ -1,5 +1,6 @@
 import {
   ShieldCheck,
+  Flag,
   Bell,
   BellRing,
   Building2,
@@ -42,6 +43,7 @@ import type { NavIcon } from "./nav";
 
 export const NAV_ICONS: Record<NavIcon, LucideIcon> = {
   overview: LayoutDashboard,
+  gettingStarted: Flag,
   close: ListChecks,
   bookkeeper: Sparkles,
   help: CircleHelp,

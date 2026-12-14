@@ -109,14 +109,15 @@ export async function finishFirstWin(path: string): Promise<ActionResult & { hre
   );
 }
 
-/** Skip goes to the dashboard, and stops it offering the first step. */
+/** Skip stops offering the first step, and goes back to the rest of Getting started. */
 export async function skipFirstWin(): Promise<void> {
   await mutate(
     "accounts:write",
     async ({ companyId }) => ({ ok: true, id: companyId }),
     { audit: { action: "onboarding.first_win_skipped", entityType: "company" }, paths: PATHS },
   );
-  redirect("/dashboard");
+  // Getting started sends on to the dashboard when nothing else is left there.
+  redirect("/welcome");
 }
 
 /** Invite the person's accountant with the accountant role, as Users does. */

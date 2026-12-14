@@ -8,13 +8,19 @@ import {
   isFirstWinPath,
   type FirstWinPath,
 } from "@/lib/first-win/paths";
-import {
-  bankPaymentCount,
-  firstWinSettled,
-  hasAccountant,
-  isNewCompany,
-} from "@/lib/first-win/queries";
+import { bankPaymentCount, hasAccountant } from "@/lib/first-win/queries";
 import { skipFirstWin } from "@/actions/first-win";
+import { getGettingStarted } from "@/lib/getting-started/queries";
+import { getMenuState } from "@/lib/menu/queries";
+import { bundlesFor } from "@/lib/menu/features";
+import { stepsFor } from "@/lib/data-onboarding/steps";
+import { getDateFormat } from "@/lib/date-format.server";
+import { todayIsoDate } from "@/lib/dates";
+import { ensureLocalUser } from "@/lib/users";
+import { HistoryChecklist } from "@/components/data-onboarding/history-checklist";
+import { HideGettingStartedButton } from "@/components/getting-started/hide-getting-started-button";
+import { MenuQuestionsCard } from "@/components/menu/menu-questions-card";
+import { PageHeader } from "@/components/ui/page-header";
 import { AccountantInvite } from "@/components/first-win/accountant-invite";
 import { FinishFirstWinButton } from "@/components/first-win/finish-button";
 import { FirstInvoiceForm } from "@/components/first-win/first-invoice-form";
@@ -22,39 +28,83 @@ import { buttonClasses } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 
 /**
- * Straight after sign-up: "What would help most right now?" The person picks
- * one of three paths, each ending on a real result, or skips to the dashboard.
+ * Getting started: one place for everything new. The first step ("What would
+ * help most right now?"), the history checklist and, for people who never
+ * answered them, the menu questions. It stays in the menu until the person
+ * hides it or everything is done. `?path=` opens one first step, and still
+ * works after it is settled, so a link back from another page lands.
  */
 export default async function WelcomePage({
   searchParams,
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
-  const { companyId, entityType, allows } = await guardTenantPage("accounts:write");
+  const session = await guardTenantPage("accounts:write");
+  const { companyId, entityType, allows } = session;
   const sp = await searchParams;
   const path: FirstWinPath | null = isFirstWinPath(sp.path) ? sp.path : null;
 
-  const [recent, settled] = await Promise.all([isNewCompany(companyId), firstWinSettled(companyId)]);
-  // Only offered to a new company, and only until it's done or skipped; a path
-  // opened on purpose still works, so a link back from another page lands.
-  if (!recent || (settled && !path)) redirect("/dashboard");
+  if (path) {
+    return (
+      <div className="mx-auto max-w-2xl space-y-8">
+        <PathView path={path} companyId={companyId} entityType={entityType} />
+        <SkipFirstStep />
+      </div>
+    );
+  }
+
+  const userId = session.localUserId ?? (await ensureLocalUser(session));
+  const started = await getGettingStarted({ userId, companyId, entityType, fmt: await getDateFormat() });
+  if (!started.visible) redirect("/dashboard");
+  const menuQuestionsOpen = (await getMenuState(userId, companyId)).enabled === null;
 
   return (
-    <div className="mx-auto max-w-2xl space-y-8">
-      {path ? (
-        <PathView path={path} companyId={companyId} entityType={entityType} />
-      ) : (
-        <Choices
-          entityType={entityType}
-          showInvite={allows("users:manage") && !(await hasAccountant(companyId))}
-        />
-      )}
-      <form action={skipFirstWin}>
-        <button type="submit" className="text-sm text-muted underline underline-offset-2">
-          Skip for now and go to the dashboard
-        </button>
-      </form>
+    <div className="mx-auto max-w-2xl">
+      <PageHeader
+        title="Getting started"
+        description="Everything to set Alfa up, in one place. Do it in any order, at your own pace."
+      />
+      <div className="space-y-6">
+        {started.firstStepOpen ? (
+          <Card className="space-y-4">
+            <Choices
+              entityType={entityType}
+              showInvite={allows("users:manage") && !(await hasAccountant(companyId))}
+            />
+            <SkipFirstStep />
+          </Card>
+        ) : null}
+        {started.historyOpen ? (
+          <Card>
+            <HistoryChecklist
+              view={started.history}
+              canWrite
+              allowedSteps={stepsFor(entityType)
+                .filter((step) => allows(step.permission))
+                .map((step) => step.id)}
+              today={todayIsoDate()}
+            />
+          </Card>
+        ) : null}
+        {menuQuestionsOpen ? <MenuQuestionsCard bundles={bundlesFor(entityType)} /> : null}
+        <div className="border-t border-border pt-6">
+          <p className="mb-3 text-sm text-muted">
+            When you know your way around, hide this page. It comes back from Settings if you want it.
+          </p>
+          <HideGettingStartedButton />
+        </div>
+      </div>
     </div>
+  );
+}
+
+function SkipFirstStep() {
+  return (
+    <form action={skipFirstWin}>
+      <button type="submit" className="text-sm text-muted underline underline-offset-2">
+        Skip the first step
+      </button>
+    </form>
   );
 }
 
@@ -68,8 +118,8 @@ function Choices({
   return (
     <>
       <div>
-        <h1 className="font-display text-2xl font-semibold">What would help most right now?</h1>
-        <p className="mt-2 text-muted">Pick one. Each takes a few minutes, and you can do the others later.</p>
+        <h2 className="font-display text-lg font-semibold">Your first step: what would help most right now?</h2>
+        <p className="mt-1 text-sm text-muted">Pick one. Each takes a few minutes, and you can do the others later.</p>
       </div>
       <ul className="grid gap-3">
         {firstWinChoices(entityType).map((choice) => (
@@ -102,7 +152,7 @@ async function PathView({
   const back = (
     <Link href="/welcome" className="inline-flex items-center gap-1 text-sm text-muted underline-offset-2 hover:underline">
       <ArrowLeft className="size-4" aria-hidden />
-      Choose something else
+      Back to Getting started
     </Link>
   );
 
@@ -167,7 +217,7 @@ async function PathView({
                 </Link>
               </div>
               <p className="mt-2 text-xs text-muted">
-                Come back here afterwards: the Overview has a link to pick up where you left off.
+                Come back here afterwards: Getting started, in your menu, picks up where you left off.
               </p>
             </>
           )}

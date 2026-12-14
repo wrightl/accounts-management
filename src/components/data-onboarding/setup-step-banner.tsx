@@ -29,7 +29,7 @@ export function SetupStepBanner({
       </span>
       <span className="font-medium text-foreground">{steps[index]!.title}</span>
       <Link
-        href="/dashboard#data-setup"
+        href="/welcome"
         className="ml-auto inline-flex items-center gap-1 font-medium text-navy underline underline-offset-2 hover:no-underline"
       >
         <ArrowLeft className="h-4 w-4" aria-hidden />

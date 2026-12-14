@@ -1,0 +1,1 @@
+ALTER TABLE "company_memberships" ADD COLUMN "getting_started_hidden_at" timestamp with time zone;

@@ -26,6 +26,7 @@ import { DateFormatProvider } from "@/components/date-format-provider";
 import { SyncUiPrefsCookie } from "@/components/users/sync-ui-prefs-cookie";
 import { HmrcClientDetailsCookie } from "@/components/hmrc/client-details-cookie";
 import { parseUiPrefs } from "@/lib/ui-prefs";
+import { getGettingStarted } from "@/lib/getting-started/queries";
 
 export default async function AppLayout({
   children,
@@ -103,6 +104,32 @@ export default async function AppLayout({
     enabledFeatures,
     vatRegistered: company.vatRegistered,
   };
+
+  // Getting started (the first step and the history checklist) is in the menu
+  // until it's done or the person hides it. Not in a support view: it is
+  // someone else's company.
+  let gettingStartedOpen = false;
+  if (localUserId && hasDatabaseClient() && !user.support && navFilter.permissionCheck("accounts:write")) {
+    try {
+      const started = await getGettingStarted({
+        userId: localUserId,
+        companyId: user.companyId,
+        entityType: user.entityType ?? company.entityType,
+        fmt: parseUiPrefs(uiPrefsRaw).dateFormat,
+      });
+      gettingStartedOpen = started.visible;
+    } catch (err) {
+      console.warn(
+        JSON.stringify({
+          level: "warn",
+          msg: "getting_started_failed",
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    }
+  }
+  navFilter.gettingStartedOpen = gettingStartedOpen;
+
   const groups = filterNavGroups(NAV_GROUPS, navFilter);
   const hiddenGroups = hiddenNavGroups(NAV_GROUPS, navFilter);
   const settingsPages = visibleSettingsPages(navFilter.permissionCheck, {

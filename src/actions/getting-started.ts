@@ -1,0 +1,69 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { inArray } from "drizzle-orm";
+import { getDb } from "@/db";
+import { dataOnboarding } from "@/db/schema";
+import { requireActionPermission } from "@/lib/auth";
+import { writeAudit } from "@/lib/audit";
+import { ensureLocalUser } from "@/lib/users";
+import { setGettingStartedHidden } from "@/lib/getting-started/queries";
+import type { ActionResult } from "@/actions/result";
+
+/**
+ * Getting started is personal, like the menu: anyone who can see it can hide
+ * it for themselves, even when the company is read-only.
+ */
+async function personalContext() {
+  const authz = await requireActionPermission("workspace:read");
+  if (!authz.ok) return authz;
+  if (!authz.user.companyId) return { ok: false as const, error: "Complete onboarding first." };
+  const localUserId = await ensureLocalUser(authz.user);
+  return { ok: true as const, companyId: authz.user.companyId, localUserId };
+}
+
+/** "I'm comfortable with Alfa": hide Getting started and its menu item for this person. */
+export async function hideGettingStarted(): Promise<ActionResult> {
+  const ctx = await personalContext();
+  if (!ctx.ok) return ctx;
+  await setGettingStartedHidden(ctx.localUserId, ctx.companyId, true);
+  await writeAudit({
+    companyId: ctx.companyId,
+    actorUserId: ctx.localUserId,
+    action: "user.getting_started.hide",
+    entityType: "user",
+    entityId: ctx.localUserId,
+  });
+  revalidatePath("/", "layout");
+  return { ok: true, id: ctx.localUserId };
+}
+
+/**
+ * Settings → "Bring back Getting started". A history checklist that was put
+ * away for the whole company opens again too, so there is something to show.
+ */
+export async function showGettingStarted(): Promise<ActionResult> {
+  const authz = await requireActionPermission("accounts:write");
+  if (!authz.ok) return authz;
+  const ctx = await personalContext();
+  if (!ctx.ok) return ctx;
+  await setGettingStartedHidden(ctx.localUserId, ctx.companyId, false);
+  // Only a put-away checklist reopens: an active or paused one keeps its state.
+  await getDb()
+    .insert(dataOnboarding)
+    .values({ companyId: ctx.companyId, status: "active" })
+    .onConflictDoUpdate({
+      target: dataOnboarding.companyId,
+      set: { status: "active", pausedAt: null, completedAt: null, updatedAt: new Date() },
+      setWhere: inArray(dataOnboarding.status, ["dismissed", "completed"]),
+    });
+  await writeAudit({
+    companyId: ctx.companyId,
+    actorUserId: ctx.localUserId,
+    action: "user.getting_started.show",
+    entityType: "user",
+    entityId: ctx.localUserId,
+  });
+  revalidatePath("/", "layout");
+  return { ok: true, id: ctx.localUserId };
+}
