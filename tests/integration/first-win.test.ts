@@ -24,9 +24,15 @@ import {
 import { bankPaymentCount, hasAccountant, offerFirstWin } from "@/lib/first-win/queries";
 import { getDataOnboarding } from "@/lib/data-onboarding/queries";
 import { HistoryChecklist } from "@/components/data-onboarding/history-checklist";
+import { gettingStartedTag } from "@/lib/getting-started/queries";
+import { updateTag } from "next/cache";
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), unstable_cache: <T,>(fn: T) => fn }));
+vi.mock("next/cache", () => ({
+  revalidatePath: vi.fn(),
+  unstable_cache: <T,>(fn: T) => fn,
+  updateTag: vi.fn(),
+}));
 vi.mock("next/navigation", () => ({
   notFound: () => {
     throw new Error("NOT_FOUND");
@@ -282,6 +288,7 @@ describe("Skip and the way back", () => {
     // Back to the rest of Getting started, which sends on to the dashboard if nothing is left.
     await expect(skipFirstWin()).rejects.toThrow("REDIRECT:/welcome");
     expect(await audits("onboarding.first_win_skipped")).toHaveLength(1);
+    expect(updateTag).toHaveBeenCalledWith(gettingStartedTag(companyId));
     expect(await offerFirstWin(companyId)).toBe(false);
   });
 
@@ -333,6 +340,14 @@ describe("the welcome page", () => {
     await expect(skipFirstWin()).rejects.toThrow("REDIRECT:/welcome");
     await db.insert(dataOnboarding).values({ companyId, status: "dismissed" });
     await expect(page()).rejects.toThrow("REDIRECT:/dashboard");
+  });
+
+  it("doesn't open a first step for a company past its first 30 days", async () => {
+    await db
+      .update(companies)
+      .set({ createdAt: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000) })
+      .where(eq(companies.id, companyId));
+    await expect(page("get_paid")).rejects.toThrow("REDIRECT:/dashboard");
   });
 
   it("still opens a first step on purpose after it's settled", async () => {

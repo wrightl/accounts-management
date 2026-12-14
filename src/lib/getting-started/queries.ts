@@ -1,5 +1,5 @@
 import "server-only";
-import { unstable_cache } from "next/cache";
+import { unstable_cache, updateTag } from "next/cache";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { companyMemberships, type EntityType } from "@/db/schema";
@@ -72,23 +72,39 @@ export async function getGettingStarted(params: {
   return { visible: true, firstStepOpen, history, historyOpen: open };
 }
 
+/** The cache tag for a company's Getting started (see companyHasGettingStarted). */
+export function gettingStartedTag(companyId: string): string {
+  return `getting-started:${companyId}`;
+}
+
+/**
+ * After a change to the first step or the checklist, so the menu item shows
+ * it at once. Server Actions only (updateTag). Other changes to the books that
+ * finish a step show within the minute the cache lasts.
+ */
+export function expireGettingStarted(companyId: string): void {
+  updateTag(gettingStartedTag(companyId));
+}
+
 /**
  * Whether the company has anything for Getting started to show: the first
  * step, or a history checklist with steps left. It reads the checklist's facts
- * across the books, so it is cached for a minute per company: the app layout
- * asks on every page, for the menu item.
+ * across the books, so it is cached per company, for a minute or until
+ * expireGettingStarted: the app layout asks on every page, for the menu item.
  */
-const companyHasGettingStarted = unstable_cache(
-  async (companyId: string, entityType: EntityType | null): Promise<boolean> => {
-    const [firstStepOpen, history] = await Promise.all([
-      offerFirstWin(companyId),
-      getDataOnboarding(companyId, entityType, "iso"),
-    ]);
-    return firstStepOpen || historyOpen(history);
-  },
-  ["getting-started-open"],
-  { revalidate: 60 },
-);
+function companyHasGettingStarted(companyId: string, entityType: EntityType | null): Promise<boolean> {
+  return unstable_cache(
+    async (): Promise<boolean> => {
+      const [firstStepOpen, history] = await Promise.all([
+        offerFirstWin(companyId),
+        getDataOnboarding(companyId, entityType, "iso"),
+      ]);
+      return firstStepOpen || historyOpen(history);
+    },
+    ["getting-started-open", companyId, entityType ?? "none"],
+    { revalidate: 60, tags: [gettingStartedTag(companyId)] },
+  )();
+}
 
 /**
  * Whether Getting started is in this person's menu. Cheap enough for every

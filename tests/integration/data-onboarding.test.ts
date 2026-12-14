@@ -19,12 +19,15 @@ import {
   startDataOnboarding,
 } from "@/actions/data-onboarding";
 import { getDataOnboarding, getOnboardingFacts } from "@/lib/data-onboarding/queries";
+import { gettingStartedTag } from "@/lib/getting-started/queries";
+import { updateTag } from "next/cache";
 import { migration as existingCompanies } from "@/db/data-migrations/0004_data_onboarding_existing";
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
   unstable_cache: <T,>(fn: T) => fn,
+  updateTag: vi.fn(),
 }));
 vi.mock("next/headers", () => ({
   cookies: async () => ({ get: () => undefined }),
@@ -104,6 +107,8 @@ describe("data onboarding actions", () => {
 
     await setStepOverride("expenses", null);
     expect(Object.keys((await row())!.overrides)).toEqual(["clients"]);
+    // Each choice refreshes the Getting started menu item at once.
+    expect(updateTag).toHaveBeenCalledWith(gettingStartedTag(companyId));
 
     expect(await setStepOverride("made_up", "done")).toMatchObject({ ok: false });
   });

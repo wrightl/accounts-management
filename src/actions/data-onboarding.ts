@@ -5,6 +5,7 @@ import { getDb } from "@/db";
 import { dataOnboarding, type DataOnboardingOverride } from "@/db/schema";
 import { parseIsoDate, todayIsoDate } from "@/lib/dates";
 import { isStepId } from "@/lib/data-onboarding/steps";
+import { expireGettingStarted } from "@/lib/getting-started/queries";
 import { mutate } from "@/lib/mutate";
 import { FORM_FIELD_ERROR_SUMMARY } from "@/lib/validation/field-errors";
 import type { ActionResult } from "@/actions/result";
@@ -32,6 +33,7 @@ async function upsert(companyId: string, set: Partial<typeof dataOnboarding.$inf
       target: dataOnboarding.companyId,
       set: { ...set, updatedAt: new Date() },
     });
+  expireGettingStarted(companyId);
 }
 
 /** Start the checklist. */
@@ -97,6 +99,7 @@ export async function setStepOverride(
         .where(eq(dataOnboarding.companyId, companyId))
         .returning({ companyId: dataOnboarding.companyId });
       if (updated.length === 0) return { ok: false, error: "Start the checklist first." };
+      expireGettingStarted(companyId);
       return { ok: true, id: companyId };
     },
     after("data_onboarding.step", { stepId, state }),

@@ -8,7 +8,7 @@ import {
   isFirstWinPath,
   type FirstWinPath,
 } from "@/lib/first-win/paths";
-import { bankPaymentCount, hasAccountant } from "@/lib/first-win/queries";
+import { bankPaymentCount, hasAccountant, isNewCompany } from "@/lib/first-win/queries";
 import { skipFirstWin } from "@/actions/first-win";
 import { getGettingStarted } from "@/lib/getting-started/queries";
 import { getMenuState } from "@/lib/menu/queries";
@@ -45,6 +45,8 @@ export default async function WelcomePage({
   const path: FirstWinPath | null = isFirstWinPath(sp.path) ? sp.path : null;
 
   if (path) {
+    // The first step is for a new company only, as the chooser is (offerFirstWin).
+    if (!(await isNewCompany(companyId))) redirect("/dashboard");
     return (
       <div className="mx-auto max-w-2xl space-y-8">
         <PathView path={path} companyId={companyId} entityType={entityType} />

@@ -9,13 +9,24 @@ import { hideGettingStarted, showGettingStarted } from "@/actions/getting-starte
 import {
   getGettingStarted,
   getGettingStartedFlags,
+  gettingStartedTag,
   isGettingStartedOpen,
 } from "@/lib/getting-started/queries";
+import { updateTag } from "next/cache";
 import DashboardPage from "@/app/(app)/dashboard/page";
 import { MenuQuestionsCard } from "@/components/menu/menu-questions-card";
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), unstable_cache: <T,>(fn: T) => fn }));
+// The cache passes calls through, and records how each was tagged.
+const cacheTags = vi.hoisted(() => [] as string[][]);
+vi.mock("next/cache", () => ({
+  revalidatePath: vi.fn(),
+  unstable_cache: <T,>(fn: T, _keys: string[], options?: { tags?: string[] }) => {
+    cacheTags.push(options?.tags ?? []);
+    return fn;
+  },
+  updateTag: vi.fn(),
+}));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
 vi.mock("next/navigation", () => ({
   notFound: () => {
@@ -168,6 +179,17 @@ describe("Getting started", () => {
 describe("the menu item", () => {
   const open = (userId: string) =>
     isGettingStartedOpen({ userId, companyId, entityType: "limited_company" });
+
+  it("is cached under the company's own tag, which bringing it back expires", async () => {
+    cacheTags.length = 0;
+    await open(a);
+    expect(cacheTags).toEqual([[gettingStartedTag(companyId)]]);
+    await hideGettingStarted();
+    vi.mocked(updateTag).mockClear();
+    await showGettingStarted();
+    expect(updateTag).toHaveBeenCalledWith(gettingStartedTag(companyId));
+    expect(updateTag).not.toHaveBeenCalledWith(gettingStartedTag(otherCompanyId));
+  });
 
   it("follows the person's own hide and the company's progress", async () => {
     expect(await open(a)).toBe(true);

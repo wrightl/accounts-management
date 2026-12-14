@@ -7,7 +7,7 @@ import { companyMemberships, dataOnboarding } from "@/db/schema";
 import { requireActionPermission } from "@/lib/auth";
 import { writeAudit } from "@/lib/audit";
 import { ensureLocalUser } from "@/lib/users";
-import { setGettingStartedHidden } from "@/lib/getting-started/queries";
+import { expireGettingStarted, setGettingStartedHidden } from "@/lib/getting-started/queries";
 import type { ActionResult } from "@/actions/result";
 
 /**
@@ -68,6 +68,7 @@ export async function showGettingStarted(): Promise<ActionResult> {
         setWhere: eq(dataOnboarding.status, "dismissed"),
       });
   });
+  expireGettingStarted(ctx.companyId);
   await writeAudit({
     companyId: ctx.companyId,
     actorUserId: ctx.localUserId,
