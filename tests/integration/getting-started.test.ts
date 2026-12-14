@@ -1,15 +1,54 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { isValidElement, type ReactElement } from "react";
 import { and, eq } from "drizzle-orm";
 import { createTestDb, type TestDatabase } from "@/db/pglite";
 import { setTestDb, type Database } from "@/db";
 import { auditLog, companyMemberships, dataOnboarding, users } from "@/db/schema";
 import { seedCompany } from "@/lib/test/seed-company";
 import { hideGettingStarted, showGettingStarted } from "@/actions/getting-started";
-import { getGettingStarted, getGettingStartedFlags } from "@/lib/getting-started/queries";
+import {
+  getGettingStarted,
+  getGettingStartedFlags,
+  isGettingStartedOpen,
+} from "@/lib/getting-started/queries";
+import DashboardPage from "@/app/(app)/dashboard/page";
+import { MenuQuestionsCard } from "@/components/menu/menu-questions-card";
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), unstable_cache: <T,>(fn: T) => fn }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
+vi.mock("next/navigation", () => ({
+  notFound: () => {
+    throw new Error("NOT_FOUND");
+  },
+  redirect: (path: string) => {
+    throw new Error(`REDIRECT:${path}`);
+  },
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => "/dashboard",
+}));
+
+/** Every element in a rendered tree whose component is `type`, through async server components. */
+async function findAll(node: unknown, type: unknown, out: ReactElement[] = []): Promise<ReactElement[]> {
+  if (Array.isArray(node)) {
+    for (const child of node) await findAll(child, type, out);
+  } else if (isValidElement(node)) {
+    if (node.type === type) out.push(node);
+    const props = node.props as { children?: unknown };
+    if (typeof node.type === "function" && node.type !== type) {
+      // A client component with hooks can't be called here; its children are enough.
+      try {
+        const rendered = await (node.type as (p: unknown) => unknown)(node.props);
+        await findAll(rendered, type, out);
+        return out;
+      } catch {
+        // Fall through to the children.
+      }
+    }
+    if (node.type !== type) await findAll(props.children, type, out);
+  }
+  return out;
+}
 
 let signedIn = "user_clerk_a";
 vi.mock("@clerk/nextjs/server", () => ({
@@ -106,6 +145,15 @@ describe("Getting started", () => {
     expect(row!.status).toBe("paused");
   });
 
+  it("leaves a finished checklist finished when brought back", async () => {
+    await hideGettingStarted();
+    await db.insert(dataOnboarding).values({ companyId, status: "completed", completedAt: new Date() });
+    expect(await showGettingStarted()).toMatchObject({ ok: true });
+    const [row] = await db.select().from(dataOnboarding).where(eq(dataOnboarding.companyId, companyId));
+    expect(row!.status).toBe("completed");
+    expect(await getGettingStartedFlags(a, companyId)).toEqual({ hidden: false });
+  });
+
   it("can be brought back only by someone who can add records", async () => {
     signedIn = "user_clerk_pending";
     const pending = await addPerson("user_clerk_pending", "pending");
@@ -114,5 +162,44 @@ describe("Getting started", () => {
     const [row] = await db.select().from(dataOnboarding).where(eq(dataOnboarding.companyId, companyId));
     expect(row!.status).toBe("dismissed");
     expect(await getGettingStartedFlags(pending, companyId)).toEqual({ hidden: false });
+  });
+});
+
+describe("the menu item", () => {
+  const open = (userId: string) =>
+    isGettingStartedOpen({ userId, companyId, entityType: "limited_company" });
+
+  it("follows the person's own hide and the company's progress", async () => {
+    expect(await open(a)).toBe(true);
+    await hideGettingStarted();
+    expect(await open(a)).toBe(false);
+    expect(await open(b)).toBe(true);
+    await db.insert(auditLog).values({ companyId, action: "onboarding.first_win_skipped" });
+    await db.insert(dataOnboarding).values({ companyId, status: "dismissed" });
+    expect(await open(b)).toBe(false);
+  });
+});
+
+describe("the menu questions for someone who never answered them", () => {
+  const dashboard = () => DashboardPage({ searchParams: Promise.resolve({}) });
+
+  beforeEach(async () => {
+    signedIn = "user_clerk_invited";
+    await addPerson("user_clerk_invited", "user");
+  });
+
+  it("are on Getting started, not the dashboard, while Getting started is open", async () => {
+    expect(await findAll(await dashboard(), MenuQuestionsCard)).toHaveLength(0);
+  });
+
+  it("come back to the dashboard once Getting started is hidden", async () => {
+    await hideGettingStarted();
+    expect(await findAll(await dashboard(), MenuQuestionsCard)).toHaveLength(1);
+  });
+
+  it("come back to the dashboard once Getting started is finished for the company", async () => {
+    await db.insert(auditLog).values({ companyId, action: "onboarding.first_win_skipped" });
+    await db.insert(dataOnboarding).values({ companyId, status: "dismissed" });
+    expect(await findAll(await dashboard(), MenuQuestionsCard)).toHaveLength(1);
   });
 });

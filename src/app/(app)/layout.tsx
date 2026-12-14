@@ -26,7 +26,7 @@ import { DateFormatProvider } from "@/components/date-format-provider";
 import { SyncUiPrefsCookie } from "@/components/users/sync-ui-prefs-cookie";
 import { HmrcClientDetailsCookie } from "@/components/hmrc/client-details-cookie";
 import { parseUiPrefs } from "@/lib/ui-prefs";
-import { getGettingStarted } from "@/lib/getting-started/queries";
+import { isGettingStartedOpen } from "@/lib/getting-started/queries";
 
 export default async function AppLayout({
   children,
@@ -111,13 +111,11 @@ export default async function AppLayout({
   let gettingStartedOpen = false;
   if (localUserId && hasDatabaseClient() && !user.support && navFilter.permissionCheck("accounts:write")) {
     try {
-      const started = await getGettingStarted({
+      gettingStartedOpen = await isGettingStartedOpen({
         userId: localUserId,
         companyId: user.companyId,
         entityType: user.entityType ?? company.entityType,
-        fmt: parseUiPrefs(uiPrefsRaw).dateFormat,
       });
-      gettingStartedOpen = started.visible;
     } catch (err) {
       console.warn(
         JSON.stringify({

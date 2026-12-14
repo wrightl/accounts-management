@@ -13,6 +13,9 @@ import { getSafeToPay } from "@/lib/safe-to-pay/queries";
 import { formatGBP } from "@/lib/money";
 import { Card, CardTitle, CardValue } from "@/components/ui/card";
 import { MenuSuggestionCard } from "@/components/menu/menu-suggestion-card";
+import { MenuQuestionsCard } from "@/components/menu/menu-questions-card";
+import { bundlesFor } from "@/lib/menu/features";
+import { isGettingStartedOpen } from "@/lib/getting-started/queries";
 import {
   NAV_GROUPS,
   flattenNavItems,
@@ -30,17 +33,31 @@ import { getTodayList, type TodayList } from "@/lib/today/queries";
 import { MonthSummaryCard } from "@/components/month-summary/month-summary-card";
 import { latestMonthSummary } from "@/lib/month-summary/summaries";
 
-type MenuPrompt = { kind: "suggestion"; suggestion: MenuSuggestion; labels: string[] };
+type MenuPrompt =
+  | { kind: "questions" }
+  | { kind: "suggestion"; suggestion: MenuSuggestion; labels: string[] };
 
 /**
- * The first suggestion to add a hidden page, based on the business's data.
- * The menu questions themselves are on Getting started.
+ * The menu questions for someone who never answered them (an invited member)
+ * and can't see them on Getting started: it isn't theirs to see, or it is
+ * hidden or finished. Otherwise the first suggestion to add a hidden page,
+ * based on the business's data.
  */
 async function loadMenuPrompt(
   user: Awaited<ReturnType<typeof requireUser>>,
 ): Promise<MenuPrompt | null> {
   if (!user.companyId || !user.localUserId) return null;
   const state = await getMenuState(user.localUserId, user.companyId);
+  if (state.enabled === null) {
+    const onGettingStarted =
+      allowed(user, "accounts:write") &&
+      (await isGettingStartedOpen({
+        userId: user.localUserId,
+        companyId: user.companyId,
+        entityType: user.entityType,
+      }));
+    if (!onGettingStarted) return { kind: "questions" };
+  }
   const hiddenItems = flattenNavItems(
     hiddenNavGroups(NAV_GROUPS, {
       permissionCheck: (permission) => allowed(user, permission),
@@ -174,7 +191,9 @@ export default async function DashboardOverview({
         </p>
       ) : (
         <>
-          {menuPrompt ? (
+          {menuPrompt?.kind === "questions" ? (
+            <MenuQuestionsCard bundles={bundlesFor(user.entityType)} />
+          ) : menuPrompt ? (
             <MenuSuggestionCard
               suggestion={menuPrompt.suggestion}
               labels={menuPrompt.labels}

@@ -1,9 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { inArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { dataOnboarding } from "@/db/schema";
+import { companyMemberships, dataOnboarding } from "@/db/schema";
 import { requireActionPermission } from "@/lib/auth";
 import { writeAudit } from "@/lib/audit";
 import { ensureLocalUser } from "@/lib/users";
@@ -47,16 +47,27 @@ export async function showGettingStarted(): Promise<ActionResult> {
   if (!authz.ok) return authz;
   const ctx = await personalContext();
   if (!ctx.ok) return ctx;
-  await setGettingStartedHidden(ctx.localUserId, ctx.companyId, false);
-  // Only a put-away checklist reopens: an active or paused one keeps its state.
-  await getDb()
-    .insert(dataOnboarding)
-    .values({ companyId: ctx.companyId, status: "active" })
-    .onConflictDoUpdate({
-      target: dataOnboarding.companyId,
-      set: { status: "active", pausedAt: null, completedAt: null, updatedAt: new Date() },
-      setWhere: inArray(dataOnboarding.status, ["dismissed", "completed"]),
-    });
+  // Both or neither: un-hidden with the checklist still put away would leave nothing to show.
+  await getDb().transaction(async (tx) => {
+    await tx
+      .update(companyMemberships)
+      .set({ gettingStartedHiddenAt: null })
+      .where(
+        and(
+          eq(companyMemberships.userId, ctx.localUserId),
+          eq(companyMemberships.companyId, ctx.companyId),
+        ),
+      );
+    // Only a checklist put away for the company reopens: an active or paused one keeps its state.
+    await tx
+      .insert(dataOnboarding)
+      .values({ companyId: ctx.companyId, status: "active" })
+      .onConflictDoUpdate({
+        target: dataOnboarding.companyId,
+        set: { status: "active", pausedAt: null, completedAt: null, updatedAt: new Date() },
+        setWhere: eq(dataOnboarding.status, "dismissed"),
+      });
+  });
   await writeAudit({
     companyId: ctx.companyId,
     actorUserId: ctx.localUserId,
