@@ -18,7 +18,7 @@ import { createClerkClient } from "@clerk/backend";
 import { and, asc, inArray, isNotNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { postgresConnectionString } from "../src/db/connection-string";
-import { schema, users } from "../src/db/schema";
+import { users } from "../src/db/schema";
 import {
   assertAgentAuthAllowed,
   pickFounder,
@@ -53,7 +53,7 @@ async function loadFounders(connectionString: string): Promise<FounderCandidate[
   });
   await client.connect();
   try {
-    const db = drizzle(client, { schema });
+    const db = drizzle({ client });
     const rows = await db
       .select({
         email: users.email,

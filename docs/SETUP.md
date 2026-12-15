@@ -25,10 +25,15 @@ outside the repo; once done, add the listed secrets to the Cursor agent
    connection when `DATABASE_URL` or `DATABASE_URL_UNPOOLED` is set). Prefer
    `DATABASE_URL_UNPOOLED` for migrations. CI builds without a database skip
    migrate. Do **not** use `npm run db:push` against Neon. Make schema changes
-   with `npm run db:generate`, which writes the SQL and a snapshot in
-   `drizzle/meta`; edit the generated SQL if you need to, but keep its
-   snapshot. A unit test fails when `schema.ts` and the newest snapshot
-   disagree, or when a migration has no snapshot.
+   with `npm run db:generate`, which writes a folder
+   `drizzle/<UTC timestamp>_<name>/` holding `migration.sql` and
+   `snapshot.json`; edit the generated SQL if you need to, but keep its
+   snapshot. `npm run db:check` (a required CI step) fails when `schema.ts` has
+   changes with no migration, or when a branch's migration clashes with one
+   merged to main since. To fix a clash, merge main, delete your branch's own
+   unmerged migration folder and run `npm run db:generate` again. Never use
+   `drizzle-kit generate --fix-conflicts`: it can delete migrations that
+   databases have already run.
 5. After schema migrate, the same install step runs **data migrations**
    (`src/db/data-migrations/`). The first one bootstraps the platform operator
    (`lee+admin@dotanddashconsulting.com` as `platform_admin`, no company) and

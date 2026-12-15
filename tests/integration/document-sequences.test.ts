@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { migrationSql } from "../helpers/migrations";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createTestDb, type TestDatabase } from "@/db/pglite";
@@ -161,10 +161,7 @@ describe("advanceInvoiceSequences", () => {
 
 describe("0070 seed", () => {
   async function runSeed() {
-    const migration = await readFile(
-      "drizzle/0070_document_sequences.sql",
-      "utf8",
-    );
+    const migration = migrationSql("document_sequences");
     const seed = migration.split("--> statement-breakpoint").at(-1)!;
     await ctx.client.exec(seed);
   }

@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { migrationSql } from "../helpers/migrations";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDatabase } from "@/db/pglite";
@@ -329,7 +329,7 @@ describe("late payment claims", () => {
 
 describe("0072 backfill", () => {
   async function runBackfill() {
-    const migration = await readFile("drizzle/0072_invoice_chase.sql", "utf8");
+    const migration = migrationSql("invoice_chase");
     await ctx.client.exec(migration.split("--> statement-breakpoint").at(-1)!);
   }
 

@@ -12,7 +12,6 @@ import { config } from "dotenv";
 import pg from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { postgresConnectionString } from "../src/db/connection-string";
-import { schema } from "../src/db/schema";
 import type { Database } from "../src/db";
 import { formatBackfillPlan, planTaxCodeBackfill } from "../src/lib/tax-code-backfill";
 
@@ -35,7 +34,7 @@ async function main() {
   try {
     // Belt and braces: the plan only selects, but refuse writes at the session level too.
     await client.query("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY");
-    const db = drizzle(client, { schema }) as unknown as Database;
+    const db = drizzle({ client }) as unknown as Database;
     const plans = await planTaxCodeBackfill(db, { companyId: flag("company") });
     console.log(formatBackfillPlan(plans));
   } finally {

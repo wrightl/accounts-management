@@ -1,6 +1,6 @@
 import "server-only";
 import { and, eq } from "drizzle-orm";
-import type { PgTable } from "drizzle-orm/pg-core";
+import type { PgInsertValue, PgTable } from "drizzle-orm/pg-core";
 import type { Tx } from "@/lib/invoices/allocate";
 import {
   accountantQueries,
@@ -79,7 +79,7 @@ function codedJson(lines: unknown, company: Registration): unknown {
 /** Rows per insert: well under Postgres's 65,535 bind parameters for any table here. */
 const CHUNK = 400;
 
-async function insertAll<T extends PgTable>(tx: Tx, table: T, rows: T["$inferInsert"][]) {
+async function insertAll<T extends PgTable>(tx: Tx, table: T, rows: PgInsertValue<T>[]) {
   for (let i = 0; i < rows.length; i += CHUNK) {
     await tx.insert(table).values(rows.slice(i, i + CHUNK));
   }

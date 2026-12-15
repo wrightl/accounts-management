@@ -4,7 +4,7 @@ import { attachDatabasePool } from "@vercel/functions";
 import { appDatabaseUrl, postgresConnectionString } from "./connection-string";
 import { schema } from "./schema";
 
-export type Database = NodePgDatabase<typeof schema>;
+export type Database = NodePgDatabase;
 
 let cached: Database | null = null;
 let cachedPool: Pool | null = null;
@@ -43,7 +43,7 @@ export function getDb(): Database {
   });
   attachDatabasePool(pool);
   cachedPool = pool;
-  cached = drizzle({ client: pool, schema });
+  cached = drizzle({ client: pool });
   return cached;
 }
 

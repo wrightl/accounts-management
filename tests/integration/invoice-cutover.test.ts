@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { migrationSql } from "../helpers/migrations";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDatabase } from "@/db/pglite";
@@ -475,7 +475,7 @@ describe("saving a cutover", () => {
 
 describe("0071 backfill", () => {
   async function runBackfill() {
-    const migration = await readFile("drizzle/0071_invoice_cutover.sql", "utf8");
+    const migration = migrationSql("invoice_cutover");
     for (const statement of migration
       .split("--> statement-breakpoint")
       .slice(-2)) {

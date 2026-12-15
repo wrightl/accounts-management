@@ -4,7 +4,7 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 /**
- * drizzle/0124_app_roles.sql: the app's role reads and writes rows but can't
+ * drizzle/*_app_roles/migration.sql: the app's role reads and writes rows but can't
  * change the schema, and the emergency role can only read. Tables created
  * after the migration are covered by its default privileges.
  */

@@ -291,7 +291,7 @@ export async function listOrderProfitability(
     listRebillableExpenses(companyId),
   ]);
 
-  const byOrder = (rows: Array<{ orderId: string | null; net?: number; cost?: number }>) =>
+  const byOrder = (rows: Array<{ orderId: string | null; net?: number | null; cost?: number | null }>) =>
     new Map(rows.map((r) => [r.orderId!, r.net ?? r.cost ?? 0]));
   const invoicedBy = byOrder(invoiced);
   const creditedBy = byOrder(credited);

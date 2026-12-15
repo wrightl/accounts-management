@@ -138,7 +138,8 @@ they never join a tenant. Later operators are invited from the portal UI.
 | `npm test`            | Vitest unit + integration (PGlite)                                                                                                                       |
 | `npm run test:watch`  | Vitest watch mode                                                                                                                                        |
 | `npm run test:e2e`    | Playwright e2e (own server on port 3100)                                                                                                                 |
-| `npm run db:generate` | Generate a Drizzle migration and snapshot from the schema. Write every migration this way; `npm test` fails if a snapshot is missing                     |
+| `npm run db:generate` | Generate a Drizzle migration folder (SQL and snapshot) from the schema. Write every migration this way                                                   |
+| `npm run db:check`    | Fail when the schema has changes with no migration, or migrations from parallel branches clash. Runs in CI                                             |
 | `npm run db:migrate`  | Apply schema migrations then install-time data migrations over a direct Postgres connection (`pg`)                                                       |
 | `npm run auth:agent`  | Mint a one-time Clerk sign-in URL for a local tenant founder (Cursor agent browser). Development keys only.                                              |
 | `npm run db:push`     | Push the schema straight to a database without a migration. Local throwaway databases only; never Neon production                                        |

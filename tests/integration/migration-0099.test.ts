@@ -1,25 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
+import { migrationStatements, statementsBefore } from "../helpers/migrations";
 import { TEST_TAX_CODE_TRIGGER_SQL } from "@/db/test-tax-code-trigger";
 import { inferStoredTaxCode } from "@/lib/tax-codes";
 
-const BREAKPOINT = "--> statement-breakpoint";
-const journal = JSON.parse(readFileSync(join(process.cwd(), "drizzle/meta/_journal.json"), "utf8")) as {
-  entries: { idx: number; tag: string }[];
-};
-const sqlOf = (tag: string) => readFileSync(join(process.cwd(), "drizzle", `${tag}.sql`), "utf8");
+const MIGRATION = "tax_code_required";
 
 let client: PGlite;
 
 /** A database as production is before this migration: every earlier migration, and none after. */
 beforeEach(async () => {
   client = new PGlite();
-  for (const { idx, tag } of journal.entries) {
-    if (idx >= 99) break;
-    for (const statement of sqlOf(tag).split(BREAKPOINT)) await client.exec(statement);
-  }
+  for (const statement of statementsBefore(MIGRATION)) await client.exec(statement);
 });
 
 afterEach(async () => {
@@ -29,7 +21,7 @@ afterEach(async () => {
 const runMigration = () =>
   // In one transaction, as the migrator runs it.
   client.transaction(async (tx) => {
-    for (const statement of sqlOf("0099_tax_code_required").split(BREAKPOINT)) await tx.exec(statement);
+    for (const statement of migrationStatements(MIGRATION)) await tx.exec(statement);
   });
 
 async function company(name: string, vatRegistered: boolean) {

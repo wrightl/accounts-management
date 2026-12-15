@@ -14,7 +14,8 @@ Production runs on Neon. It has three login roles:
 | `neondb_owner` (owner) | Everything, including schema changes. | Migrations: `DATABASE_URL_UNPOOLED`, set by the Neon integration. | Vercel and the Neon console |
 | `alfa_readonly` | `SELECT` only. | Emergencies only (see below). | Lee's password manager. Never in any `.env` file. |
 
-Grants for `alfa_app` and `alfa_readonly` are in `drizzle/0124_app_roles.sql`.
+Grants for `alfa_app` and `alfa_readonly` are in the `app_roles` migration
+(`drizzle/*_app_roles/migration.sql`).
 It also sets default privileges, so tables added by later migrations are
 covered without another grant. The migration skips a role that doesn't exist,
 so local, PGlite and CI databases migrate without these roles.

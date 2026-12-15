@@ -21,7 +21,7 @@ import pg from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { eq } from "drizzle-orm";
 import { postgresConnectionString } from "../src/db/connection-string";
-import { companies, schema } from "../src/db/schema";
+import { companies } from "../src/db/schema";
 import { setTestDb, type Database } from "../src/db";
 import { createDemoCompany } from "../src/lib/demo/create";
 import { resetDemoCompany } from "../src/lib/demo/reset";
@@ -71,7 +71,7 @@ async function main() {
 
   const client = new pg.Client({ connectionString: postgresConnectionString(url) });
   await client.connect();
-  const db = drizzle(client, { schema }) as unknown as Database;
+  const db = drizzle({ client }) as unknown as Database;
   setTestDb(db);
 
   try {

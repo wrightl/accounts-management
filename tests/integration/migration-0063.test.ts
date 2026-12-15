@@ -1,16 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDatabase } from "@/db/pglite";
 import { expenses } from "@/db/schema";
 import { needsAmountCheck } from "@/lib/expenses/currency";
 import { seedCompany } from "@/lib/test/seed-company";
+import { migrationSql } from "../helpers/migrations";
 
-const migration = readFileSync(
-  join(process.cwd(), "drizzle/0063_expense_original_amount.sql"),
-  "utf8",
-);
+const migration = migrationSql("expense_original_amount");
 
 let ctx: Awaited<ReturnType<typeof createTestDb>>;
 let db: TestDatabase;

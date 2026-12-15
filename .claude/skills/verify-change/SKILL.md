@@ -8,11 +8,14 @@ Run these in order from the repo root and stop at the first failure. Fix the fai
 ```bash
 npm run lint
 npm run typecheck
+npm run db:check
 npm test
 npx next build
 ```
 
 Use `npx next build`, not `npm run build`: the npm script runs database migrations first.
+
+If `npm run db:check` reports a migration conflict after main was merged in, delete only this branch's own migration folder (one main doesn't have) and run `npm run db:generate` again, then re-apply any hand edits to its SQL. Never use `drizzle-kit generate --fix-conflicts`: it can delete migrations already on main.
 
 If the change touches a page or a user flow covered by `tests/e2e`, also run:
 

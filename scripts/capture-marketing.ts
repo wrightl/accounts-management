@@ -37,7 +37,6 @@ import {
     setupClerkTestingToken,
 } from '@clerk/testing/playwright';
 import { postgresConnectionString } from '../src/db/connection-string';
-import { schema } from '../src/db/schema';
 import { seedPromoDemo } from '../src/db/seed-promo-demo';
 import type { Database } from '../src/db';
 
@@ -287,7 +286,7 @@ async function seedForActor(email: string) {
         process.env.PROMO_SEED_ALLOW_REMOTE ?? '1';
 
     return withDb(async (client) => {
-        const db = drizzle(client, { schema });
+        const db = drizzle({ client });
         const result = await seedPromoDemo(db as unknown as Database, {
             force: true,
             actorEmail: email,

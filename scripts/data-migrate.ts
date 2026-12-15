@@ -6,7 +6,6 @@ import { config } from "dotenv";
 import pg from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { postgresConnectionString } from "../src/db/connection-string";
-import { schema } from "../src/db/schema";
 import { runDataMigrations, DataMigrationError } from "../src/db/data-migrate";
 import type { Database } from "../src/db";
 
@@ -27,7 +26,7 @@ async function main() {
 
   try {
     await client.connect();
-    const db = drizzle(client, { schema });
+    const db = drizzle({ client });
     const result = await runDataMigrations({
       db: db as unknown as Database,
       query: (sql, params) => client.query(sql, params as unknown[]),

@@ -2,7 +2,6 @@ import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
-import { schema } from "./schema";
 import { TEST_TAX_CODE_TRIGGER_SQL } from "./test-tax-code-trigger";
 
 /** Env var naming a file written by {@link createMigratedSnapshot} (see tests/global-setup.ts). */
@@ -131,7 +130,7 @@ export async function createTestDb({ fresh = false }: { fresh?: boolean } = {}) 
   if (fresh || cached?.inUse) {
     // Not shared: the test's own `client.close()` really closes it.
     const client = await restoreSnapshot();
-    return { db: drizzle({ client, schema }), client };
+    return { db: drizzle({ client }), client };
   }
 
   if (!cached) {
@@ -147,7 +146,7 @@ export async function createTestDb({ fresh = false }: { fresh?: boolean } = {}) 
   const client = releasingClient(shared.client, () => {
     shared.inUse = false;
   });
-  return { db: drizzle({ client: shared.client, schema }), client };
+  return { db: drizzle({ client: shared.client }), client };
 }
 
 /** Global the vitest setup file calls after each test file (see tests/setup.ts). */

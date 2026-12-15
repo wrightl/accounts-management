@@ -20,6 +20,6 @@ export default defineConfig({
   out: "./drizzle",
   dialect: "postgresql",
   dbCredentials: { url },
-  strict: true,
+  // v1 always asks before data-loss statements in push; `strict` is gone.
   verbose: true,
 });
