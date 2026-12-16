@@ -20,10 +20,19 @@ const CORS = {
  */
 export function GET(request: NextRequest) {
   const origin = publicOrigin(request.headers, request.nextUrl.origin);
+  const endpoint = `${origin}${MCP_PATH}`;
   return NextResponse.json(
     {
       $schema: "https://static.modelcontextprotocol.io/schemas/mcp-server-card/v1.json",
-      version: "1.0",
+      // Top-level name, version and endpoint for readers of the flat card
+      // shape (and the MCP registry's server.json); serverInfo and transport
+      // below say the same for readers of the Server Card draft.
+      name: MCP_SERVER_INFO.name,
+      title: MCP_SERVER_INFO.title,
+      version: MCP_SERVER_INFO.version,
+      endpoint,
+      url: endpoint,
+      remotes: [{ type: "streamable-http", url: endpoint }],
       protocolVersion: LATEST_PROTOCOL_VERSION,
       serverInfo: { ...MCP_SERVER_INFO },
       description:
@@ -31,7 +40,7 @@ export function GET(request: NextRequest) {
       iconUrl: `${origin}/icon.png`,
       documentationUrl: `${origin}/llms-full.txt`,
       provider: { name: MAKER_LEGAL, url: origin, email: SUPPORT_EMAIL },
-      transport: { type: "streamable-http", endpoint: `${origin}${MCP_PATH}` },
+      transport: { type: "streamable-http", endpoint },
       capabilities: {
         tools: { listChanged: false },
         prompts: { listChanged: false },
