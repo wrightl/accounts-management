@@ -23,8 +23,9 @@ import {
   COMPETITORS,
   COMPETITORS_CHECKED,
   SUPPORT_LABEL,
+  type Competitor,
 } from "@/lib/marketing/competitors";
-import { USE_CASES } from "@/lib/marketing/use-cases";
+import { USE_CASES, type UseCase } from "@/lib/marketing/use-cases";
 
 /** Formatted prices, e.g. "£19". Null when Stripe isn't reachable. */
 export type PriceLabels = {
@@ -48,12 +49,17 @@ const GUIDES: readonly Link[] = [
   { title: "Sole trader guide", path: "/guides/sole-traders", note: "Self Assessment, Income Tax, National Insurance, record keeping" },
 ];
 
+const COMPANY: readonly Link[] = [
+  { title: "About", path: "/about", note: "Who makes Alfa, who it is for, company details" },
+  { title: "Contact", path: "/contact", note: "Support email, postal address and company number" },
+];
+
 const LEGAL: readonly Link[] = [
   { title: "Privacy notice", path: "/privacy", note: "Data collected, sub-processors, AI use, retention, UK GDPR rights" },
   { title: "Terms of service", path: "/terms", note: "Subscription terms and the UK GDPR Article 28 data processing agreement" },
 ];
 
-function url(path: string): string {
+export function url(path: string): string {
   return path === "/" ? SITE_URL : `${SITE_URL}${path}`;
 }
 
@@ -61,7 +67,7 @@ function linkList(links: readonly Link[]): string {
   return links.map((l) => `- [${l.title}](${url(l.path)}): ${l.note}`).join("\n");
 }
 
-function bullets(items: readonly string[]): string {
+export function bullets(items: readonly string[]): string {
   return items.map((i) => `- ${i}`).join("\n");
 }
 
@@ -115,29 +121,29 @@ ${USE_CASES.map((u) => `- [${u.title}](${url(`/use-cases/${u.slug}`)}): ${u.meta
 
 ${linkList(GUIDES)}
 
+## Company
+
+${linkList(COMPANY)}
+
 ## Optional
 
 ${linkList(LEGAL)}
 `;
 }
 
-export function buildLlmsFullTxt(prices: PriceLabels): string {
-  const features = FEATURE_GROUPS.map(
-    (g) => `### ${g.name}\n\n${bullets(g.items)}`,
-  ).join("\n\n");
+function heading(level: number, text: string): string {
+  return `${"#".repeat(level)} ${text}`;
+}
 
-  const plans = PLANS.map(
-    (p) => `### ${p.name} (${p.users})\n\n${p.summary}\n\n${bullets(p.includes)}`,
-  ).join("\n\n");
-
-  const comparisons = COMPETITORS.map((c) => {
-    const diffs = CAPABILITIES.filter((cap) => ALFA_SUPPORT[cap.id] !== c.support[cap.id])
-      .map(
-        (cap) =>
-          `- ${cap.label}: Alfa ${SUPPORT_LABEL[ALFA_SUPPORT[cap.id]].toLowerCase()}, ${c.name} ${SUPPORT_LABEL[c.support[cap.id]].toLowerCase()}`,
-      )
-      .join("\n");
-    return `### Alfa vs ${c.name}
+/** One comparison, its title at the given heading level. */
+export function comparisonMarkdown(c: Competitor, level: number): string {
+  const diffs = CAPABILITIES.filter((cap) => ALFA_SUPPORT[cap.id] !== c.support[cap.id])
+    .map(
+      (cap) =>
+        `- ${cap.label}: Alfa ${SUPPORT_LABEL[ALFA_SUPPORT[cap.id]].toLowerCase()}, ${c.name} ${SUPPORT_LABEL[c.support[cap.id]].toLowerCase()}`,
+    )
+    .join("\n");
+  return `${heading(level, `Alfa vs ${c.name}`)}
 
 ${c.summary}
 
@@ -153,33 +159,47 @@ Where they differ:
 ${diffs}
 
 More: ${url(`/compare/${c.slug}`)}`;
-  }).join("\n\n");
+}
 
-  const faqs = AGENT_FAQS.map((f) => `### ${f.q}\n\n${f.a}`).join("\n\n");
-
-  const useCases = USE_CASES.map((u) => {
-    const sections = u.sections
-      .map((s) =>
-        [`#### ${s.heading}`, ...(s.paragraphs ?? []), ...(s.bullets ? [bullets(s.bullets)] : [])].join("\n\n"),
-      )
-      .join("\n\n");
-    const qa = u.faqs.map((f) => `Q: ${f.q}\nA: ${f.a}`).join("\n\n");
-    return `### ${u.title}
+/** One use case, its title at the given heading level. */
+export function useCaseMarkdown(u: UseCase, level: number): string {
+  const sections = u.sections
+    .map((s) =>
+      [heading(level + 1, s.heading), ...(s.paragraphs ?? []), ...(s.bullets ? [bullets(s.bullets)] : [])].join("\n\n"),
+    )
+    .join("\n\n");
+  const qa = u.faqs.map((f) => `Q: ${f.q}\nA: ${f.a}`).join("\n\n");
+  return `${heading(level, u.title)}
 
 ${u.answer}
 
 ${sections}
 
-#### Limits
+${heading(level + 1, "Limits")}
 
 ${bullets(u.limits)}
 
-#### Questions
+${heading(level + 1, "Questions")}
 
 ${qa}
 
 More: ${url(`/use-cases/${u.slug}`)}`;
-  }).join("\n\n");
+}
+
+export function buildLlmsFullTxt(prices: PriceLabels): string {
+  const features = FEATURE_GROUPS.map(
+    (g) => `### ${g.name}\n\n${bullets(g.items)}`,
+  ).join("\n\n");
+
+  const plans = PLANS.map(
+    (p) => `### ${p.name} (${p.users})\n\n${p.summary}\n\n${bullets(p.includes)}`,
+  ).join("\n\n");
+
+  const comparisons = COMPETITORS.map((c) => comparisonMarkdown(c, 3)).join("\n\n");
+
+  const faqs = AGENT_FAQS.map((f) => `### ${f.q}\n\n${f.a}`).join("\n\n");
+
+  const useCases = USE_CASES.map((u) => useCaseMarkdown(u, 3)).join("\n\n");
 
   return `# ${PRODUCT_LOCKUP}: full details
 
@@ -188,6 +208,7 @@ More: ${url(`/use-cases/${u.slug}`)}`;
 Website: ${SITE_URL}
 Made by: ${MAKER_LEGAL}, United Kingdom
 Support: ${SUPPORT_EMAIL}
+Contact: ${url("/contact")}
 Facts checked: ${FACTS_UPDATED}
 Short index: ${url("/llms.txt")}
 

@@ -1,12 +1,18 @@
 import Link from "next/link";
 import { Logo } from "@/components/brand/logo";
 import { PricingAwareSignUpLink } from "@/components/marketing/pricing-aware-sign-up-link";
+import { PublicAgentTools } from "@/components/marketing/public-agent-tools";
 import {
   LEGAL_COMPANY_NUMBER,
   LEGAL_ENTITY,
   LEGAL_JURISDICTION,
   LEGAL_REGISTERED_OFFICE,
+  MAKER_WEBSITE,
 } from "@/lib/legal";
+import { SUPPORT_EMAIL } from "@/lib/marketing/facts";
+import { COMPETITORS } from "@/lib/marketing/competitors";
+
+const AGENT_COMPETITORS = COMPETITORS.map(({ slug, name }) => ({ slug, name }));
 
 export function PublicFooter() {
   const year = new Date().getFullYear();
@@ -90,8 +96,23 @@ export function PublicFooter() {
             <p className="font-medium text-white">Company</p>
             <ul className="mt-3 space-y-2 text-white/60">
               <li>
+                <Link href="/about" className="hover:text-white">
+                  About
+                </Link>
+              </li>
+              <li>
+                <Link href="/contact" className="hover:text-white">
+                  Contact
+                </Link>
+              </li>
+              <li>
+                <a href={`mailto:${SUPPORT_EMAIL}`} className="break-all hover:text-white">
+                  {SUPPORT_EMAIL}
+                </a>
+              </li>
+              <li>
                 <a
-                  href="https://www.dotanddashconsulting.com"
+                  href={MAKER_WEBSITE}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="hover:text-white"
@@ -120,6 +141,9 @@ export function PublicFooter() {
           Registered office: {LEGAL_REGISTERED_OFFICE}.
         </p>
       </div>
+      {/* Offers in-browser AI agents the public facts as tools (WebMCP). Lives
+          here because every public page has this footer. */}
+      <PublicAgentTools competitors={AGENT_COMPETITORS} />
     </footer>
   );
 }

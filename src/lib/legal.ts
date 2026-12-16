@@ -2,8 +2,24 @@
 export const LEGAL_ENTITY = "Dot and Dash Consulting Ltd";
 export const LEGAL_COMPANY_NUMBER = "15552561";
 export const LEGAL_JURISDICTION = "England and Wales";
-export const LEGAL_REGISTERED_OFFICE =
-  "Apartment 8, Whiteley Wood House, 50 Woofindin Avenue, Sheffield, England, S11 7FG";
+/** The registered office in parts, for structured data. */
+export const LEGAL_ADDRESS = {
+  streetAddress: "Apartment 8, Whiteley Wood House, 50 Woofindin Avenue",
+  addressLocality: "Sheffield",
+  addressRegion: "England",
+  postalCode: "S11 7FG",
+  addressCountry: "GB",
+} as const;
+export const LEGAL_REGISTERED_OFFICE = [
+  LEGAL_ADDRESS.streetAddress,
+  LEGAL_ADDRESS.addressLocality,
+  LEGAL_ADDRESS.addressRegion,
+  LEGAL_ADDRESS.postalCode,
+].join(", ");
+/** The company's page on the Companies House register. */
+export const LEGAL_COMPANIES_HOUSE_URL = `https://find-and-update.company-information.service.gov.uk/company/${LEGAL_COMPANY_NUMBER}`;
+/** The maker's own website. */
+export const MAKER_WEBSITE = "https://www.dotanddashconsulting.com";
 export const LEGAL_CONTACT_EMAIL = "support@dotanddashconsulting.com";
 export const LEGAL_LAST_UPDATED = "4 December 2026";
 /**

@@ -1,4 +1,5 @@
 import "server-only";
+import { MCP_SERVER_INFO } from "@/lib/assistant/mcp/server-info";
 import { McpServer, type CallToolResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { recordScopeFor } from "@/lib/accountant/record-scope";
@@ -60,7 +61,7 @@ export function createAssistantServer(context: AssistantServerContext): McpServe
   const { person, allowDrafts } = context;
   const readable = readableCompanies(person);
   const server = new McpServer(
-    { name: "alfa", title: "Alfa", version: "1.0.0" },
+    { ...MCP_SERVER_INFO },
     {
       instructions: readable.length
         ? INSTRUCTIONS

@@ -1,10 +1,17 @@
-import { MetadataRoute } from "next";
+/**
+ * The rules behind /robots.txt (src/app/robots.txt/route.ts). Next's
+ * MetadataRoute.Robots can't carry a Content-Signal line, so the route writes
+ * the file itself from these.
+ */
+import type { MetadataRoute } from "next";
 import { SITE_URL } from "@/lib/marketing/facts";
 
 /** Public marketing pages: the only places any crawler may go. */
 export const PUBLIC_PATHS = [
   "/",
   "/pricing",
+  "/about",
+  "/contact",
   "/compare",
   "/compare/*",
   "/use-cases",
@@ -83,7 +90,15 @@ export const AI_AGENTS = [
   "cohere-ai",
 ];
 
-export default function robots(): MetadataRoute.Robots {
+/**
+ * How crawlers may use what they fetch (https://contentsignals.org): show it in
+ * search, use it to answer people, and learn from it, so models know Alfa
+ * exists. Written into every User-agent group, because a crawler reads only
+ * the group that names it most specifically.
+ */
+export const CONTENT_SIGNAL = "search=yes, ai-input=yes, ai-train=yes";
+
+export function robots(): MetadataRoute.Robots {
   // Preview (alfa.preview…) and other non-production deployments stay out of search.
   if (process.env.VERCEL_ENV && process.env.VERCEL_ENV !== "production") {
     return { rules: [{ userAgent: "*", disallow: "/" }] };
@@ -96,4 +111,23 @@ export default function robots(): MetadataRoute.Robots {
     ],
     sitemap: `${SITE_URL}/sitemap.xml`,
   };
+}
+
+/** robots.txt as text, with the Content-Signal line in each group that lets crawlers in. */
+export function renderRobotsTxt(): string {
+  const { rules, sitemap } = robots();
+  const groups = [rules].flat().map((group) => {
+    const agents = [group.userAgent ?? "*"].flat();
+    const allow = [group.allow ?? []].flat();
+    const disallow = [group.disallow ?? []].flat();
+    const lines = [
+      ...agents.map((a) => `User-agent: ${a}`),
+      ...(allow.length ? [`Content-Signal: ${CONTENT_SIGNAL}`] : []),
+      ...allow.map((p) => `Allow: ${p}`),
+      ...disallow.map((p) => `Disallow: ${p}`),
+    ];
+    return lines.join("\n");
+  });
+  const sitemaps = [sitemap ?? []].flat().map((s) => `Sitemap: ${s}`);
+  return `${[...groups, ...(sitemaps.length ? [sitemaps.join("\n")] : [])].join("\n\n")}\n`;
 }

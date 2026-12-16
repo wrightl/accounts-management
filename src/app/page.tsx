@@ -24,6 +24,7 @@ import {
   generateSoftwareApplicationSchema,
   generateFaqSchema,
 } from "@/lib/structured-data";
+import { HOME_FAQS } from "@/lib/marketing/home";
 
 export const metadata: Metadata = {
   title: "UK Accounting Software for Limited Companies & Sole Traders",
@@ -76,40 +77,6 @@ export const metadata: Metadata = {
   },
 };
 
-const FAQ_DATA = [
-  {
-    q: "Is this full accounting software?",
-    a: "It replaces the spreadsheets and folders you use day to day: quotes, invoices, credit notes, expenses, bank CSV matching and reports. It also forecasts cash, shows project margins, keeps track of your filing deadlines and, for limited companies, tracks director's loans and what's safe to pay yourself. Your accountant still files returns and handles Companies House.",
-  },
-  {
-    q: "Do you support VAT or Making Tax Digital?",
-    a: "If you are VAT-registered you can set rates and export a period VAT CSV for your accountant. We do not submit to HMRC or claim Making Tax Digital filing.",
-  },
-  {
-    q: "Is there a live bank feed?",
-    a: "Live feeds from UK banks are in beta for a small group of companies, starting with Starling and Monzo, and will come to Premium as they roll out. Everyone else exports a CSV from their bank, imports it, and matches payments to invoices.",
-  },
-  {
-    q: "Can my accountant use it?",
-    a: "Yes. Invite them read-only. They can export an accountant pack with CSVs, invoice PDFs, receipts, and bank data.",
-  },
-  {
-    q: "Limited company or sole trader?",
-    a: "Both. Day-to-day books are the same, and both get their filing deadlines worked out with reminders — Self Assessment for sole traders; accounts, confirmation statement and corporation tax for limited companies. Limited companies also get shareholders, dividends with board minutes and vouchers, director's loans, a corporation tax estimate and a reserves check. See our UK Financial Guides for obligations by structure.",
-  },
-  {
-    q: "How does Alfa use AI?",
-    a: "The AI bookkeeper suggests categories for bank payments, pairs receipts with card payments, and answers questions about your figures, up to 40 a day per company. AI also reads receipts and old invoice PDFs so you don't have to type them in. Nothing changes in your books until someone checks and accepts it. You can also connect your own assistant, such as Claude or ChatGPT, to ask about your books. It can make drafts for you to check, but never sends, pays or approves anything, and an admin decides whether it's on.",
-  },
-  {
-    q: "What currency do you support?",
-    a: "Your books are kept in pounds. You can send quotes and invoices in US dollars, euros and other major currencies, and expenses paid in them are converted to sterling at the Bank of England rate for that day.",
-  },
-  {
-    q: "Is this built for neurodiverse users?",
-    a: "We design for neurodiverse founders and small startups: plain language, quieter screens, and Profile controls for motion, text size, contrast, font, and success messages. Alfa works with VoiceOver, TalkBack, magnification, and dictation on your device. We have not been independently certified for accessibility.",
-  },
-];
 
 export default async function Home() {
   const { userId } = await auth();
@@ -119,7 +86,7 @@ export default async function Home() {
     <>
       <StructuredData data={generateOrganizationSchema()} />
       <StructuredData data={generateSoftwareApplicationSchema()} />
-      <StructuredData data={generateFaqSchema(FAQ_DATA)} />
+      <StructuredData data={generateFaqSchema([...HOME_FAQS])} />
       <PublicHeader />
       <main
         id="main-content"

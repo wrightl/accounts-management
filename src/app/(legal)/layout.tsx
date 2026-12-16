@@ -1,6 +1,7 @@
 import { PublicHeader } from "@/components/marketing/public-header";
 import { PublicFooter } from "@/components/marketing/public-footer";
 
+/** About, Contact, Privacy and Terms: the public pages about the company. */
 export default function LegalLayout({
   children,
 }: {

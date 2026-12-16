@@ -10,6 +10,7 @@ import { FACTS_UPDATED, SITE_URL } from "@/lib/marketing/facts";
  */
 const GUIDES_UPDATED = "2026-11-29";
 const LEGAL_UPDATED = "2026-11-07";
+const COMPANY_UPDATED = "2026-12-16";
 
 export default function sitemap(): MetadataRoute.Sitemap {
   const page = (
@@ -34,6 +35,8 @@ export default function sitemap(): MetadataRoute.Sitemap {
     page("/guides", GUIDES_UPDATED, "monthly", 0.8),
     page("/guides/limited-companies", GUIDES_UPDATED, "monthly", 0.8),
     page("/guides/sole-traders", GUIDES_UPDATED, "monthly", 0.8),
+    page("/about", COMPANY_UPDATED, "yearly", 0.5),
+    page("/contact", COMPANY_UPDATED, "yearly", 0.5),
     page("/privacy", LEGAL_UPDATED, "yearly", 0.3),
     page("/terms", LEGAL_UPDATED, "yearly", 0.3),
   ];
