@@ -394,3 +394,10 @@ export const SUPPORT_LABEL: Record<Support, string> = {
   no: "No",
   "n/a": "Not applicable",
 };
+
+/** Title and description of the index page, shared with its Markdown version. */
+export const COMPARE_INDEX = {
+  title: "Compare Alfa with Xero, FreeAgent and other UK accounting software",
+  description:
+    "How Alfa compares with Xero, FreeAgent, Starling Accounting, Crunch, Bonsai, Harvest and spreadsheets for UK consultancies, studios and small agencies, with when each is the better choice.",
+} as const;

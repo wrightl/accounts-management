@@ -3,16 +3,15 @@ import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { CompareTable } from "@/components/marketing/compare-table";
 import { FinalCta } from "@/components/marketing/final-cta";
-import { COMPETITORS, COMPETITORS_CHECKED } from "@/lib/marketing/competitors";
+import { COMPARE_INDEX, COMPETITORS, COMPETITORS_CHECKED } from "@/lib/marketing/competitors";
 import { LIMITATIONS, SITE_URL } from "@/lib/marketing/facts";
 import {
   StructuredData,
   generateBreadcrumbSchema,
 } from "@/lib/structured-data";
 
-const TITLE = "Compare Alfa with Xero, FreeAgent and other UK accounting software";
-const DESCRIPTION =
-  "How Alfa compares with Xero, FreeAgent, Starling Accounting, Crunch, Bonsai, Harvest and spreadsheets for UK consultancies, studios and small agencies, with when each is the better choice.";
+const TITLE = COMPARE_INDEX.title;
+const DESCRIPTION = COMPARE_INDEX.description;
 
 export const metadata: Metadata = {
   title: TITLE,

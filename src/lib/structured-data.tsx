@@ -11,6 +11,12 @@ import {
   SITE_URL,
   SUPPORT_EMAIL,
 } from "./marketing/facts";
+import {
+  LEGAL_ADDRESS,
+  LEGAL_COMPANIES_HOUSE_URL,
+  LEGAL_COMPANY_NUMBER,
+  MAKER_WEBSITE,
+} from "./legal";
 
 export interface StructuredDataProps {
   type: "organization" | "softwareApplication" | "faq" | "breadcrumb" | "pricing";
@@ -28,27 +34,64 @@ function planSummary(id: "essentials" | "premium"): string {
 /**
  * Generate Organization schema
  */
+/**
+ * Generate Organization schema. There is no published telephone number, so
+ * none is given: email is the contact route.
+ */
 export function generateOrganizationSchema() {
   return {
     "@context": "https://schema.org",
     "@type": "Organization",
     "@id": ORG_ID,
     name: MAKER_LEGAL,
+    legalName: MAKER_LEGAL,
     alternateName: MAKER_DISPLAY,
     url: BASE_URL,
     logo: `${BASE_URL}/brand/logo.png`,
     description: "Developer of Alfa, accounting software for UK limited companies and sole traders",
     foundingDate: "2024",
+    email: SUPPORT_EMAIL,
+    identifier: {
+      "@type": "PropertyValue",
+      propertyID: "UK Companies House company number",
+      value: LEGAL_COMPANY_NUMBER,
+    },
     address: {
       "@type": "PostalAddress",
-      addressCountry: "GB",
+      ...LEGAL_ADDRESS,
     },
+    areaServed: { "@type": "Country", name: "United Kingdom" },
     contactPoint: {
       "@type": "ContactPoint",
       contactType: "customer support",
       email: SUPPORT_EMAIL,
+      url: `${BASE_URL}/contact`,
+      areaServed: "GB",
       availableLanguage: ["English"],
     },
+    sameAs: [LEGAL_COMPANIES_HOUSE_URL, MAKER_WEBSITE],
+  };
+}
+
+/**
+ * Generate AboutPage or ContactPage schema for a page about the organization
+ */
+export function generateCompanyPageSchema(
+  type: "AboutPage" | "ContactPage",
+  path: string,
+  name: string,
+  description: string,
+) {
+  return {
+    "@context": "https://schema.org",
+    "@type": type,
+    "@id": `${BASE_URL}${path}#webpage`,
+    url: `${BASE_URL}${path}`,
+    name,
+    description,
+    inLanguage: "en-GB",
+    about: { "@id": ORG_ID },
+    mainEntity: { "@id": ORG_ID },
   };
 }
 

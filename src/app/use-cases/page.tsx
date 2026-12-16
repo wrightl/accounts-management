@@ -2,12 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { SITE_URL } from "@/lib/marketing/facts";
-import { USE_CASES } from "@/lib/marketing/use-cases";
+import { USE_CASES, USE_CASES_INDEX } from "@/lib/marketing/use-cases";
 import { StructuredData, generateBreadcrumbSchema } from "@/lib/structured-data";
 
-const TITLE = "How UK founders use Alfa";
-const DESCRIPTION =
-  "Short answers on running the books of a UK consultancy, studio or agency with Alfa: founder expenses, dividends, director's loans and invoicing overseas clients.";
+const TITLE = USE_CASES_INDEX.title;
+const DESCRIPTION = USE_CASES_INDEX.description;
 
 export const metadata: Metadata = {
   title: TITLE,

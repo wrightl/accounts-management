@@ -172,3 +172,10 @@ export const USE_CASES: readonly UseCase[] = [
 export function findUseCase(slug: string): UseCase | undefined {
   return USE_CASES.find((u) => u.slug === slug);
 }
+
+/** Title and description of the index page, shared with its Markdown version. */
+export const USE_CASES_INDEX = {
+  title: "How UK founders use Alfa",
+  description:
+    "Short answers on running the books of a UK consultancy, studio or agency with Alfa: founder expenses, dividends, director's loans and invoicing overseas clients.",
+} as const;

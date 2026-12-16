@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import robots, { AI_AGENTS, PRIVATE_PATHS } from "@/app/robots";
+import { robots, renderRobotsTxt, AI_AGENTS, PRIVATE_PATHS } from "@/lib/marketing/robots";
 import sitemap from "@/app/sitemap";
 import {
   ALFA_SUPPORT,
@@ -12,6 +12,9 @@ import { LIMITATIONS, PLANS, SITE_URL } from "@/lib/marketing/facts";
 import { buildLlmsFullTxt, buildLlmsTxt } from "@/lib/marketing/llms";
 import { USE_CASES, findUseCase } from "@/lib/marketing/use-cases";
 import { existsSync } from "node:fs";
+import { pageMarkdown } from "@/lib/marketing/markdown";
+import { hasMarkdownVersion, prefersMarkdown } from "@/lib/marketing/markdown-negotiation";
+import { LEGAL_COMPANIES_HOUSE_URL } from "@/lib/legal";
 import {
   generateOrganizationSchema,
   generateSoftwareApplicationSchema,
@@ -98,6 +101,23 @@ describe("robots.txt", () => {
     }
   });
 
+  it("declares content signals in every group that lets crawlers in", () => {
+    const txt = renderRobotsTxt();
+    const groups = txt.split("\n\n").filter((g) => g.startsWith("User-agent:"));
+    expect(groups.length).toBeGreaterThan(1);
+    for (const group of groups) {
+      expect(group).toContain("Content-Signal: search=yes, ai-input=yes, ai-train=yes");
+    }
+    expect(txt).toContain("Disallow: /dashboard");
+    expect(txt).toMatch(/^Sitemap: .+\/sitemap\.xml$/m);
+  });
+
+  it("lets crawlers reach the about and contact pages", () => {
+    for (const group of [robots().rules].flat()) {
+      expect([group.allow ?? []].flat()).toEqual(expect.arrayContaining(["/about", "/contact"]));
+    }
+  });
+
   it("names the main AI search and assistant agents", () => {
     expect(AI_AGENTS).toEqual(
       expect.arrayContaining(["GPTBot", "OAI-SearchBot", "ChatGPT-User", "ClaudeBot", "Claude-User", "PerplexityBot"]),
@@ -122,6 +142,52 @@ describe("structured data", () => {
     const schema = generateSoftwareApplicationSchema();
     expect(schema["@id"]).toBe(`${SITE_URL}/#software`);
     expect(schema.publisher["@id"]).toBe(`${SITE_URL}/#organization`);
+  });
+});
+
+describe("organization schema", () => {
+  it("gives agents the business's address, email, company number and registry links", () => {
+    const org = generateOrganizationSchema();
+    expect(org.email).toMatch(/@/);
+    expect(org.address.postalCode).toBe("S11 7FG");
+    expect(org.address.streetAddress).toBeTruthy();
+    expect(org.identifier.value).toMatch(/^\d{8}$/);
+    expect(org.sameAs).toContain(LEGAL_COMPANIES_HOUSE_URL);
+  });
+});
+
+describe("markdown versions", () => {
+  it("are chosen only when the agent asks for markdown at least as much as html", () => {
+    expect(prefersMarkdown("text/markdown")).toBe(true);
+    expect(prefersMarkdown("text/markdown, text/html;q=0.9")).toBe(true);
+    expect(prefersMarkdown("text/html,application/xhtml+xml,*/*;q=0.8")).toBe(false);
+    expect(prefersMarkdown("text/html, text/markdown;q=0.5")).toBe(false);
+    expect(prefersMarkdown("text/markdown;q=0")).toBe(false);
+    expect(prefersMarkdown(null)).toBe(false);
+  });
+
+  it("exist for every public product page the proxy sends to them", () => {
+    const paths = ["/", "/pricing", "/about", "/contact", "/compare", "/use-cases"];
+    for (const c of COMPETITORS) paths.push(`/compare/${c.slug}`);
+    for (const u of USE_CASES) paths.push(`/use-cases/${u.slug}`);
+    for (const path of paths) {
+      expect(hasMarkdownVersion(path), path).toBe(true);
+      const md = pageMarkdown(path, PRICES);
+      expect(md, path).not.toBeNull();
+      expect(md!.split("\n")[0], path).toMatch(/^# \S/);
+    }
+  });
+
+  it("leave pages without one, and private pages, to html", () => {
+    for (const path of ["/guides", "/privacy", "/dashboard", "/i/abc"]) {
+      expect(hasMarkdownVersion(path), path).toBe(false);
+    }
+    expect(pageMarkdown("/compare/not-a-product", PRICES)).toBeNull();
+  });
+
+  it("give the contact details as a mailto link", () => {
+    expect(pageMarkdown("/contact", PRICES)).toMatch(/\(mailto:[^)]+@[^)]+\)/);
+    expect(pageMarkdown("/pricing", PRICES)).toContain("£19 a month");
   });
 });
 
