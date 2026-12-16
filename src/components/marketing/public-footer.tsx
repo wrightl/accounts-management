@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { Logo } from "@/components/brand/logo";
 import { PricingAwareSignUpLink } from "@/components/marketing/pricing-aware-sign-up-link";
-import { PublicAgentTools } from "@/components/marketing/public-agent-tools";
 import {
   LEGAL_COMPANY_NUMBER,
   LEGAL_ENTITY,
@@ -11,8 +10,9 @@ import {
 } from "@/lib/legal";
 import { SUPPORT_EMAIL } from "@/lib/marketing/facts";
 import { COMPETITORS } from "@/lib/marketing/competitors";
+import { webMcpScript } from "@/lib/marketing/webmcp-script";
 
-const AGENT_COMPETITORS = COMPETITORS.map(({ slug, name }) => ({ slug, name }));
+const WEBMCP_SCRIPT = webMcpScript(COMPETITORS.map(({ slug, name }) => ({ slug, name })));
 
 export function PublicFooter() {
   const year = new Date().getFullYear();
@@ -141,9 +141,14 @@ export function PublicFooter() {
           Registered office: {LEGAL_REGISTERED_OFFICE}.
         </p>
       </div>
-      {/* Offers in-browser AI agents the public facts as tools (WebMCP). Lives
-          here because every public page has this footer. */}
-      <PublicAgentTools competitors={AGENT_COMPETITORS} />
+      {/* WebMCP tools for in-browser AI agents (src/lib/marketing/webmcp-script.ts).
+          Inline so they exist when the page loads; here because every public
+          page has this footer. */}
+      <script
+        id="alfa-webmcp"
+        dangerouslySetInnerHTML={{ __html: WEBMCP_SCRIPT }}
+        suppressHydrationWarning
+      />
     </footer>
   );
 }
