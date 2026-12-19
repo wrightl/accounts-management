@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, count, desc, eq, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db";
 import { clients, creditNoteLineItems, creditNotes, invoices } from "@/db/schema";
 import { rowOfCompany } from "@/lib/tenant-scope";
@@ -54,17 +54,26 @@ export async function listCreditNotePage(
   );
   const invoiceJoin = and(eq(creditNotes.invoiceId, invoices.id), eq(invoices.companyId, companyId));
   const clientJoin = and(eq(creditNotes.clientId, clients.id), eq(clients.companyId, companyId));
+  let totalPence = 0;
+  let voidCount = 0;
   const page = await fetchPage(
     options,
-    async () =>
-      (
-        await db
-          .select({ n: count() })
-          .from(creditNotes)
-          .innerJoin(invoices, invoiceJoin)
-          .innerJoin(clients, clientJoin)
-          .where(where)
-      )[0]?.n ?? 0,
+    async () => {
+      const [row] = await db
+        .select({
+          n: count(),
+          // Void credit notes are listed but credit nothing, so the total leaves them out.
+          total: sql<number>`coalesce(sum(${creditNotes.grossPence}) filter (where ${creditNotes.status} <> 'void'), 0)`.mapWith(Number),
+          void: sql<number>`count(*) filter (where ${creditNotes.status} = 'void')`.mapWith(Number),
+        })
+        .from(creditNotes)
+        .innerJoin(invoices, invoiceJoin)
+        .innerJoin(clients, clientJoin)
+        .where(where);
+      totalPence = row?.total ?? 0;
+      voidCount = row?.void ?? 0;
+      return row?.n ?? 0;
+    },
     ({ limit, offset }) =>
       db
         .select({
@@ -95,6 +104,11 @@ export async function listCreditNotePage(
       status: r.status as CreditNoteStatus,
       grossFormatted: formatDocumentAmount(r.grossMinor, r.grossPence, r.currency),
     })),
+    /** Sterling gross of every credit note listed, across all pages, voids left out. */
+    totalPence,
+    totalFormatted: formatGBP(totalPence),
+    /** How many listed credit notes are void, and so not in the total. */
+    voidCount,
   };
 }
 

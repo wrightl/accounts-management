@@ -6,6 +6,7 @@ import { ClientImportButton } from "@/components/clients/client-import-panel";
 import { SetupStepBanner } from "@/components/data-onboarding/setup-step-banner";
 import { buttonClasses } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { ListResultsBar } from "@/components/ui/list-layout";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
 import { sortHeaders } from "@/components/ui/sortable-th";
 import { ListPagination } from "@/components/ui/list-pagination";
@@ -51,6 +52,7 @@ export default async function ClientsPage({
       />
 
       <div className="mt-6">
+        <ListResultsBar count={paging.total} noun="client" filtered={false} />
         {rows.length === 0 ? (
           <EmptyState
             title="No clients yet"

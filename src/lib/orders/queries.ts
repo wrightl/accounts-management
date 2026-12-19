@@ -1,6 +1,6 @@
 import "server-only";
 import type { StoredLineTax } from "@/lib/tax-codes";
-import { and, asc, count, desc, eq, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db";
 import { clientDisplayNameSql } from "@/lib/clients/sql";
 import {
@@ -13,7 +13,7 @@ import {
 } from "@/db/schema";
 import { rowOfCompany } from "@/lib/tenant-scope";
 import { type ListPaging, fetchPage } from "@/lib/list-paging";
-import { formatDocumentAmount, formatMoney } from "@/lib/money";
+import { formatDocumentAmount, formatGBP, formatMoney } from "@/lib/money";
 import { sortExpr, sortNumbered, sortRank, sortText } from "@/lib/sql-paging";
 import type { TableSort } from "@/lib/table-sort";
 import {
@@ -59,11 +59,25 @@ export async function listOrderPage(
   const where = eq(orders.companyId, companyId);
   const clientJoin = and(eq(orders.clientId, clients.id), eq(clients.companyId, companyId));
   const quoteJoin = and(eq(orders.quoteId, quotes.id), eq(quotes.companyId, companyId));
+  let totalPence = 0;
+  let cancelledCount = 0;
   const page = await fetchPage(
     options,
-    async () =>
-      (await db.select({ n: count() }).from(orders).innerJoin(clients, clientJoin).where(where))[0]
-        ?.n ?? 0,
+    async () => {
+      const [row] = await db
+        .select({
+          n: count(),
+          // Cancelled orders are listed but won't be billed, so the total leaves them out.
+          total: sql<number>`coalesce(sum(${orders.grossPence}) filter (where ${orders.status} <> 'cancelled'), 0)`.mapWith(Number),
+          cancelled: sql<number>`count(*) filter (where ${orders.status} = 'cancelled')`.mapWith(Number),
+        })
+        .from(orders)
+        .innerJoin(clients, clientJoin)
+        .where(where);
+      totalPence = row?.total ?? 0;
+      cancelledCount = row?.cancelled ?? 0;
+      return row?.n ?? 0;
+    },
     ({ limit, offset }) =>
       db
         .select({
@@ -91,6 +105,11 @@ export async function listOrderPage(
       ...r,
       grossFormatted: formatDocumentAmount(r.grossMinor, r.grossPence, r.currency),
     })),
+    /** Sterling gross of every order listed, across all pages, cancelled ones left out. */
+    totalPence,
+    totalFormatted: formatGBP(totalPence),
+    /** How many listed orders are cancelled, and so not in the total. */
+    cancelledCount,
   };
 }
 

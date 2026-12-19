@@ -8,6 +8,7 @@ import { LabelFilter } from "@/components/labels/label-filter";
 import { PeriodRangeSelect } from "@/components/period/bank-period-range-select";
 import { buttonClasses } from "@/components/ui/button";
 import { Input, Label, Select } from "@/components/ui/form";
+import { filterBarClasses } from "@/components/ui/list-layout";
 import {
   EXPENSE_STATUS_FILTER_OPTIONS,
   expenseListDocumentCookie,
@@ -65,7 +66,7 @@ export function ExpenseFilters({
       }}
       className={cn(
         // Seven columns fit search and every dropdown, Paid by included, on one row.
-        "grid gap-3 rounded-xl border border-border p-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7",
+        filterBarClasses("sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7"),
         pending && "opacity-70",
       )}
     >

@@ -8,6 +8,7 @@ import { LabelFilter } from '@/components/labels/label-filter';
 import { BankPeriodRangeSelect } from '@/components/period/bank-period-range-select';
 import { buttonClasses } from '@/components/ui/button';
 import { Input, Label, Select } from '@/components/ui/form';
+import { filterBarClasses } from '@/components/ui/list-layout';
 import { bankCategorySelectOptions } from '@/lib/bank/categories';
 import {
     bankListHref,
@@ -51,7 +52,7 @@ export function BankFilters({
                 apply({ q: typeof q === 'string' ? q.trim().slice(0, 200) : '' });
             }}
             className={cn(
-                'grid gap-3 rounded-xl border border-border bg-surface p-4 sm:grid-cols-2 lg:grid-cols-6',
+                filterBarClasses('sm:grid-cols-2 lg:grid-cols-6'),
                 pending && 'opacity-70',
             )}
         >

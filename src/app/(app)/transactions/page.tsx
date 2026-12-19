@@ -22,7 +22,11 @@ import {
   BankListPositionRestorer,
   NewExpenseFromBankListLink,
 } from "@/components/bank/bank-list-position";
-import { TransactionsSummaryStrip } from "@/components/bank/transactions-summary";
+import {
+  TransactionsResultsDetail,
+  TransactionsSummaryStrip,
+} from "@/components/bank/transactions-summary";
+import { ListResultsBar } from "@/components/ui/list-layout";
 import { listBankSpendingCategoriesWithUsage } from "@/lib/bank/spending-categories";
 import { listIncomeCategoryNames } from "@/lib/bank/income-category-catalog";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -96,6 +100,7 @@ export default async function TransactionsPage({
   const [
     { rows: listedRows, total, page, pageSize, pageCount },
     summary,
+    standing,
     customCategories,
     incomeCategories,
     bankAccountCount,
@@ -103,6 +108,8 @@ export default async function TransactionsPage({
   ] = await Promise.all([
     listBankTransactions(companyId, { ...listFilters, scope: inPack ? "pack" : "all" }),
     getBankTransactionSummary(companyId, summaryFilters, await getDateFormat()),
+    // Key figures ignore the filters: the bank balance and what's left to match overall.
+    getBankTransactionSummary(companyId, {}, await getDateFormat()),
     listBankSpendingCategoriesWithUsage(companyId),
     listIncomeCategoryNames(companyId),
     countBankAccounts(companyId),
@@ -160,7 +167,7 @@ export default async function TransactionsPage({
         />
       ) : null}
 
-      <TransactionsSummaryStrip summary={summary} />
+      <TransactionsSummaryStrip summary={standing} />
 
       <div className="mt-6">
         <div>
@@ -170,12 +177,21 @@ export default async function TransactionsPage({
             key={JSON.stringify(params)}
             rows={selectable ? selectableRows : []}
           >
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-              <BankViewToggle params={params} />
-              {selectable ? (
-                <BankBulkActions allLabels={labels} incomeCategories={incomeCategories} />
-              ) : null}
-            </div>
+            <ListResultsBar
+              className="mt-6 mb-0"
+              count={total}
+              noun="transaction"
+              filtered={hasActiveBankFilters(params)}
+              detail={<TransactionsResultsDetail summary={summary} />}
+              actions={
+                <>
+                  {selectable ? (
+                    <BankBulkActions allLabels={labels} incomeCategories={incomeCategories} />
+                  ) : null}
+                  <BankViewToggle params={params} />
+                </>
+              }
+            />
 
             <div className="mt-4">
               {rows.length === 0 ? (

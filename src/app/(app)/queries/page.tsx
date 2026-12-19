@@ -1,9 +1,9 @@
 import Link from "next/link";
+import { ListResultsBar, ViewTabs } from "@/components/ui/list-layout";
 import { guardTenantPage } from "@/lib/auth";
 import { QueryStatusBadge } from "@/components/queries/query-status-badge";
 import { RaiseQueryButton } from "@/components/queries/raise-query-button";
 import { DisplayDate } from "@/components/date-format-provider";
-import { buttonClasses } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
 import { listQueryPage } from "@/lib/queries/queries";
@@ -41,27 +41,20 @@ export default async function QueriesPage({
         actions={canRaise ? <RaiseQueryButton /> : null}
       />
 
-      <nav aria-label="Filter by status" className="mt-4 flex flex-wrap gap-2">
-        <Link
-          href="/queries"
-          aria-current={status ? undefined : "page"}
-          className={buttonClasses(status ? "ghost" : "secondary", "text-sm")}
-        >
-          All
-        </Link>
-        {QUERY_STATUSES.map((s) => (
-          <Link
-            key={s}
-            href={`/queries?status=${s}`}
-            aria-current={status === s ? "page" : undefined}
-            className={buttonClasses(status === s ? "secondary" : "ghost", "text-sm")}
-          >
-            {queryStatusLabel(s)}
-          </Link>
-        ))}
-      </nav>
+      <ViewTabs
+        label="Query status"
+        tabs={[
+          { label: "All", href: "/queries", current: !status },
+          ...QUERY_STATUSES.map((s) => ({
+            label: queryStatusLabel(s),
+            href: `/queries?status=${s}`,
+            current: status === s,
+          })),
+        ]}
+      />
 
       <div className="mt-6">
+        <ListResultsBar count={paging.total} noun="query" plural="queries" filtered={Boolean(status)} />
         {rows.length === 0 ? (
           status ? (
             <EmptyState description="No queries with this status." />
