@@ -12,6 +12,8 @@ import {
   users,
 } from "@/db/schema";
 import { confirmMatch, suggestMatches } from "@/lib/bank/queries";
+import { getReimbursableSummary } from "@/lib/expenses/queries";
+import { getReimbursementBalances } from "@/lib/reimbursements/queries";
 import { seedCompany } from "@/lib/test/seed-company";
 
 vi.mock("server-only", () => ({}));
@@ -128,6 +130,35 @@ describe("reimbursement bank reconciliation", () => {
       .where(eq(reconciliationMatches.id, suggestions[0].matchId));
     expect(match.confirmed).toBe(true);
     expect(match.reimbursementId).toBe(run.id);
+  });
+
+  it("stops counting a run's expenses as owed once the run is paid", async () => {
+    const { founder } = await seedReimbursementScenario();
+    // Not on any run yet, so still owed after the run is paid.
+    await db.insert(expenses).values({
+      companyId,
+      description: "Parking",
+      category: "Travel",
+      spentAt: "2026-04-10",
+      amountPence: 1200,
+      status: "reimbursable",
+      paidByUserId: founder.id,
+      createdByUserId: founder.id,
+    });
+
+    // A pending run is not paid yet, so its expenses are still owed.
+    expect(await getReimbursementBalances(companyId)).toMatchObject([
+      { payeeUserId: founder.id, totalPence: 5700 },
+    ]);
+    expect((await getReimbursableSummary(companyId)).totalPence).toBe(5700);
+
+    const suggestions = await suggestMatches(companyId);
+    await confirmMatch(companyId, suggestions[0].matchId);
+
+    expect(await getReimbursementBalances(companyId)).toMatchObject([
+      { payeeUserId: founder.id, totalPence: 1200 },
+    ]);
+    expect(await getReimbursableSummary(companyId)).toMatchObject({ count: 1, totalPence: 1200 });
   });
 
   it("does not suggest reimbursable expenses for outgoing bank transactions", async () => {

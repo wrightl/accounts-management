@@ -1,11 +1,12 @@
 "use client";
 
-import { Pencil } from "lucide-react";
+import { Mail, Pencil } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition, type FormEvent } from "react";
 import { updateMyInboundAlias } from "@/actions/inbound-alias";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
+import { Dialog } from "@/components/ui/dialog";
 import { FieldError, Input, Label } from "@/components/ui/form";
 import {
   INBOUND_ALIAS_MAX,
@@ -13,8 +14,8 @@ import {
   normalizeInboundAlias,
 } from "@/lib/expenses/inbound-alias";
 
-/** The person's address for emailing receipts, with a form to rename it. */
-export function InboundAddress({
+/** A button that opens the person's address for emailing receipts, with a form to rename it. */
+export function InboundAddressButton({
   alias,
   domain,
   legacyAddress,
@@ -25,6 +26,7 @@ export function InboundAddress({
   legacyAddress: string | null;
 }) {
   const router = useRouter();
+  const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(alias);
   const [error, setError] = useState<string | null>(null);
@@ -55,12 +57,15 @@ export function InboundAddress({
     });
   }
 
-  if (editing) {
-    return (
-      <form
-        onSubmit={onSave}
-        className="mt-4 rounded-xl border border-border bg-wash/50 px-4 py-3 text-sm"
-      >
+  function close() {
+    setOpen(false);
+    setEditing(false);
+    setDraft(alias);
+    setError(null);
+  }
+
+  const body = editing ? (
+      <form onSubmit={onSave} className="text-sm">
         <Label htmlFor="inbound-alias">Your address for emailing receipts</Label>
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-1">
@@ -101,11 +106,8 @@ export function InboundAddress({
           as soon as you save. For 90 days only you can switch back to it.
         </p>
       </form>
-    );
-  }
-
-  return (
-    <div className="mt-4 rounded-xl border border-border bg-wash/50 px-4 py-3 text-sm">
+  ) : (
+    <div className="text-sm">
       <div className="flex flex-wrap items-center gap-3">
         <span className="min-w-0 flex-1 text-muted">
           Email receipts to{" "}
@@ -118,7 +120,7 @@ export function InboundAddress({
           Change
         </Button>
       </div>
-      <p className="mt-1 text-xs text-muted">
+      <p className="mt-3 text-xs text-muted">
         Receipts from any other address, such as a supplier&apos;s, are marked for you to check.
         {legacyAddress ? (
           <>
@@ -128,5 +130,17 @@ export function InboundAddress({
         ) : null}
       </p>
     </div>
+  );
+
+  return (
+    <>
+      <Button type="button" variant="secondary" onClick={() => setOpen(true)}>
+        <Mail className="h-4 w-4" />
+        Email receipts
+      </Button>
+      <Dialog open={open} onClose={close} title="Email your receipts">
+        {body}
+      </Dialog>
+    </>
   );
 }

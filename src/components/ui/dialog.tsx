@@ -1,7 +1,7 @@
 "use client";
 
 import { cn } from "@/lib/utils";
-import { useEffect, useRef, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ComponentProps, type ReactNode } from "react";
 
 export function Dialog({
   open,
@@ -17,6 +17,7 @@ export function Dialog({
   className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
 
   useEffect(() => {
     const el = ref.current;
@@ -31,6 +32,7 @@ export function Dialog({
   return (
     <dialog
       ref={ref}
+      aria-labelledby={titleId}
       className={cn(
         "fixed inset-0 z-50 m-auto w-full max-w-lg overflow-visible rounded-2xl border border-border bg-surface p-0 shadow-xl backdrop:bg-navy/40 backdrop:backdrop-blur-sm",
         className,
@@ -42,7 +44,7 @@ export function Dialog({
       onClose={onClose}
     >
       <div className="flex items-center justify-between border-b border-border px-5 py-4">
-        <h2 className="font-display text-lg font-semibold">{title}</h2>
+        <h2 id={titleId} className="font-display text-lg font-semibold">{title}</h2>
         <button
           type="button"
           className="rounded-full px-2 py-1 text-muted hover:bg-wash hover:text-foreground"
