@@ -28,7 +28,7 @@ import { getCompany } from "@/lib/tenant";
 import { ExpenseImportButton } from "@/components/expenses/expense-import-panel";
 import { SetupStepBanner } from "@/components/data-onboarding/setup-step-banner";
 import { ExpenseLiveRefresh } from "@/components/expenses/expense-live-refresh";
-import { InboundAddress } from "@/components/expenses/inbound-address";
+import { InboundAddressButton } from "@/components/expenses/inbound-address";
 import { sortHeaders } from "@/components/ui/sortable-th";
 import { EXPENSE_SORT } from "@/lib/expenses/list-sort";
 import {
@@ -82,7 +82,7 @@ export default async function ExpensesPage({
   const dateRange = resolveExpenseListDateRange(params, settings.financialYearEndMonth);
   const filtered = hasActiveExpenseFilters(params);
 
-  const [{ rows: listed, ...paging }, founders, reimbSummary, company, emailFingerprint] = await Promise.all([
+  const [{ rows: listed, amountFormatted: listedTotal, ...paging }, founders, reimbSummary, company, emailFingerprint] = await Promise.all([
     listExpensePage(companyId, {
       q: params.q,
       from: dateRange.from,
@@ -139,45 +139,34 @@ export default async function ExpensesPage({
       <PageHeader
         title="Expenses"
         actions={
-          canWrite ? (
+          inboundAlias || canWrite ? (
             <>
-              <ManageLabelsButton labels={labels} />
-              <ExpenseImportButton canWrite={canWrite} defaultOpen={sp.import === "1"} />
-              <Link href="/expenses/new" className={buttonClasses("primary")}>
-                <Plus className="h-4 w-4" />
-                Create expense
-              </Link>
+              {/* Every founder gets an address, whether or not they can edit the books. */}
+              {inboundAlias ? (
+                <InboundAddressButton
+                  alias={inboundAlias}
+                  domain={inboundMailboxConfig().domain}
+                  legacyAddress={legacyInboundAddress}
+                />
+              ) : null}
+              {canWrite ? (
+                <>
+                  <ManageLabelsButton labels={labels} />
+                  <ExpenseImportButton canWrite={canWrite} defaultOpen={sp.import === "1"} />
+                  <Link href="/expenses/new" className={buttonClasses("primary")}>
+                    <Plus className="h-4 w-4" />
+                    Create expense
+                  </Link>
+                </>
+              ) : null}
             </>
           ) : null
         }
       />
 
-      {inboundAlias ? (
-        <InboundAddress
-          alias={inboundAlias}
-          domain={inboundMailboxConfig().domain}
-          legacyAddress={legacyInboundAddress}
-        />
-      ) : null}
-
-      {scope === "all" && reimbSummary.count > 0 && (
-        <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-wash/50 px-4 py-3 text-sm">
-          <span>
-            <span className="font-medium text-foreground">{reimbSummary.count}</span>{" "}
-            reimbursable expenses totalling{" "}
-            <span className="font-medium text-foreground">{reimbSummary.totalFormatted}</span>
-          </span>
-          <Link
-            href="/reimbursements"
-            className="font-medium text-foreground underline-offset-2 hover:underline"
-          >
-            Create reimbursement run
-          </Link>
-        </div>
-      )}
-
       {scope === "all" ? (
-      <nav aria-label="Whose expenses" className="mt-4 flex flex-wrap gap-2">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+      <nav aria-label="Whose expenses" className="flex flex-wrap gap-2">
         <Link
           href={expenseListHref(params, { mine: false })}
           aria-current={myReimbursable ? undefined : "page"}
@@ -198,6 +187,22 @@ export default async function ExpensesPage({
           </Link>
         )}
       </nav>
+      {reimbSummary.count > 0 ? (
+        <div className="ml-auto flex flex-wrap items-center gap-3 rounded-xl border border-border bg-wash/50 px-4 py-2 text-sm">
+          <span>
+            <span className="font-medium text-foreground">{reimbSummary.count}</span>{" "}
+            reimbursable expenses totalling{" "}
+            <span className="font-medium text-foreground">{reimbSummary.totalFormatted}</span>
+          </span>
+          <Link
+            href="/reimbursements"
+            className="font-medium text-foreground underline-offset-2 hover:underline"
+          >
+            Create reimbursement run
+          </Link>
+        </div>
+      ) : null}
+      </div>
       ) : null}
 
       <div className="mt-4">
@@ -224,11 +229,13 @@ export default async function ExpensesPage({
           )
         ) : (
           <>
-          {filtered ? (
-            <p className="mb-2 text-sm text-muted" aria-live="polite">
-              {rows.length} {rows.length === 1 ? "expense" : "expenses"} match these filters.
-            </p>
-          ) : null}
+          {/* Count and total cover every matching expense, not just this page. */}
+          <p className="mb-2 text-sm text-muted" aria-live="polite">
+            <span className="font-medium text-foreground">{paging.total}</span>{" "}
+            {paging.total === 1 ? "expense" : "expenses"}
+            {filtered || myReimbursable ? " match these filters" : ""}, totalling{" "}
+            <span className="font-medium text-foreground">{listedTotal}</span>
+          </p>
           <Table>
             <THead>
               <TR>

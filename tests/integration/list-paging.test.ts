@@ -19,6 +19,7 @@ import { listClientPage } from "@/lib/clients/queries";
 import { listCreditNotePage } from "@/lib/credit-notes/queries";
 import { listExpensePage } from "@/lib/expenses/queries";
 import { LIST_PAGE_SIZE } from "@/lib/list-paging";
+import { formatGBP } from "@/lib/money";
 import { listOrderPage } from "@/lib/orders/queries";
 import { listQuotePage } from "@/lib/quotes/queries";
 import { listReimbursementPage } from "@/lib/reimbursements/queries";
@@ -178,6 +179,39 @@ describe("record lists page in the database", () => {
     const taxis = await listExpensePage(companyId, { q: "taxi", page: 1, pageSize: 25 });
     expect(taxis.total).toBe(range(ROWS).filter((i) => i % 2).length);
     await expectPagesCover((page) => listExpensePage(companyId, { page, pageSize: 25 }), ROWS);
+  });
+
+  it("totals the filtered expenses across pages, not just the page shown", async () => {
+    await db.insert(expenses).values(
+      range(ROWS).map((i) => ({
+        companyId,
+        description: i % 2 ? "Taxi" : "Lunch",
+        spentAt: "2026-04-01",
+        amountPence: i % 2 ? 250 : 100,
+        status: "recorded" as const,
+      })),
+    );
+    // Another company's taxi stays out of this company's total.
+    await db.insert(expenses).values({
+      companyId: otherCompanyId,
+      description: "Taxi",
+      spentAt: "2026-04-01",
+      amountPence: 99_999,
+      status: "recorded",
+    });
+    const taxiCount = range(ROWS).filter((i) => i % 2).length;
+    const lunchCount = ROWS - taxiCount;
+
+    const taxis = await listExpensePage(companyId, { q: "taxi", page: 1, pageSize: 5 });
+    expect(taxis.rows).toHaveLength(5);
+    expect(taxis.amountPence).toBe(taxiCount * 250);
+    expect(taxis.amountFormatted).toBe(formatGBP(taxiCount * 250));
+
+    const everything = await listExpensePage(companyId, { page: 2, pageSize: 5 });
+    expect(everything.amountPence).toBe(taxiCount * 250 + lunchCount * 100);
+
+    const none = await listExpensePage(companyId, { q: "nothing like this", page: 1, pageSize: 5 });
+    expect(none.amountPence).toBe(0);
   });
 
   it("totals dividends for the whole period, not just the page", async () => {

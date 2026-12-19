@@ -64,7 +64,8 @@ export function ExpenseFilters({
         apply({ q: typeof q === "string" ? q.trim().slice(0, 200) : "" });
       }}
       className={cn(
-        "grid gap-3 rounded-xl border border-border p-4 sm:grid-cols-2 lg:grid-cols-6",
+        // Seven columns fit search and every dropdown, Paid by included, on one row.
+        "grid gap-3 rounded-xl border border-border p-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7",
         pending && "opacity-70",
       )}
     >
@@ -157,7 +158,7 @@ export function ExpenseFilters({
           />
         </div>
       ) : null}
-      <div className="flex flex-wrap items-end gap-3 sm:col-span-2 lg:col-span-6">
+      <div className="col-span-full flex flex-wrap items-end gap-3">
         <button type="submit" className={buttonClasses("secondary")}>
           <Search className="h-4 w-4" />
           Search

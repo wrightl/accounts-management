@@ -228,24 +228,35 @@ export async function listExpenses(
   });
 }
 
-/** One page of the expenses list for the web, with the total across pages. */
+/**
+ * One page of the expenses list for the web, with the count and the sterling
+ * total of every expense the filters match, across all pages.
+ */
 export async function listExpensePage(
   companyId: string,
   filters: ExpenseFilters & ListPaging,
-): Promise<Paged<Awaited<ReturnType<typeof listExpenses>>[number]>> {
+): Promise<
+  Paged<Awaited<ReturnType<typeof listExpenses>>[number]> & {
+    amountPence: number;
+    amountFormatted: string;
+  }
+> {
   const db = getDb();
-  return fetchPage(
+  let amountPence = 0;
+  const page = await fetchPage(
     filters,
-    async () =>
-      (
-        await db
-          .select({ n: count() })
-          .from(expenses)
-          .leftJoin(clients, and(eq(expenses.clientId, clients.id), eq(clients.companyId, companyId)))
-          .where(and(...expenseListConditions(companyId, filters)))
-      )[0]?.n ?? 0,
+    async () => {
+      const [row] = await db
+        .select({ n: count(), amount: sum(expenses.amountPence).mapWith(Number) })
+        .from(expenses)
+        .leftJoin(clients, and(eq(expenses.clientId, clients.id), eq(clients.companyId, companyId)))
+        .where(and(...expenseListConditions(companyId, filters)));
+      amountPence = row?.amount ?? 0;
+      return row?.n ?? 0;
+    },
     (window) => listExpenses(companyId, filters, window),
   );
+  return { ...page, amountPence, amountFormatted: formatGBP(amountPence) };
 }
 
 export async function getExpenseDetail(
