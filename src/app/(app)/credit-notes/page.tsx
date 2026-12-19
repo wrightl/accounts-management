@@ -6,6 +6,7 @@ import { recordScopeFor } from "@/lib/accountant/record-scope";
 import { listCreditNotePage } from "@/lib/credit-notes/queries";
 import { CreditNoteStatusBadge } from "@/components/credit-notes/credit-note-status-badge";
 import { EmptyState } from "@/components/ui/empty-state";
+import { ListResultsBar } from "@/components/ui/list-layout";
 import { Table, THead, TBody, TR, TD } from "@/components/ui/table";
 import { sortHeaders } from "@/components/ui/sortable-th";
 import { ListPagination } from "@/components/ui/list-pagination";
@@ -50,6 +51,9 @@ export default async function CreditNotesPage({
       />
 
       <div className="mt-6">
+        <ListResultsBar count={paging.total} noun="credit note" filtered={false} total={paging.totalFormatted}
+          notInTotal={paging.voidCount > 0 ? `${paging.voidCount} void` : undefined}
+        />
         {rows.length === 0 ? (
           <EmptyState
             title="No credit notes yet"

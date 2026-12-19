@@ -182,12 +182,19 @@ export async function listInvoicePage(companyId: string, filters: InvoiceListFil
   const orderJoin = and(eq(invoices.orderId, orders.id), eq(orders.companyId, companyId));
 
   const [countRow] = await db
-    .select({ total: count() })
+    .select({
+      total: count(),
+      // Void invoices are listed but not owed, so the total leaves them out.
+      grossPence: sql<number>`coalesce(sum(${invoices.grossPence}) filter (where ${invoices.status} <> 'void'), 0)`.mapWith(Number),
+      voidCount: sql<number>`count(*) filter (where ${invoices.status} = 'void')`.mapWith(Number),
+    })
     .from(invoices)
     .innerJoin(clients, clientJoin)
     .leftJoin(orders, orderJoin)
     .where(where);
   const total = countRow?.total ?? 0;
+  const grossPence = countRow?.grossPence ?? 0;
+  const voidCount = countRow?.voidCount ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const page = Math.min(Math.max(1, filters.page ?? 1), pageCount);
 
@@ -221,6 +228,11 @@ export async function listInvoicePage(companyId: string, filters: InvoiceListFil
       grossFormatted: formatDocumentAmount(r.grossMinor, r.grossPence, r.currency),
     })),
     total,
+    /** Sterling gross of every invoice the filters match, across all pages, voids left out. */
+    grossPence,
+    grossFormatted: formatGBP(grossPence),
+    /** How many of the matching invoices are void, and so not in the total. */
+    voidCount,
     page,
     pageSize,
     pageCount,
@@ -591,6 +603,73 @@ export async function countOverdueInvoices(
   }
 
   return count;
+}
+
+/**
+ * The invoices page's key figures: how much clients still owe on sent
+ * invoices, and how much of that is past its due date, in sterling after
+ * payments and credit notes. Ignores the list's filters.
+ */
+export async function getInvoiceStanding(companyId: string, scope: RecordScope = "all") {
+  const db = getDb();
+  const today = todayIsoDate();
+
+  const open = await db
+    .select({
+      id: invoices.id,
+      status: invoices.status,
+      dueDate: invoices.dueDate,
+      grossPence: invoices.grossPence,
+    })
+    .from(invoices)
+    .where(
+      and(
+        eq(invoices.companyId, companyId),
+        scope === "pack" ? invoiceInPack : undefined,
+        ne(invoices.status, "draft"),
+        ne(invoices.status, "void"),
+        ne(invoices.status, "paid"),
+      ),
+    );
+
+  const standing = { outstandingCount: 0, outstandingPence: 0, overdueCount: 0, overduePence: 0 };
+  if (open.length > 0) {
+    const ids = open.map((i) => i.id);
+    const paidByInvoice = await db
+      .select({
+        invoiceId: payments.invoiceId,
+        total: sum(payments.amountPence).mapWith(Number),
+      })
+      .from(payments)
+      .where(
+        and(
+          inArray(payments.invoiceId, ids),
+          rowOfCompany(payments.invoiceId, invoices, companyId),
+        ),
+      )
+      .groupBy(payments.invoiceId);
+    const paidMap = new Map(paidByInvoice.map((r) => [r.invoiceId, r.total ?? 0]));
+    const credits = await creditAdjustmentsByInvoice(db, companyId, ids);
+
+    for (const inv of open) {
+      const balance = invoiceAmountDue(
+        settlementPence(inv, paidMap.get(inv.id) ?? 0, credits.get(inv.id)),
+      );
+      if (balance === 0) continue;
+      standing.outstandingCount += 1;
+      standing.outstandingPence += balance;
+      if (effectiveStatus(inv.status as InvoiceStatus, inv.dueDate, today) === "overdue") {
+        standing.overdueCount += 1;
+        standing.overduePence += balance;
+      }
+    }
+  }
+
+  return {
+    ...standing,
+    outstandingFormatted: formatGBP(standing.outstandingPence),
+    overdueFormatted: formatGBP(standing.overduePence),
+  };
 }
 
 export type OverdueInvoiceRow = {

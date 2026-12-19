@@ -7,7 +7,8 @@ import { UnchasedImportsBanner } from "@/components/invoices/imported-invoice-ch
 import { OpenImportsBanner } from "@/components/invoices/open-imports-banner";
 import { getOpenImports } from "@/lib/invoices/import/queries";
 import { recordScopeFor } from "@/lib/accountant/record-scope";
-import { getUnchasedImports, listInvoicePage } from "@/lib/invoices/queries";
+import { getInvoiceStanding, getUnchasedImports, listInvoicePage } from "@/lib/invoices/queries";
+import { Figure, ListResultsBar, SummaryStrip } from "@/components/ui/list-layout";
 import { buttonClasses } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -42,16 +43,17 @@ export default async function InvoicesPage({
   const sp = await searchParams;
   const params = parseInvoiceListParams(sp);
   const showImports = scope === "all";
-  const [unchased, openImports, settings, clientRows] = await Promise.all([
+  const [unchased, openImports, settings, clientRows, standing] = await Promise.all([
     showImports ? getUnchasedImports(companyId) : null,
     showImports && canWrite ? getOpenImports(companyId) : [],
     getOrCreateCompanySettings(companyId),
     listClients(companyId),
+    getInvoiceStanding(companyId, scope),
   ]);
   const dateRange = resolveInvoiceListDateRange(params, settings.financialYearEndMonth);
   const filtered = hasActiveInvoiceFilters(params);
 
-  const { rows, total, page, pageSize, pageCount } = await listInvoicePage(companyId, {
+  const { rows, total, grossFormatted, voidCount, page, pageSize, pageCount } = await listInvoicePage(companyId, {
     q: params.q,
     status: params.status,
     client: params.client,
@@ -112,6 +114,35 @@ export default async function InvoicesPage({
         />
       ) : null}
 
+      {standing.outstandingCount > 0 || total > 0 || filtered ? (
+        <SummaryStrip>
+          <Figure
+            label="Outstanding"
+            value={standing.outstandingFormatted}
+            note={`${standing.outstandingCount} ${standing.outstandingCount === 1 ? "invoice" : "invoices"} still to be paid`}
+          />
+          <Figure
+            label="Overdue"
+            value={standing.overdueFormatted}
+            href={
+              standing.overdueCount > 0
+                ? invoiceListHref(params, {
+                    q: "",
+                    status: "overdue",
+                    client: "",
+                    period: "",
+                    from: "",
+                    to: "",
+                    page: 1,
+                  })
+                : undefined
+            }
+            tone={standing.overdueCount > 0 ? "destructive" : undefined}
+            note={`${standing.overdueCount} past the due date`}
+          />
+        </SummaryStrip>
+      ) : null}
+
       <div className="mt-4">
         <InvoiceFilters
           params={params}
@@ -121,6 +152,13 @@ export default async function InvoicesPage({
       </div>
 
       <div className="mt-6">
+        <ListResultsBar
+          count={total}
+          noun="invoice"
+          filtered={filtered}
+          total={grossFormatted}
+          notInTotal={voidCount > 0 ? `${voidCount} void` : undefined}
+        />
         {rows.length === 0 ? (
           filtered ? (
             <EmptyState description="No invoices match these filters." />

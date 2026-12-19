@@ -52,6 +52,8 @@ import { recordQueriesFor } from "@/lib/queries/queries";
 import { listLabels } from "@/lib/labels/queries";
 import { PageHeader } from "@/components/ui/page-header";
 import { PossibleDuplicateChip } from "@/components/expenses/possible-duplicates";
+import { countPendingExpenses } from "@/lib/expenses/inbound-email";
+import { Figure, ListResultsBar, SummaryStrip, ViewTabs } from "@/components/ui/list-layout";
 
 export default async function ExpensesPage({
   searchParams,
@@ -82,7 +84,7 @@ export default async function ExpensesPage({
   const dateRange = resolveExpenseListDateRange(params, settings.financialYearEndMonth);
   const filtered = hasActiveExpenseFilters(params);
 
-  const [{ rows: listed, amountFormatted: listedTotal, ...paging }, founders, reimbSummary, company, emailFingerprint] = await Promise.all([
+  const [{ rows: listed, amountFormatted: listedTotal, ...paging }, founders, reimbSummary, pendingCount, company, emailFingerprint] = await Promise.all([
     listExpensePage(companyId, {
       q: params.q,
       from: dateRange.from,
@@ -99,6 +101,8 @@ export default async function ExpensesPage({
     }),
     listFounders(companyId),
     getReimbursableSummary(companyId),
+    // Waiting for a founder's approval; not in the pack.
+    scope === "all" ? countPendingExpenses(companyId) : 0,
     getCompany(companyId),
     getEmailExpensesFingerprint(companyId),
   ]);
@@ -164,45 +168,50 @@ export default async function ExpensesPage({
         }
       />
 
-      {scope === "all" ? (
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-      <nav aria-label="Whose expenses" className="flex flex-wrap gap-2">
-        <Link
-          href={expenseListHref(params, { mine: false })}
-          aria-current={myReimbursable ? undefined : "page"}
-          scroll={false}
-          className={buttonClasses(myReimbursable ? "ghost" : "secondary", "text-sm")}
-        >
-          All
-        </Link>
-        {localUserId && (
-          <Link
-            // Status and payer are fixed by this view, so drop them rather than hide them.
-            href={expenseListHref(params, { mine: true, status: "", paidBy: "" })}
-            aria-current={myReimbursable ? "page" : undefined}
-            scroll={false}
-            className={buttonClasses(myReimbursable ? "secondary" : "ghost", "text-sm")}
-          >
-            My reimbursable
-          </Link>
-        )}
-      </nav>
-      {reimbSummary.count > 0 ? (
-        <div className="ml-auto flex flex-wrap items-center gap-3 rounded-xl border border-border bg-wash/50 px-4 py-2 text-sm">
-          <span>
-            <span className="font-medium text-foreground">{reimbSummary.count}</span>{" "}
-            reimbursable expenses totalling{" "}
-            <span className="font-medium text-foreground">{reimbSummary.totalFormatted}</span>
-          </span>
-          <Link
-            href="/reimbursements"
-            className="font-medium text-foreground underline-offset-2 hover:underline"
-          >
-            Create reimbursement run
-          </Link>
-        </div>
+      {scope === "all" && (reimbSummary.count > 0 || pendingCount > 0) ? (
+        <SummaryStrip>
+          <Figure
+            label="Waiting for approval"
+            value={pendingCount}
+            href={pendingCount > 0 ? expenseListHref(params, { mine: false, status: "pending", page: 1 }) : undefined}
+            tone={pendingCount > 0 ? "warning" : undefined}
+            note="Emailed or imported, to check"
+          />
+          <Figure
+            label="Reimbursable, not yet paid back"
+            value={reimbSummary.totalFormatted}
+            note={
+              reimbSummary.count > 0 ? (
+                <>
+                  {reimbSummary.count} {reimbSummary.count === 1 ? "expense" : "expenses"} ·{" "}
+                  <Link
+                    href="/reimbursements"
+                    className="font-medium text-foreground underline-offset-2 hover:underline"
+                  >
+                    Create reimbursement run
+                  </Link>
+                </>
+              ) : (
+                "Nothing owed"
+              )
+            }
+          />
+        </SummaryStrip>
       ) : null}
-      </div>
+
+      {scope === "all" && localUserId ? (
+        <ViewTabs
+          label="Whose expenses"
+          tabs={[
+            { label: "All", href: expenseListHref(params, { mine: false }), current: !myReimbursable },
+            {
+              label: "My reimbursable",
+              // Status and payer are fixed by this view, so drop them rather than hide them.
+              href: expenseListHref(params, { mine: true, status: "", paidBy: "" }),
+              current: myReimbursable,
+            },
+          ]}
+        />
       ) : null}
 
       <div className="mt-4">
@@ -215,6 +224,12 @@ export default async function ExpensesPage({
       </div>
 
       <div className="mt-6">
+        <ListResultsBar
+          count={paging.total}
+          noun="expense"
+          filtered={filtered || myReimbursable}
+          total={listedTotal}
+        />
         {rows.length === 0 ? (
           filtered || myReimbursable ? (
             <EmptyState description="No expenses match these filters." />
@@ -229,13 +244,6 @@ export default async function ExpensesPage({
           )
         ) : (
           <>
-          {/* Count and total cover every matching expense, not just this page. */}
-          <p className="mb-2 text-sm text-muted" aria-live="polite">
-            <span className="font-medium text-foreground">{paging.total}</span>{" "}
-            {paging.total === 1 ? "expense" : "expenses"}
-            {filtered || myReimbursable ? " match these filters" : ""}, totalling{" "}
-            <span className="font-medium text-foreground">{listedTotal}</span>
-          </p>
           <Table>
             <THead>
               <TR>

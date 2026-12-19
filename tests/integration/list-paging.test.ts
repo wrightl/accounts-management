@@ -138,6 +138,44 @@ describe("record lists page in the database", () => {
     expect((await listQuotePage(otherCompanyId, { sort: "created", dir: "desc", page: 1, pageSize: 25 })).total).toBe(0);
   });
 
+  it("totals orders and credit notes across every page, leaving out cancelled and void", async () => {
+    const client = await seedClient(companyId, "Acme");
+    const otherClient = await seedClient(otherCompanyId, "Acme");
+    await db.insert(orders).values([
+      ...range(ROWS).map((i) => ({ companyId, clientId: client.id, number: `O-${i}`, grossPence: 100 })),
+      { companyId, clientId: client.id, number: "O-CANCELLED", grossPence: 5_000, status: "cancelled" as const },
+      { companyId: otherCompanyId, clientId: otherClient.id, number: "O-X", grossPence: 9_999 },
+    ]);
+    const [invoice] = await db
+      .insert(invoices)
+      .values({ companyId, clientId: client.id, number: "INV-1", status: "sent" })
+      .returning();
+    await db.insert(creditNotes).values(
+      range(ROWS).map((i) => ({
+        companyId,
+        clientId: client.id,
+        invoiceId: invoice.id,
+        number: `CN-${i}`,
+        issueDate: "2026-04-01",
+        reason: "Refund",
+        grossPence: 50,
+        status: i === 0 ? ("void" as const) : ("issued" as const),
+      })),
+    );
+
+    const orderPage = await listOrderPage(companyId, { sort: "created", dir: "desc", page: 1, pageSize: 25 });
+    expect(orderPage.rows).toHaveLength(25);
+    expect(orderPage.total).toBe(ROWS + 1);
+    expect(orderPage.totalPence).toBe(ROWS * 100);
+    expect(orderPage.totalFormatted).toBe(formatGBP(ROWS * 100));
+    expect(orderPage.cancelledCount).toBe(1);
+
+    const creditPage = await listCreditNotePage(companyId, { sort: "created", dir: "desc", page: 2, pageSize: 25 });
+    expect(creditPage.rows).toHaveLength(ROWS - 25);
+    expect(creditPage.totalPence).toBe((ROWS - 1) * 50);
+    expect(creditPage.voidCount).toBe(1);
+  });
+
   it("filters reimbursement runs by status before paging", async () => {
     const [payee] = await db
       .insert(users)
@@ -160,6 +198,9 @@ describe("record lists page in the database", () => {
     });
     expect(pending.total).toBe(range(ROWS).filter((i) => i % 3 !== 0).length);
     expect(pending.rows.every((r) => r.status === "pending")).toBe(true);
+    // The total covers every matching run, not just this page.
+    expect(pending.totalPence).toBe(pending.total * 100);
+    expect(pending.totalFormatted).toBe(formatGBP(pending.total * 100));
     await expectPagesCover(
       (page) => listReimbursementPage(companyId, { sort: "total", dir: "desc", page, pageSize: 25 }),
       ROWS,

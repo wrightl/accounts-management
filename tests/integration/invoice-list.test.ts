@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, type TestDatabase } from "@/db/pglite";
 import { setTestDb, type Database } from "@/db";
-import { clients, invoices, orders } from "@/db/schema";
-import { listInvoicePage } from "@/lib/invoices/queries";
+import { clients, invoices, orders, payments } from "@/db/schema";
+import { getInvoiceStanding, listInvoicePage } from "@/lib/invoices/queries";
 import { seedCompany } from "@/lib/test/seed-company";
 
 vi.mock("server-only", () => ({}));
@@ -141,5 +141,56 @@ describe("listInvoicePage", () => {
   it("leaves drafts and voids out of the accountant pack", async () => {
     const result = await listInvoicePage(companyId, { scope: "pack", sort: "number", dir: "asc" });
     expect(numbers(result)).toEqual(["INV-10", "INV-11", "INV-12", "INV-13"]);
+  });
+});
+
+describe("listInvoicePage totals", () => {
+  it("totals every invoice the filters match, across pages, leaving out voids", async () => {
+    const all = await listInvoicePage(companyId, { pageSize: 2 });
+    expect(all.rows).toHaveLength(2);
+    expect(all.total).toBe(6);
+    // INV-14 is void: listed and counted, but not in the total.
+    expect(all.grossPence).toBe(5_000);
+    expect(all.voidCount).toBe(1);
+
+    const voids = await listInvoicePage(companyId, { status: "void" });
+    expect(voids.grossPence).toBe(0);
+    expect(voids.voidCount).toBe(1);
+
+    const sent = await listInvoicePage(companyId, { status: "sent" });
+    expect(sent.grossPence).toBe(2_000);
+    expect(sent.grossFormatted).toBe("£20.00");
+    expect(sent.voidCount).toBe(0);
+  });
+});
+
+describe("getInvoiceStanding", () => {
+  it("counts what's still owed on sent invoices, and what of that is overdue", async () => {
+    const standing = await getInvoiceStanding(companyId);
+    // INV-10 (overdue), INV-11 and INV-12 (due later); not draft, paid, void or the other company's.
+    expect(standing).toMatchObject({
+      outstandingCount: 3,
+      outstandingPence: 3_000,
+      overdueCount: 1,
+      overduePence: 1_000,
+    });
+  });
+
+  it("takes payments off the balance and drops invoices paid in full", async () => {
+    const rows = await db.select().from(invoices);
+    const byNumber = (n: string) => rows.find((r) => r.companyId === companyId && r.number === n)!;
+    await db.insert(payments).values([
+      { invoiceId: byNumber("INV-10").id, amountPence: 400, amountMinor: 400 },
+      { invoiceId: byNumber("INV-11").id, amountPence: 1_000, amountMinor: 1_000 },
+    ]);
+
+    const standing = await getInvoiceStanding(companyId);
+    expect(standing).toMatchObject({
+      outstandingCount: 2,
+      outstandingPence: 1_600,
+      overdueCount: 1,
+      overduePence: 600,
+      overdueFormatted: "£6.00",
+    });
   });
 });

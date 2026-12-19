@@ -1,5 +1,4 @@
 import { Search } from "lucide-react";
-import Form from "next/form";
 import Link from "next/link";
 import { guardTenantPage, hasPermission } from "@/lib/auth";
 import { QueryCell, QueryHeaderCell } from "@/components/queries/query-cells";
@@ -13,7 +12,6 @@ import { listFounders, listReimbursableExpenses } from "@/lib/expenses/queries";
 import { CreateReimbursementButton } from "@/components/reimbursements/create-button";
 import { ReimbursementActions } from "@/components/reimbursements/actions";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
-import { Card, CardTitle, CardValue } from "@/components/ui/card";
 import { buttonClasses } from "@/components/ui/button";
 import { sortHeaders } from "@/components/ui/sortable-th";
 import { ListPagination } from "@/components/ui/list-pagination";
@@ -24,6 +22,16 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Input } from "@/components/ui/form";
 import { formatReimbursementRef } from "@/lib/references";
 import { EmptyState } from "@/components/ui/empty-state";
+import { FilterBar } from "@/components/ui/filter-bar";
+import {
+  ClearFiltersLink,
+  Figure,
+  ListResultsBar,
+  SummaryStrip,
+  ViewTabs,
+} from "@/components/ui/list-layout";
+import { Label } from "@/components/ui/form";
+import { formatGBP } from "@/lib/money";
 
 const SORT = defineTableSort({
   columns: ["payee", "status", "reference", "date", "created", "total"],
@@ -31,12 +39,6 @@ const SORT = defineTableSort({
   descFirst: ["date", "created", "total"],
 });
 
-const WORKFLOW_STEPS = [
-  "Log expenses as reimbursable when you pay personally",
-  "Batch them into a reimbursement run per founder",
-  "Transfer the total from the business bank account",
-  "Mark the run paid (or reconcile the bank transaction)",
-];
 
 export default async function ReimbursementsPage({
   searchParams,
@@ -65,9 +67,12 @@ export default async function ReimbursementsPage({
   const searchKeep = [...new URLSearchParams(filterHref(runFilter).split("?")[1] ?? "")].filter(
     ([name]) => name !== "q",
   );
+  const clearSearchHref = searchKeep.length
+    ? `/reimbursements?${new URLSearchParams(searchKeep)}`
+    : "/reimbursements";
 
   // Money still owed and runs not yet paid aren't in the pack, so don't load them.
-  const [{ rows: runs, ...paging }, balances, founders, reimbursable] = await Promise.all([
+  const [{ rows: runs, totalFormatted: runsTotal, ...paging }, balances, founders, reimbursable] = await Promise.all([
     listReimbursementPage(companyId, {
       scope,
       status: runFilter === "all" ? undefined : runFilter,
@@ -93,7 +98,11 @@ export default async function ReimbursementsPage({
     <div>
       <PageHeader
         title="Reimbursements"
-        description={inPack ? "Reimbursement runs that have been paid." : "Batch founder expenses into runs and settle them."}
+        description={
+          inPack
+            ? "Reimbursement runs that have been paid."
+            : "Batch the expenses a founder paid personally into a run, transfer the total from the business account, then mark the run paid or match it to the bank payment."
+        }
         actions={
           <CreateReimbursementButton
             canWrite={canWrite}
@@ -106,69 +115,64 @@ export default async function ReimbursementsPage({
         }
       />
 
-      {inPack ? null : (
-        <ol className="mt-4 list-inside list-decimal space-y-1 text-sm text-muted">
-          {WORKFLOW_STEPS.map((step) => (
-            <li key={step}>{step}</li>
-          ))}
-        </ol>
-      )}
-
-      {balances.length > 0 && (
-        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {balances.length > 0 ? (
+        <SummaryStrip>
           {balances.map((b) => (
-            <Card key={b.payeeUserId}>
-              <CardTitle>Owed to {b.name}</CardTitle>
-              <CardValue>{b.totalFormatted}</CardValue>
-            </Card>
+            <Figure key={b.payeeUserId} label={`Owed to ${b.name}`} value={b.totalFormatted} />
           ))}
-        </div>
+          {balances.length > 1 ? (
+            <Figure
+              label="Owed in total"
+              value={formatGBP(balances.reduce((sum, b) => sum + b.totalPence, 0))}
+            />
+          ) : null}
+        </SummaryStrip>
+      ) : null}
+
+      {inPack ? null : (
+        <ViewTabs
+          label="Run status"
+          tabs={[
+            { label: "All", href: filterHref("all"), current: runFilter === "all" },
+            { label: "Pending", href: filterHref("pending"), current: runFilter === "pending" },
+            { label: "Paid", href: filterHref("paid"), current: runFilter === "paid" },
+          ]}
+        />
       )}
 
-      <div className="mt-8">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="font-display text-lg font-semibold">Runs</h2>
-          {/* A search keeps the filter and sort, and goes back to the first page. */}
-          <Form action="/reimbursements" role="search" className="flex flex-1 justify-end gap-2 sm:max-w-sm">
-            {searchKeep.map(([name, value]) => (
-              <input key={name} type="hidden" name={name} value={value} />
-            ))}
-            <Input
-              key={q}
-              name="q"
-              type="search"
-              aria-label="Search reimbursement runs"
-              placeholder="REIMB ref, reference or payee…"
-              defaultValue={q}
-            />
-            <button type="submit" className={buttonClasses("secondary", "text-sm")}>
-              <Search className="h-4 w-4" />
-              Search
-            </button>
-          </Form>
-          {inPack ? null : (
-          <div className="flex gap-2">
-            <Link
-              href={filterHref("all")}
-              className={buttonClasses(runFilter === "all" ? "primary" : "secondary", "text-sm")}
-            >
-              All
-            </Link>
-            <Link
-              href={filterHref("pending")}
-              className={buttonClasses(runFilter === "pending" ? "primary" : "secondary", "text-sm")}
-            >
-              Pending
-            </Link>
-            <Link
-              href={filterHref("paid")}
-              className={buttonClasses(runFilter === "paid" ? "primary" : "secondary", "text-sm")}
-            >
-              Paid
-            </Link>
-          </div>
-          )}
+      {/* A search keeps the view and sort, and goes back to the first page. */}
+      <FilterBar
+        action="/reimbursements"
+        resetKey={q}
+        keep={searchKeep}
+        className="mt-4 sm:grid-cols-[minmax(0,24rem)_auto]"
+      >
+        <div>
+          <Label htmlFor="q">Search</Label>
+          <Input
+            id="q"
+            name="q"
+            type="search"
+            placeholder="REIMB ref, reference or payee…"
+            defaultValue={q}
+          />
         </div>
+        <div className="flex flex-wrap items-end gap-3">
+          <button type="submit" className={buttonClasses("secondary")}>
+            <Search className="h-4 w-4" />
+            Search
+          </button>
+          <ClearFiltersLink href={clearSearchHref} active={Boolean(q)} />
+        </div>
+      </FilterBar>
+
+      <div className="mt-6">
+        <ListResultsBar
+          count={paging.total}
+          noun="run"
+          filtered={Boolean(q) || runFilter !== "all"}
+          total={runsTotal}
+        />
         {runs.length === 0 ? (
           <EmptyState description="No reimbursement runs match." />
         ) : (

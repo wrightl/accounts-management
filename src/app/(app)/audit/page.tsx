@@ -12,8 +12,8 @@ import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
 import { SettingsPageHeader } from "@/components/settings/settings-page-header";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input, Label, Select } from "@/components/ui/form";
-import { buttonClasses } from "@/components/ui/button";
-import { ClearFilters } from "@/components/platform/pager";
+import { FilterBar } from "@/components/ui/filter-bar";
+import { ClearFiltersLink, ListResultsBar } from "@/components/ui/list-layout";
 
 /** For a page Alfa support opened (src/lib/support/access.ts): which one. */
 function supportViewPath(row: { action: string; meta: unknown }): string | null {
@@ -52,11 +52,10 @@ export default async function AuditLogPage({
         description="Sensitive changes to this company and who made them."
       />
 
-      {/* Keyed on the applied filters so Clear and back/forward reset every field. */}
-      <form
-        key={JSON.stringify(filters)}
-        role="search"
-        className="mb-6 grid gap-3 rounded-xl border border-border p-4 sm:grid-cols-2 lg:grid-cols-4"
+      <FilterBar
+        action="/audit"
+        resetKey={JSON.stringify(filters)}
+        className="mt-6 sm:grid-cols-2 lg:grid-cols-4"
       >
         <div>
           <Label htmlFor="audit-actor">Who</Label>
@@ -88,15 +87,15 @@ export default async function AuditLogPage({
           <Label htmlFor="audit-to">To</Label>
           <Input id="audit-to" name="to" type="date" defaultValue={filters.to ?? ""} />
         </div>
-        <div className="flex flex-wrap items-end gap-3 sm:col-span-2 lg:col-span-4">
-          <button type="submit" className={buttonClasses("secondary")}>
-            Filter
-          </button>
-          <ClearFilters path="/audit" active={filtered} />
-        </div>
-      </form>
+        {filtered ? (
+          <div className="flex flex-wrap items-end gap-3 sm:col-span-2 lg:col-span-4">
+            <ClearFiltersLink href="/audit" active={filtered} />
+          </div>
+        ) : null}
+      </FilterBar>
 
-      <div>
+      <div className="mt-6">
+        <ListResultsBar count={paging.total} noun="entry" plural="entries" filtered={filtered} />
         {rows.length === 0 ? (
           <EmptyState
             description={

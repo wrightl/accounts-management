@@ -13,7 +13,6 @@ import { RecordQueryIcon } from "@/components/queries/record-query-icon";
 import { recordQueriesFor } from "@/lib/queries/queries";
 import { DeleteDividendDeclarationButton } from "@/components/dividends/dividends-form";
 import { buttonClasses } from "@/components/ui/button";
-import { Card, CardTitle, CardValue } from "@/components/ui/card";
 import { Input, Label } from "@/components/ui/form";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
 import { formatGBP } from "@/lib/money";
@@ -21,6 +20,8 @@ import { getOrCreateCompanySettings } from "@/lib/settings/queries";
 import { DisplayDate } from "@/components/date-format-provider";
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/ui/empty-state";
+import { FilterBar } from "@/components/ui/filter-bar";
+import { ClearFiltersLink, ListResultsBar } from "@/components/ui/list-layout";
 
 export default async function DividendsPage({
   searchParams,
@@ -60,7 +61,23 @@ export default async function DividendsPage({
             <Link href="/shareholders" className="underline">
               share register
             </Link>
-            . Exported in the accountant pack.
+            . Each comes with board minutes and a voucher for every shareholder, ready to sign
+            and keep with the company records, and is exported in the accountant pack.
+            {!hasDirectors && !inPack ? (
+              <>
+                {" "}
+                {canManage ? (
+                  <>
+                    <Link href="/settings/business#companies-house" className="underline">
+                      Add your directors
+                    </Link>{" "}
+                    so their names appear on them.
+                  </>
+                ) : (
+                  "Ask an admin to add your directors so their names appear on them."
+                )}
+              </>
+            ) : null}
           </>
         }
         actions={
@@ -76,7 +93,11 @@ export default async function DividendsPage({
         }
       />
 
-      <form className="mt-6 flex flex-wrap items-end gap-3">
+      <FilterBar
+        action="/dividends"
+        resetKey={`${from}|${to}`}
+        className="mt-6 sm:grid-cols-2 lg:grid-cols-4"
+      >
         <div>
           <Label htmlFor="from">From</Label>
           <Input id="from" name="from" type="date" defaultValue={from} />
@@ -85,44 +106,19 @@ export default async function DividendsPage({
           <Label htmlFor="to">To</Label>
           <Input id="to" name="to" type="date" defaultValue={to} />
         </div>
-        <button type="submit" className={buttonClasses("secondary")}>
-          Update period
-        </button>
-      </form>
+        <div className="flex flex-wrap items-end gap-3 sm:col-span-2">
+          <ClearFiltersLink href="/dividends" active={Boolean(sp.from || sp.to)} />
+        </div>
+      </FilterBar>
 
-      <div className="mt-6 grid gap-4 sm:grid-cols-2">
-        <Card>
-          <CardTitle>Declared in period</CardTitle>
-          <CardValue>{formatGBP(periodTotalPence)}</CardValue>
-        </Card>
-        <Card>
-          <CardTitle>Declarations</CardTitle>
-          <CardValue>{paging.total}</CardValue>
-        </Card>
-      </div>
-
-      <section className="mt-10">
-        <h2 className="font-display text-lg font-semibold">Declarations</h2>
-        <p className="mt-1 text-sm text-muted">
-          Each dividend comes with board minutes and a voucher for every
-          shareholder, ready to sign and keep with the company records.
-          {!hasDirectors && !inPack ? (
-            <>
-              {" "}
-              {canManage ? (
-                <>
-                  <Link href="/settings/business#companies-house" className="underline">
-                    Add your directors
-                  </Link>{" "}
-                  so their names appear on them.
-                </>
-              ) : (
-                "Ask an admin to add your directors so their names appear on them."
-              )}
-            </>
-          ) : null}
-        </p>
-        <div className="mt-4 space-y-8">
+      <section className="mt-6">
+        <ListResultsBar
+          count={paging.total}
+          noun="declaration"
+          filtered
+          total={formatGBP(periodTotalPence)}
+        />
+        <div className="space-y-8">
           {declarations.length === 0 ? (
             <EmptyState description="No dividend declarations in this period." />
           ) : (

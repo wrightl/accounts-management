@@ -130,16 +130,18 @@ export async function listReimbursementPage(
   );
   // Users aren't tenant rows: someone can belong to several companies.
   const payeeJoin = eq(reimbursements.payeeUserId, users.id);
+  let totalPence = 0;
   const page = await fetchPage(
     options,
-    async () =>
-      (
-        await db
-          .select({ n: count() })
-          .from(reimbursements)
-          .innerJoin(users, payeeJoin)
-          .where(where)
-      )[0]?.n ?? 0,
+    async () => {
+      const [row] = await db
+        .select({ n: count(), total: sum(reimbursements.totalPence).mapWith(Number) })
+        .from(reimbursements)
+        .innerJoin(users, payeeJoin)
+        .where(where);
+      totalPence = row?.total ?? 0;
+      return row?.n ?? 0;
+    },
     ({ limit, offset }) =>
       db
         .select({
@@ -160,7 +162,13 @@ export async function listReimbursementPage(
         .limit(limit)
         .offset(offset),
   );
-  return { ...page, rows: page.rows.map((r) => ({ ...r, totalFormatted: formatGBP(r.totalPence) })) };
+  return {
+    ...page,
+    rows: page.rows.map((r) => ({ ...r, totalFormatted: formatGBP(r.totalPence) })),
+    /** Every run the filters match, across all pages. */
+    totalPence,
+    totalFormatted: formatGBP(totalPence),
+  };
 }
 
 export async function getReimbursementDetail(

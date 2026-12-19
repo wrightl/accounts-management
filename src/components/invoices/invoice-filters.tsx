@@ -7,6 +7,7 @@ import { useTransition } from "react";
 import { PeriodRangeSelect } from "@/components/period/bank-period-range-select";
 import { buttonClasses } from "@/components/ui/button";
 import { Input, Label, Select } from "@/components/ui/form";
+import { filterBarClasses } from "@/components/ui/list-layout";
 import {
   INVOICE_STATUS_FILTER_OPTIONS,
   hasActiveInvoiceFilters,
@@ -53,7 +54,7 @@ export function InvoiceFilters({
         apply({ q: typeof q === "string" ? q.trim().slice(0, 200) : "" });
       }}
       className={cn(
-        "grid gap-3 rounded-xl border border-border p-4 sm:grid-cols-2 lg:grid-cols-5",
+        filterBarClasses("sm:grid-cols-2 lg:grid-cols-5"),
         pending && "opacity-70",
       )}
     >
