@@ -6,7 +6,18 @@ ALTER TABLE "expenses" DROP CONSTRAINT "expenses_category_known";--> statement-b
 -- 1. All food and drink is Subsistence.
 UPDATE "expenses" SET "category" = 'Subsistence' WHERE "category" = 'Meals';--> statement-breakpoint
 
--- 2. Every mileage claim is filed as Mileage.
+-- 2. Every mileage claim is filed as Mileage. A company's saved HMRC line choice for Travel,
+--    where its mileage claims were, carries over to Mileage first, so its figures don't change.
+INSERT INTO "itsa_category_mappings" ("company_id", "category", "line", "disallowable", "updated_by_user_id", "updated_at")
+SELECT m."company_id", 'Mileage', m."line", m."disallowable", m."updated_by_user_id", m."updated_at"
+FROM "itsa_category_mappings" m
+WHERE m."category" = 'Travel'
+  AND EXISTS (
+    SELECT 1 FROM "expenses" e
+    WHERE e."company_id" = m."company_id" AND e."mileage_miles" IS NOT NULL AND e."category" = 'Travel'
+  )
+ON CONFLICT ("company_id", "category") DO NOTHING;--> statement-breakpoint
+
 UPDATE "expenses" SET "category" = 'Mileage'
 WHERE "mileage_miles" IS NOT NULL AND "category" IS DISTINCT FROM 'Mileage';--> statement-breakpoint
 

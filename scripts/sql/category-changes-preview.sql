@@ -84,8 +84,8 @@ changes AS (
   WHERE e.category = 'Meals'
 
   UNION ALL
-  -- 2. Mileage claims move to the new Mileage category. Same HMRC line
-  --    (car, van and travel) unless the company had remapped their old category.
+  -- 2. Mileage claims move to the new Mileage category, on the same HMRC line
+  --    (a company's own choice for Travel is carried over: see 2b).
   SELECT co.id, co.name, co.entity_type,
          'expense category', 'expenses', e.id, e.spent_at,
          'EXP-' || lpad(e.ref_number::text, 4, '0') || ' ' || e.description,
@@ -95,6 +95,27 @@ changes AS (
   FROM expenses e JOIN co ON co.id = e.company_id
   WHERE e.mileage_miles IS NOT NULL
     AND e.category IS DISTINCT FROM 'Mileage'
+
+  UNION ALL
+  -- 2b. A saved HMRC line choice for Travel, at a company whose mileage claims
+  --     are in Travel, is carried over to Mileage so those claims stay on the
+  --     same line. The Travel choice itself stays.
+  SELECT co.id, co.name, co.entity_type,
+         'HMRC line choice', 'itsa_category_mappings', im.id, NULL::date,
+         im.category, NULL::integer,
+         im.line || CASE WHEN im.disallowable THEN ' (disallowable)' ELSE '' END,
+         coalesce(mil.line || CASE WHEN mil.disallowable THEN ' (disallowable)' ELSE '' END,
+                  im.line || CASE WHEN im.disallowable THEN ' (disallowable)' ELSE '' END),
+         CASE
+           WHEN mil.id IS NULL THEN 'Carried over to Mileage: figures unchanged. Travel keeps its choice too'
+           WHEN mil.line = im.line AND mil.disallowable = im.disallowable
+             THEN 'Mileage already has the same choice, so no figures change'
+           ELSE 'FIGURES CHANGE: Mileage already has a different saved choice, which these mileage claims will follow'
+         END
+  FROM itsa_category_mappings im JOIN co ON co.id = im.company_id
+  LEFT JOIN itsa_category_mappings mil ON mil.company_id = im.company_id AND mil.category = 'Mileage'
+  WHERE im.category = 'Travel'
+    AND EXISTS (SELECT 1 FROM expenses e WHERE e.company_id = im.company_id AND e.mileage_miles IS NOT NULL AND e.category = 'Travel')
 
   UNION ALL
   -- 3. Bank payments with a Starling label: renamed to the shared category.

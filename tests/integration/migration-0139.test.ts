@@ -62,7 +62,8 @@ async function seedOldData() {
       ('${C1}', 'adobe', 'Adobe', 'software');
     insert into bank_spending_categories (company_id, name) values ('${C1}', 'insurance'), ('${C1}', 'Meals'), ('${C1}', 'Coffee');
     insert into itsa_category_mappings (company_id, category, line, disallowable) values
-      ('${C1}', 'Meals', 'businessEntertainmentCosts', true), ('${C1}', 'Office', 'adminCosts', false);
+      ('${C1}', 'Meals', 'businessEntertainmentCosts', true), ('${C1}', 'Office', 'adminCosts', false),
+      ('${C1}', 'Travel', 'otherExpenses', false), ('${C2}', 'Travel', 'otherExpenses', false);
     insert into expenses (company_id, description, category, spent_at, amount_pence, tax_code) values
       ('${C1}', 'Lunch', 'Meals', '2026-05-01', 1000, 'outside_scope'),
       ('${C1}', 'Laptop', 'Equipment', '2026-05-01', 90000, 'outside_scope'),
@@ -121,9 +122,13 @@ describe("migration 0139", () => {
     expect((await pick("select name from bank_spending_categories")).map((r) => r.name)).toEqual(["Coffee"]);
     // The company's choice for Meals now applies to Subsistence, where its Meals expenses went,
     // so its quarterly figures are the same as before.
-    expect(await pick("select company_id, category, line, disallowable from itsa_category_mappings order by category")).toEqual([
+    expect(await pick("select company_id, category, line, disallowable from itsa_category_mappings order by company_id, category")).toEqual([
+      { company_id: C1, category: "Mileage", line: "otherExpenses", disallowable: false },
       { company_id: C1, category: "Office", line: "adminCosts", disallowable: false },
       { company_id: C1, category: "Subsistence", line: "businessEntertainmentCosts", disallowable: true },
+      { company_id: C1, category: "Travel", line: "otherExpenses", disallowable: false },
+      // Ltd Co's mileage claim had no category, so its Travel choice never applied to it.
+      { company_id: C2, category: "Travel", line: "otherExpenses", disallowable: false },
     ]);
   });
 
@@ -149,6 +154,17 @@ describe("migration 0139", () => {
   it("does the same as the preview query says it will", async () => {
     await seedOldData();
     const results = await client.exec(preview);
+    const choices = results
+      .flatMap((r) => r.rows as Record<string, unknown>[])
+      .filter((r) => r.section === "2 detail" && r.record_table === "itsa_category_mappings")
+      .map((r) => [r.record_label, String(r.effect).split(":")[0]]);
+    expect(choices).toEqual(
+      expect.arrayContaining([
+        ["Travel", "Carried over to Mileage"],
+        ["Meals", "Carried over to Subsistence"],
+      ]),
+    );
+    expect(choices).toHaveLength(2);
     const detail = results
       .flatMap((r) => r.rows as Record<string, unknown>[])
       .filter((r) => r.section === "2 detail" && r.record_table !== "itsa_category_mappings");

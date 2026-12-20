@@ -137,7 +137,7 @@ The schema migration `drizzle/0139_shared_categories.sql` makes the changes the 
 1. Bank `spending_category` and `suggested_category`: Starling labels to shared categories, `REVENUE` cleared (suggestion withdrawn with it).
 2. Custom labels matching a shared category apart from case: respelt, then the duplicate custom catalogue row deleted.
 3. Payee rules: renamed, `REVENUE` rules deleted.
-4. Expenses with `mileage_miles` set: category set to Mileage.
+4. Expenses with `mileage_miles` set: category set to Mileage. A saved HMRC choice for Travel, at a company whose mileage claims were in Travel, is copied to Mileage first, so those claims stay on the same line.
 5. Expenses on Meals, bank labels and payee rules for food and drink (Starling's `FOOD_AND_DRINK` and custom Meals labels): set to Subsistence. Custom Meals labels are removed from the catalogue.
 6. A saved HMRC choice for Meals is carried over to Subsistence, where those expenses go, so figures already sent to HMRC this year don't change; then the Meals choice is deleted. Future Subsistence expenses at that company follow the same choice until someone changes it on the Income tax categories page.
 7. Refund explanations are kept as they are, with no cost chosen yet.
