@@ -110,6 +110,10 @@ describe("listBankTransactions paging and filters", () => {
     expect(travel.total).toBe(1);
     expect(travel.rows[0].counterparty).toBe("Trainline");
 
+    // A link saved before the shared list names Starling's label.
+    const bookmarked = await listBankTransactions(companyId, { category: "TRAVEL", pageSize: 10 });
+    expect(bookmarked.rows.map((r) => r.counterparty)).toEqual(["Trainline"]);
+
     const search = await listBankTransactions(companyId, { q: "aws", pageSize: 10 });
     expect(search.total).toBe(1);
     expect(search.rows[0].counterparty).toBe("AWS");

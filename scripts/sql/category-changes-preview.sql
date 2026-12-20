@@ -91,7 +91,12 @@ changes AS (
          'EXP-' || lpad(e.ref_number::text, 4, '0') || ' ' || e.description,
          e.amount_pence,
          e.category, 'Mileage',
-         'Moved to Mileage (simplified expenses). HMRC line: car, van and travel'
+         CASE
+           WHEN e.category = 'Travel'
+             THEN 'Moved to Mileage (simplified expenses). HMRC line unchanged: car, van and travel, or the company''s own choice for Travel (2b)'
+           ELSE 'FIGURES CHANGE: was ' || coalesce('in ' || e.category, 'uncategorised')
+                || ', so on that HMRC line; now on Mileage''s line, car, van and travel'
+         END
   FROM expenses e JOIN co ON co.id = e.company_id
   WHERE e.mileage_miles IS NOT NULL
     AND e.category IS DISTINCT FROM 'Mileage'
@@ -274,6 +279,8 @@ changes AS (
          coalesce(sub.line || CASE WHEN sub.disallowable THEN ' (disallowable)' ELSE '' END,
                   im.line || CASE WHEN im.disallowable THEN ' (disallowable)' ELSE '' END),
          CASE
+           WHEN NOT EXISTS (SELECT 1 FROM expenses e3 WHERE e3.company_id = im.company_id AND e3.category = 'Meals')
+             THEN 'Deleted: no Meals expenses, so nothing to carry over and no figures change'
            WHEN sub.id IS NULL
              THEN 'Carried over to Subsistence: figures unchanged. Future Subsistence expenses follow it too ('
                   || (SELECT count(*) FROM expenses e2 WHERE e2.company_id = im.company_id AND e2.category = 'Meals')

@@ -138,13 +138,13 @@ async function upsertRule(
   return row!.id;
 }
 
-/** Set the category on these payments, which must belong to the company. */
 /** The built-in spelling of a category, the value itself for the business's own, or null for one that is dropped. */
 function canonicalCategory(value: string): string | null {
   const builtin = builtinBankCategory(value);
   return builtin === undefined ? value : builtin;
 }
 
+/** Set the category on these payments, which must belong to the company. */
 async function setCategory(companyId: string, ids: string[], value: string) {
   const category = canonicalCategory(value);
   if (ids.length === 0 || !category) return;

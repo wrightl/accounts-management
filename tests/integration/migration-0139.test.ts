@@ -63,7 +63,8 @@ async function seedOldData() {
     insert into bank_spending_categories (company_id, name) values ('${C1}', 'insurance'), ('${C1}', 'Meals'), ('${C1}', 'Coffee');
     insert into itsa_category_mappings (company_id, category, line, disallowable) values
       ('${C1}', 'Meals', 'businessEntertainmentCosts', true), ('${C1}', 'Office', 'adminCosts', false),
-      ('${C1}', 'Travel', 'otherExpenses', false), ('${C2}', 'Travel', 'otherExpenses', false);
+      ('${C1}', 'Travel', 'otherExpenses', false), ('${C2}', 'Travel', 'otherExpenses', false),
+      ('${C2}', 'Meals', 'businessEntertainmentCosts', true);
     insert into expenses (company_id, description, category, spent_at, amount_pence, tax_code) values
       ('${C1}', 'Lunch', 'Meals', '2026-05-01', 1000, 'outside_scope'),
       ('${C1}', 'Laptop', 'Equipment', '2026-05-01', 90000, 'outside_scope'),
@@ -127,7 +128,8 @@ describe("migration 0139", () => {
       { company_id: C1, category: "Office", line: "adminCosts", disallowable: false },
       { company_id: C1, category: "Subsistence", line: "businessEntertainmentCosts", disallowable: true },
       { company_id: C1, category: "Travel", line: "otherExpenses", disallowable: false },
-      // Ltd Co's mileage claim had no category, so its Travel choice never applied to it.
+      // Ltd Co's mileage claim had no category, so its Travel choice never applied to it,
+      // and it had no Meals expenses, so its Meals choice isn't carried to Subsistence.
       { company_id: C2, category: "Travel", line: "otherExpenses", disallowable: false },
     ]);
   });
@@ -162,9 +164,16 @@ describe("migration 0139", () => {
       expect.arrayContaining([
         ["Travel", "Carried over to Mileage"],
         ["Meals", "Carried over to Subsistence"],
+        ["Meals", "Deleted"],
       ]),
     );
-    expect(choices).toHaveLength(2);
+    expect(choices).toHaveLength(3);
+    // A mileage claim that wasn't in Travel changes HMRC line, and the preview says so.
+    const claims = results
+      .flatMap((r) => r.rows as Record<string, unknown>[])
+      .filter((r) => r.section === "2 detail" && r.new_value === "Mileage")
+      .map((r) => [String(r.record_label).replace(/^EXP-\d+ /, ""), String(r.effect).startsWith("FIGURES CHANGE")]);
+    expect(claims).toEqual(expect.arrayContaining([["Drive", false], ["Drive 2", true]]));
     const detail = results
       .flatMap((r) => r.rows as Record<string, unknown>[])
       .filter((r) => r.section === "2 detail" && r.record_table !== "itsa_category_mappings");

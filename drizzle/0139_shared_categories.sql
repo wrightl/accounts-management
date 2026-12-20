@@ -6,7 +6,8 @@ ALTER TABLE "expenses" DROP CONSTRAINT "expenses_category_known";--> statement-b
 -- 1. All food and drink is Subsistence.
 UPDATE "expenses" SET "category" = 'Subsistence' WHERE "category" = 'Meals';--> statement-breakpoint
 
--- 2. Every mileage claim is filed as Mileage. A company's saved HMRC line choice for Travel,
+-- 2. Every mileage claim is filed as Mileage. Claims that had another category, or none, move
+--    to Mileage's line (car, van and travel); the preview flags them as changing figures. A company's saved HMRC line choice for Travel,
 --    where its mileage claims were, carries over to Mileage first, so its figures don't change.
 INSERT INTO "itsa_category_mappings" ("company_id", "category", "line", "disallowable", "updated_by_user_id", "updated_at")
 SELECT m."company_id", 'Mileage', m."line", m."disallowable", m."updated_by_user_id", m."updated_at"
@@ -126,11 +127,14 @@ WHERE lower(c."name") = lower(b.name) AND c."name" NOT IN ('ACCOUNTANCY_FEES', '
 DELETE FROM "bank_spending_categories" WHERE lower(trim("name")) IN ('meals', 'food and drink', 'food & drink');--> statement-breakpoint
 
 -- 8. A company's saved HMRC line choice for Meals now applies to Subsistence, where its
---    Meals expenses went, so figures already sent to HMRC this year don't change. Then the
---    Meals choice goes, as nothing is filed under Meals any more.
+--    Meals expenses went, so figures already sent to HMRC this year don't change. Only where
+--    it had Meals expenses: Subsistence is new, so every Subsistence expense came from Meals in
+--    step 1. Then the Meals choice goes, as nothing is filed under Meals any more.
 INSERT INTO "itsa_category_mappings" ("company_id", "category", "line", "disallowable", "updated_by_user_id", "updated_at")
-SELECT "company_id", 'Subsistence', "line", "disallowable", "updated_by_user_id", "updated_at"
-FROM "itsa_category_mappings" WHERE "category" = 'Meals'
+SELECT m."company_id", 'Subsistence', m."line", m."disallowable", m."updated_by_user_id", m."updated_at"
+FROM "itsa_category_mappings" m
+WHERE m."category" = 'Meals'
+  AND EXISTS (SELECT 1 FROM "expenses" e WHERE e."company_id" = m."company_id" AND e."category" = 'Subsistence')
 ON CONFLICT ("company_id", "category") DO NOTHING;--> statement-breakpoint
 
 DELETE FROM "itsa_category_mappings" WHERE "category" = 'Meals';--> statement-breakpoint
