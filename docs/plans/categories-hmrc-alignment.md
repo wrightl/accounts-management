@@ -19,7 +19,7 @@ A review of the expense, bank and other-income categories against HMRC's self-em
 - **One shared category list** for expenses and money out of the bank, each with a default HMRC line and allowable or disallowable treatment.
 - **Expense records stay the books.** A bank label on its own still doesn't count as an expense, which is how the year-end pack and profit and loss work today. A label is now the default category when someone records the payment as an expense, and the quarterly update page warns about payments with no explanation. This avoids counting a cost twice when a payment has both a label and an expense record that isn't matched yet.
 - **Existing data is migrated** where the new value is certain. All food and drink, including every Meals expense, becomes Subsistence. The only value someone has to pick is the cost a refund relates to (see "Picking a refund's cost"). Run `scripts/sql/category-changes-preview.sql` on production before merging to see every record affected.
-- **Simplified expenses are in scope:** mileage at HMRC's tiered rates, the use-of-home flat rate, and consolidated expenses for turnover under £90,000.
+- **Simplified expenses are in scope:** mileage at HMRC's tiered rates and the use-of-home flat rate. Consolidated expenses are dropped: HMRC's current quarterly update direction doesn't offer them for self-employment (see below).
 
 ## The shared category list
 
@@ -87,11 +87,48 @@ Nothing blocks a quarterly update: the page warns, shows the refunds counted as 
 
 ## Simplified expenses
 
-All three are for sole traders. HMRC's simplified expenses aren't available to limited companies.
+Rates checked against GOV.UK on 20th December 2026. HMRC's simplified expenses are for sole traders only. Limited companies get the matching tax-free allowances paid to a director or employee.
 
-1. **Mileage.** Add a vehicle type (car or van, motorcycle) to mileage claims. Cars and vans are 45p a mile for the first 10,000 business miles in the tax year and 25p after. Motorcycles are 24p. The rate is worked out from the person's earlier claims in the same tax year, with the 10,000 mile boundary split across a claim that crosses it. For limited companies the same rates apply as the tax-free mileage allowance paid to a director or employee, so the same calculation is used. A warning shows when a business has both Mileage and Vehicle and fuel costs, as HMRC doesn't allow both for the same vehicle.
-2. **Use of home.** A monthly flat-rate entry from hours worked at home: 25 to 50 hours is £10, 51 to 100 is £18, 101 or more is £26. For limited companies the entry is the £6 a week allowance paid to a director or employee instead.
-3. **Consolidated expenses.** A setting on Income tax for businesses with turnover under £90,000. When it is on, the quarterly update sends one `consolidatedExpenses` total in place of the separate lines. The page still shows the breakdown. The setting is refused, with an explanation, once turnover for the tax year reaches £90,000.
+### Mileage
+
+| Vehicle | Before 6th April 2026 | From 6th April 2026 |
+|---|---|---|
+| Cars and vans, first 10,000 business miles in the tax year | 45p | **55p** |
+| Cars and vans, after 10,000 miles | 25p | 25p |
+| Motorcycles | 24p | 24p |
+| Bicycles (limited companies only: employee allowance) | 20p | 20p |
+| Passenger in the same car (limited companies only) | 5p | 5p |
+
+Sources: [Simplified expenses: vehicles](https://www.gov.uk/simpler-income-tax-simplified-expenses/vehicles-) and [Business travel mileage: rules for tax](https://www.gov.uk/expenses-and-benefits-business-travel-mileage/rules-for-tax).
+
+1. **Rates live in code, by date.** A table of rates with the date each one starts, so the rate comes from the journey date. The next change is one new row. No hard-coded 45p anywhere (today `DEFAULT_MILEAGE_RATE_PENCE` is 45 and every company's saved default is 45).
+2. **Vehicle type** (car or van, motorcycle, bicycle) is added to mileage claims. Bicycles only for limited companies, as simplified expenses don't cover them.
+3. **The 10,000 mile tier** is counted per person per tax year across all vehicles, with a claim that crosses the boundary split between the two rates.
+4. **The company setting changes.** Sole traders lose the default rate setting, because simplified expenses must use HMRC's rates. Limited companies keep it only as an optional lower rate, as an employer may pay less than HMRC's rates.
+5. **A warning** shows when a sole trader has both Mileage and Vehicle and fuel costs, as HMRC doesn't allow both for the same vehicle.
+6. **Existing claims aren't changed.** Claims for journeys from 6th April 2026 at less than 55p are listed for review with the shortfall, because some will already have been reimbursed. The preview query lists them ("mileage rate").
+
+### Use of home
+
+Unchanged from what the plan had, and current on GOV.UK:
+
+- Sole traders, by hours worked at home in the month: 25 to 50 hours £10, 51 to 100 hours £18, 101 hours or more £26 ([source](https://www.gov.uk/simpler-income-tax-simplified-expenses/working-from-home)). Phone and internet aren't included, so they are still claimed as actual costs.
+- Limited companies, paid to a director or employee: £6 a week, or £26 a month for people paid monthly ([source](https://www.gov.uk/expenses-and-benefits-homeworking)).
+
+### Living at business premises
+
+Not in scope. The flat rates (£350, £500 or £650 a month by number of people) are for businesses like guesthouses and care homes that the app doesn't serve.
+
+### Consolidated expenses: dropped
+
+HMRC's [quarterly update direction](https://www.gov.uk/government/publications/update-notice-for-making-tax-digital-for-income-tax/making-tax-digital-for-income-tax-update-notice) (27th March 2026, made under the Income Tax (Digital Obligations) Regulations 2026) says a sole trader's quarterly update must give totals for each of its income and expense categories. It offers no single expenses total for self-employment. The only choice it gives is for jointly let property.
+
+### Two things the direction shows about the current code
+
+These are outside the category work, but found while checking:
+
+1. **The direction lists 13 expense categories.** It has no depreciation or irrecoverable debts line, and says quarterly updates need no accounting or tax adjustments. The app currently sends depreciation (capital equipment on accruals), irrecoverable debts (write-offs) and disallowable amounts in quarterly updates. HMRC's API may still accept these, so nothing is broken. But they are year-end adjustments, and the cleaner approach is to send capital items as other expenses and keep the adjustments for the year end.
+2. **Savings interest is confirmed as outside quarterly updates.** HMRC's [quarterly update guidance](https://www.gov.uk/guidance/use-making-tax-digital-for-income-tax/send-quarterly-updates) treats it as another income source, which supports taking sole trader interest out of "other business income".
 
 ## Data migration
 
@@ -117,7 +154,9 @@ Each is small enough to review alone and leaves the app working.
 2. **Data migration** as above, with tests that run it twice and that change a row between the check and the write. Merged after you have run the preview query.
 3. **Other income.** Sole trader interest left out of HMRC's figure, refund cost category (column, explain form, summary, profit and loss), and the "Refunds to sort" list described below.
 4. **Bank payments with no explanation.** Warning and list on the quarterly update page for money out in the period with no match, each with "Record as expense" that prefills the bank label as the category. Bank label used as the default category whenever an expense is created from a bank payment.
-5. **Simplified expenses.** Mileage tiers and vehicle type, use of home flat rate, consolidated expenses setting.
+5. **Simplified expenses.** Mileage rates by date (55p from 6th April 2026), tiers and vehicle type, the company setting change, and the use of home flat rate and allowance.
+
+The mileage rate fix (55p from 6th April 2026) could ship on its own ahead of the rest, as claims are being under-calculated now.
 
 Each PR runs `verify-change`. Rules from `CLAUDE.md` that apply: every query filters on `companyId`; updates carry the old state in their `WHERE`; any cached category data is keyed and tagged by company and expired on change; the refund prompt must reach everyone who could see the old categories, including people without income tax access.
 

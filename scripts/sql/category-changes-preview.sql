@@ -234,6 +234,40 @@ changes AS (
          END
   FROM itsa_category_mappings im JOIN co ON co.id = im.company_id
   WHERE im.category = 'Meals'
+
+  UNION ALL
+  -- 11. Mileage claims for journeys from 6 April 2026 at less than 55p a mile.
+  --     HMRC's rate for cars and vans rose from 45p to 55p for the first
+  --     10,000 miles. The amounts are NOT changed automatically (some will
+  --     already have been reimbursed); each is listed with the shortfall
+  --     worked out at 55p, as if inside the first 10,000 miles.
+  SELECT co.id, co.name, co.entity_type,
+         'mileage rate', 'expenses', e.id, e.spent_at,
+         'EXP-' || lpad(e.ref_number::text, 4, '0') || ' ' || e.description
+           || ' (' || e.mileage_miles || ' miles, ' || e.status::text || ')',
+         e.mileage_miles * (55 - e.mileage_rate_pence),
+         e.mileage_rate_pence || 'p a mile', '55p a mile',
+         'Review: claimed below HMRC''s rate from 6 April 2026. amount_pence is the shortfall at 55p. Not changed automatically'
+  FROM expenses e JOIN co ON co.id = e.company_id
+  WHERE e.mileage_miles IS NOT NULL
+    AND e.spent_at >= DATE '2026-04-06'
+    AND e.mileage_rate_pence < 55
+
+  UNION ALL
+  -- 12. Companies whose saved default mileage rate is no longer HMRC's rate.
+  --     The setting is replaced by HMRC's rates by journey date (sole traders)
+  --     or kept as an optional lower rate (limited companies).
+  SELECT co.id, co.name, co.entity_type,
+         'mileage setting', 'companies', c.id, NULL::date,
+         'Default mileage rate', NULL::integer,
+         c.default_mileage_rate_pence || 'p a mile',
+         CASE WHEN co.entity_type = 'sole_trader' THEN 'HMRC rates by journey date'
+              ELSE 'HMRC rates by journey date, unless a lower rate is chosen' END,
+         CASE WHEN co.entity_type = 'sole_trader'
+              THEN 'Setting removed: simplified expenses must use HMRC''s rates'
+              ELSE 'Setting kept only if it is meant to be lower than HMRC''s rates: listed so the company can confirm' END
+  FROM companies c JOIN co ON co.id = c.id
+  WHERE c.default_mileage_rate_pence <> 55
 )
 
 SELECT '1 summary' AS section,
