@@ -180,7 +180,7 @@ describe("saying Yes", () => {
     const saved = await rules.saveCategoryRuleFromTransaction(companyId, userId, first);
     expect(saved.changedIds).toEqual([open]);
     expect(saved.skippedLocked).toBe(1);
-    expect(await categoryOf(open)).toBe("software");
+    expect(await categoryOf(open)).toBe("Software");
     expect(await categoryOf(locked)).toBe("office");
     expect(await categoryOf(credit)).toBeNull();
   });
@@ -214,7 +214,8 @@ describe("new payments from the bank", () => {
       .from(bankTransactions)
       .where(eq(bankTransactions.bankAccountId, accountId));
     const cat = (c: string, at: string) => rows.find((r) => r.c === c && r.at === at)!.cat;
-    expect(cat("ADOBE *CREATIVE 9999", "2026-11-20")).toBe("software");
+    // The rule was saved in lower case before the shared list; payments get the built-in spelling.
+    expect(cat("ADOBE *CREATIVE 9999", "2026-11-20")).toBe("Software");
     expect(cat("ADOBE *CREATIVE 9999", "2026-01-20")).toBeNull();
     expect(cat("Adobe Creative", "2026-11-21")).toBeNull();
     expect(cat("Uber", "2026-11-22")).toBeNull();

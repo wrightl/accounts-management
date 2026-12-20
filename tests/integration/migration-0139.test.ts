@@ -53,10 +53,13 @@ async function seedOldData() {
       ('${A1}', '6', '2026-05-01', -100, 'Adobe', null, 'SOFTWARE_AND_SUBSCRIPTIONS', 'r', 'ai'),
       ('${A1}', '7', '2026-05-01', -100, 'X', null, 'REVENUE', 'r', 'ai'),
       ('${A1}', '8', '2026-05-01', -100, 'Y', 'Coffee', null, null, null),
-      ('${A2}', '9', '2026-05-01', -100, 'HMRC', 'TAX', null, null, null);
+      ('${A2}', '9', '2026-05-01', -100, 'HMRC', 'TAX', null, null, null),
+      ('${A1}', '10', '2026-05-01', -100, 'Figma', null, 'software', 'r', 'history'),
+      ('${A1}', '11', '2026-05-01', -100, 'Greggs', null, 'meals', 'r', 'history');
     insert into category_rules (company_id, payee_key, payee_label, category) values
       ('${C1}', 'aviva', 'Aviva', 'INSURANCE'), ('${C1}', 'pret', 'Pret', 'food & drink'),
-      ('${C2}', 'client', 'Client', 'REVENUE'), ('${C2}', 'none', 'None', null);
+      ('${C2}', 'client', 'Client', 'REVENUE'), ('${C2}', 'none', 'None', null),
+      ('${C1}', 'adobe', 'Adobe', 'software');
     insert into bank_spending_categories (company_id, name) values ('${C1}', 'insurance'), ('${C1}', 'Meals'), ('${C1}', 'Coffee');
     insert into itsa_category_mappings (company_id, category, line, disallowable) values
       ('${C1}', 'Meals', 'businessEntertainmentCosts', true), ('${C1}', 'Office', 'adminCosts', false);
@@ -98,10 +101,14 @@ describe("migration 0139", () => {
       "7": null,
       "8": "Coffee",
       "9": "Tax payments",
+      "10": null,
+      "11": null,
     });
     expect(
-      await pick("select external_id, suggested_category, suggested_category_reason from bank_transactions where external_id in ('6', '7') order by external_id"),
+      await pick("select external_id, suggested_category, suggested_category_reason from bank_transactions where external_id in ('6', '7', '10', '11') order by external_id"),
     ).toEqual([
+      { external_id: "10", suggested_category: "Software", suggested_category_reason: "r" },
+      { external_id: "11", suggested_category: "Subsistence", suggested_category_reason: "r" },
       { external_id: "6", suggested_category: "Software", suggested_category_reason: "r" },
       { external_id: "7", suggested_category: null, suggested_category_reason: null },
     ]);
@@ -109,9 +116,26 @@ describe("migration 0139", () => {
       aviva: "Insurance",
       pret: "Subsistence",
       none: null,
+      adobe: "Software",
     });
     expect((await pick("select name from bank_spending_categories")).map((r) => r.name)).toEqual(["Coffee"]);
-    expect((await pick("select category from itsa_category_mappings")).map((r) => r.category)).toEqual(["Office"]);
+    // The company's choice for Meals now applies to Subsistence, where its Meals expenses went,
+    // so its quarterly figures are the same as before.
+    expect(await pick("select company_id, category, line, disallowable from itsa_category_mappings order by category")).toEqual([
+      { company_id: C1, category: "Office", line: "adminCosts", disallowable: false },
+      { company_id: C1, category: "Subsistence", line: "businessEntertainmentCosts", disallowable: true },
+    ]);
+  });
+
+  it("keeps a Subsistence choice the company already has over its Meals one", async () => {
+    await seedOldData();
+    await client.exec(
+      `insert into itsa_category_mappings (company_id, category, line, disallowable) values ('${C1}', 'Subsistence', 'carVanTravelExpenses', false)`,
+    );
+    await runMigration();
+    expect(await pick("select category, line, disallowable from itsa_category_mappings where category in ('Meals', 'Subsistence')")).toEqual([
+      { category: "Subsistence", line: "carVanTravelExpenses", disallowable: false },
+    ]);
   });
 
   it("refuses Meals once it has run", async () => {
@@ -161,6 +185,7 @@ describe("migration 0139", () => {
         await pick("select * from expenses order by id"),
         await pick("select id, spending_category, suggested_category from bank_transactions order by id"),
         await pick("select * from category_rules order by id"),
+        await pick("select * from itsa_category_mappings order by category"),
         await pick("select * from bank_spending_categories order by id"),
       ]);
     const before = await snapshot();

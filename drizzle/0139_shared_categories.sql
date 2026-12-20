@@ -57,6 +57,21 @@ UPDATE "bank_transactions"
 SET "suggested_category" = NULL, "suggested_category_reason" = NULL, "suggested_category_source" = NULL
 WHERE "suggested_category" = 'REVENUE';--> statement-breakpoint
 
+UPDATE "bank_transactions" t SET "suggested_category" = b.name
+FROM (VALUES
+  ('Stock and materials'), ('Construction subcontractors'), ('Subcontractors and freelancers'),
+  ('Staff costs'), ('Travel'), ('Vehicle and fuel'), ('Subsistence'), ('Rent and rates'),
+  ('Utilities'), ('Insurance'), ('Repairs and maintenance'), ('Office'), ('Phone and internet'),
+  ('Software'), ('Marketing'), ('Client entertainment'), ('Loan interest'), ('Bank charges'),
+  ('Professional fees'), ('Equipment'), ('Training'), ('Subscriptions and memberships'),
+  ('Charity donations'), ('Other'), ('Tax payments')
+) AS b(name)
+WHERE lower(t."suggested_category") = lower(b.name) AND t."suggested_category" <> b.name
+  AND t."suggested_category" NOT IN ('ACCOUNTANCY_FEES', 'ADMIN', 'BUSINESS_ENTERTAINMENT', 'CHARITY', 'EQUIPMENT', 'FOOD_AND_DRINK', 'INSURANCE', 'MARKETING', 'OTHER', 'PROFESSIONAL_SERVICES', 'REVENUE', 'SOFTWARE_AND_SUBSCRIPTIONS', 'STAFF', 'TAX', 'TRAVEL', 'WORKPLACE');--> statement-breakpoint
+
+UPDATE "bank_transactions" SET "suggested_category" = 'Subsistence'
+WHERE lower(trim("suggested_category")) IN ('meals', 'food and drink', 'food & drink');--> statement-breakpoint
+
 -- 6. Payee rules: renamed the same way; REVENUE rules removed.
 UPDATE "category_rules" r SET "category" = m.new_name
 FROM (VALUES
@@ -68,6 +83,18 @@ FROM (VALUES
   ('TRAVEL', 'Travel'), ('WORKPLACE', 'Rent and rates')
 ) AS m(old_name, new_name)
 WHERE r."category" = m.old_name;--> statement-breakpoint
+
+UPDATE "category_rules" r SET "category" = b.name
+FROM (VALUES
+  ('Stock and materials'), ('Construction subcontractors'), ('Subcontractors and freelancers'),
+  ('Staff costs'), ('Travel'), ('Vehicle and fuel'), ('Subsistence'), ('Rent and rates'),
+  ('Utilities'), ('Insurance'), ('Repairs and maintenance'), ('Office'), ('Phone and internet'),
+  ('Software'), ('Marketing'), ('Client entertainment'), ('Loan interest'), ('Bank charges'),
+  ('Professional fees'), ('Equipment'), ('Training'), ('Subscriptions and memberships'),
+  ('Charity donations'), ('Other'), ('Tax payments')
+) AS b(name)
+WHERE lower(r."category") = lower(b.name) AND r."category" <> b.name
+  AND r."category" NOT IN ('ACCOUNTANCY_FEES', 'ADMIN', 'BUSINESS_ENTERTAINMENT', 'CHARITY', 'EQUIPMENT', 'FOOD_AND_DRINK', 'INSURANCE', 'MARKETING', 'OTHER', 'PROFESSIONAL_SERVICES', 'REVENUE', 'SOFTWARE_AND_SUBSCRIPTIONS', 'STAFF', 'TAX', 'TRAVEL', 'WORKPLACE');--> statement-breakpoint
 
 UPDATE "category_rules" SET "category" = 'Subsistence' WHERE lower(trim("category")) IN ('meals', 'food and drink', 'food & drink');--> statement-breakpoint
 
@@ -87,7 +114,14 @@ WHERE lower(c."name") = lower(b.name) AND c."name" NOT IN ('ACCOUNTANCY_FEES', '
 
 DELETE FROM "bank_spending_categories" WHERE lower(trim("name")) IN ('meals', 'food and drink', 'food & drink');--> statement-breakpoint
 
--- 8. Nothing is filed under Meals any more, so a saved HMRC line choice for it goes.
+-- 8. A company's saved HMRC line choice for Meals now applies to Subsistence, where its
+--    Meals expenses went, so figures already sent to HMRC this year don't change. Then the
+--    Meals choice goes, as nothing is filed under Meals any more.
+INSERT INTO "itsa_category_mappings" ("company_id", "category", "line", "disallowable", "updated_by_user_id", "updated_at")
+SELECT "company_id", 'Subsistence', "line", "disallowable", "updated_by_user_id", "updated_at"
+FROM "itsa_category_mappings" WHERE "category" = 'Meals'
+ON CONFLICT ("company_id", "category") DO NOTHING;--> statement-breakpoint
+
 DELETE FROM "itsa_category_mappings" WHERE "category" = 'Meals';--> statement-breakpoint
 
 ALTER TABLE "expenses" ADD CONSTRAINT "expenses_category_known" CHECK ("expenses"."category" is null or "expenses"."category" in (

@@ -141,6 +141,23 @@ changes AS (
   JOIN starling_map m ON m.old_name = tx.suggested_category
 
   UNION ALL
+  -- 5b. Waiting suggestions that are a shared category apart from letter case,
+  --     or a Meals label: spelt the built-in way.
+  SELECT co.id, co.name, co.entity_type,
+         'bank suggestion', 'bank_transactions', tx.id, tx.booked_at,
+         coalesce(tx.counterparty, tx.description, tx.reference, 'Bank transaction'),
+         tx.amount_pence,
+         tx.suggested_category,
+         CASE WHEN lower(trim(tx.suggested_category)) IN ('meals', 'food and drink', 'food & drink')
+              THEN 'Subsistence' ELSE s.name END,
+         'Suggestion renamed'
+  FROM tx JOIN co ON co.id = tx.company_id
+  LEFT JOIN shared s ON lower(s.name) = lower(tx.suggested_category)
+  WHERE tx.suggested_category NOT IN (SELECT old_name FROM starling_map)
+    AND ((s.name IS NOT NULL AND s.name <> tx.suggested_category)
+         OR lower(trim(tx.suggested_category)) IN ('meals', 'food and drink', 'food & drink'))
+
+  UNION ALL
   -- 6. "Always use this category" payee rules with a Starling label.
   SELECT co.id, co.name, co.entity_type,
          'payee rule', 'category_rules', r.id, NULL::date,
@@ -149,6 +166,16 @@ changes AS (
          CASE WHEN m.new_name IS NULL THEN 'Rule removed' ELSE 'Rule renamed' END
   FROM category_rules r JOIN co ON co.id = r.company_id
   JOIN starling_map m ON m.old_name = r.category
+
+  UNION ALL
+  -- 6a. Payee rules that are a shared category apart from letter case ("software").
+  SELECT co.id, co.name, co.entity_type,
+         'payee rule', 'category_rules', r.id, NULL::date,
+         r.payee_label, NULL::integer,
+         r.category, s.name, 'Rule renamed: spelling matched to the built-in category'
+  FROM category_rules r JOIN co ON co.id = r.company_id
+  JOIN shared s ON lower(s.name) = lower(r.category) AND s.name <> r.category
+  WHERE r.category NOT IN (SELECT old_name FROM starling_map)
 
   UNION ALL
   -- 6b. Payee rules with a custom Meals label.
@@ -215,24 +242,27 @@ changes AS (
     AND lower(trim(rm.income_category)) = 'refund'
 
   UNION ALL
-  -- 10. Saved HMRC line choices for Meals. Once the expenses move to
-  --     Subsistence, Meals has nothing left in it and the choice is deleted.
-  --     Where it differed from Subsistence's default (car, van and travel,
-  --     allowable), the company's quarterly figures change: shown separately.
+  -- 10. Saved HMRC line choices for Meals. The choice is carried over to
+  --     Subsistence, where the Meals expenses go, so the company's figures
+  --     stay the same; then the Meals row is deleted. Only if the company
+  --     somehow already has a Subsistence choice does Meals' choice give way.
   SELECT co.id, co.name, co.entity_type,
          'HMRC line choice', 'itsa_category_mappings', im.id, NULL::date,
          im.category, NULL::integer,
          im.line || CASE WHEN im.disallowable THEN ' (disallowable)' ELSE '' END,
-         'carVanTravelExpenses',
+         coalesce(sub.line || CASE WHEN sub.disallowable THEN ' (disallowable)' ELSE '' END,
+                  im.line || CASE WHEN im.disallowable THEN ' (disallowable)' ELSE '' END),
          CASE
-           WHEN im.line = 'carVanTravelExpenses' AND NOT im.disallowable
-             THEN 'Deleted: same as the Subsistence default, so no figures change'
-           ELSE 'FIGURES CHANGE: this company chose a different line or treatment for Meals. '
-                || 'Its Meals expenses (' || (
-                  SELECT count(*) FROM expenses e2 WHERE e2.company_id = im.company_id AND e2.category = 'Meals'
-                ) || ') move to Subsistence''s default unless kept apart'
+           WHEN sub.id IS NULL
+             THEN 'Carried over to Subsistence: figures unchanged. Future Subsistence expenses follow it too ('
+                  || (SELECT count(*) FROM expenses e2 WHERE e2.company_id = im.company_id AND e2.category = 'Meals')
+                  || ' Meals expenses move)'
+           WHEN sub.line = im.line AND sub.disallowable = im.disallowable
+             THEN 'Deleted: Subsistence already has the same choice, so no figures change'
+           ELSE 'FIGURES CHANGE: Subsistence already has a different saved choice, which its Meals expenses will follow'
          END
   FROM itsa_category_mappings im JOIN co ON co.id = im.company_id
+  LEFT JOIN itsa_category_mappings sub ON sub.company_id = im.company_id AND sub.category = 'Subsistence'
   WHERE im.category = 'Meals'
 
   UNION ALL

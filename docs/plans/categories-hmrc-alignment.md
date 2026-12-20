@@ -139,7 +139,7 @@ The schema migration `drizzle/0139_shared_categories.sql` makes the changes the 
 3. Payee rules: renamed, `REVENUE` rules deleted.
 4. Expenses with `mileage_miles` set: category set to Mileage.
 5. Expenses on Meals, bank labels and payee rules for food and drink (Starling's `FOOD_AND_DRINK` and custom Meals labels): set to Subsistence. Custom Meals labels are removed from the catalogue.
-6. Saved HMRC choices for Meals are deleted, as nothing is filed under Meals any more. Where a company had chosen a different line or treatment for Meals (for example business entertainment, disallowable), its figures change: the preview lists these as "FIGURES CHANGE" (see Open points).
+6. A saved HMRC choice for Meals is carried over to Subsistence, where those expenses go, so figures already sent to HMRC this year don't change; then the Meals choice is deleted. Future Subsistence expenses at that company follow the same choice until someone changes it on the Income tax categories page.
 7. Refund explanations are kept as they are, with no cost chosen yet.
 
 Demo company data is updated in `src/lib/demo` and `src/db/seed-promo-demo.ts` instead.
@@ -161,5 +161,5 @@ Each PR runs `verify-change`. Rules from `CLAUDE.md` that apply: every query fil
 
 ## Open points
 
-1. Companies that saved their own HMRC choice for Meals. If any show up in the preview, decide whether their Meals expenses still become Subsistence, or follow their saved choice (for example to Client entertainment).
+1. Companies that saved their own HMRC choice for Meals keep it, now on Subsistence. The preview lists them as "Carried over to Subsistence". If one had chosen business entertainment, its genuine subsistence costs will also be treated that way until someone changes the choice or moves client meals to Client entertainment.
 2. Moving all food and drink to Subsistence makes client meals allowable unless someone recategorises them as Client entertainment. That is a judgement for each business, so the Subsistence check note on the Income tax categories page will say so.
