@@ -1,3 +1,5 @@
+import { RefundsToSort } from "@/components/bank/refunds-to-sort";
+import { listRefundsToSort } from "@/lib/bank/refunds-to-sort";
 import { guardTenantPage, hasPermission } from "@/lib/auth";
 import { recordScopeFor, forAccountant } from "@/lib/accountant/record-scope";
 import { countBankAccounts, listBankTransactions } from "@/lib/bank/queries";
@@ -105,6 +107,7 @@ export default async function TransactionsPage({
     incomeCategories,
     bankAccountCount,
     accountCards,
+    refundsToSort,
   ] = await Promise.all([
     listBankTransactions(companyId, { ...listFilters, scope: inPack ? "pack" : "all" }),
     getBankTransactionSummary(companyId, summaryFilters, await getDateFormat()),
@@ -114,6 +117,7 @@ export default async function TransactionsPage({
     listIncomeCategoryNames(companyId),
     countBankAccounts(companyId),
     inPack ? [] : listBankAccountCards(companyId),
+    listRefundsToSort(companyId),
   ]);
   const queries = await recordQueriesFor(role, companyId, "bank_transaction", listedRows.map((r) => r.id));
   const rows = (inPack ? listedRows.map(forAccountant) : listedRows).map((r) => ({
@@ -168,6 +172,15 @@ export default async function TransactionsPage({
       ) : null}
 
       <TransactionsSummaryStrip summary={standing} />
+
+      <RefundsToSort
+        className="mt-6"
+        rows={refundsToSort}
+        canWrite={canWrite && !inPack}
+        showAllHref={
+          params.reconciliation === "refund_to_sort" ? undefined : "/transactions?reconciliation=refund_to_sort"
+        }
+      />
 
       <div className="mt-6">
         <div>

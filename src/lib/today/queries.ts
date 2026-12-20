@@ -11,6 +11,7 @@ import { recentlyReminded, remindableInvoiceIds } from "@/lib/invoices/remind-no
 import { addDays } from "@/lib/ledger/corporation-tax";
 import { formatGBP } from "@/lib/money";
 import { getReimbursementBalances } from "@/lib/reimbursements/queries";
+import { countRefundsToSort } from "@/lib/bank/refunds-to-sort";
 import type { Permission } from "@/lib/roles";
 import { rankToday, type TodayCandidate, type TodayItem } from "@/lib/today/rank";
 
@@ -54,13 +55,14 @@ export async function getTodayCandidates(
   const records = can("records:read");
   const filing = can("filing:read");
   const accounts = can("accounts:read");
-  const [overdue, bank, receipts, deadlines, milestones, reimbursements] = await Promise.all([
+  const [overdue, bank, receipts, deadlines, milestones, reimbursements, refunds] = await Promise.all([
     records ? listOverdueInvoices(companyId, CHASE_CANDIDATES) : [],
     records ? getBankReconciledThrough(companyId) : null,
     records ? countPendingReceipts(companyId) : 0,
     filing ? getUpcomingDeadlines(companyId, TODAY_DEADLINE_DAYS, today) : [],
     accounts ? listMilestonesReadyToBill(companyId, today) : [],
     records ? getReimbursementBalances(companyId) : [],
+    records ? countRefundsToSort(companyId) : 0,
   ]);
 
   const write = can("accounts:write");
@@ -132,6 +134,21 @@ export async function getTodayCandidates(
       amountPence: 0,
       count: receipts,
       minutes: Math.min(receipts * 2, 30),
+    });
+  }
+
+  if (refunds > 0) {
+    candidates.push({
+      key: "refunds",
+      kind: "refunds",
+      title: `Sort ${plural(refunds, "refund", "refunds")}`,
+      detail: "Say which cost each one refunds",
+      href: "/transactions?reconciliation=refund_to_sort",
+      actionLabel: "Sort refunds",
+      dueInDays: null,
+      amountPence: 0,
+      count: refunds,
+      minutes: Math.min(refunds * 2, 20),
     });
   }
 

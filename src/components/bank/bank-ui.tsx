@@ -42,6 +42,8 @@ import {
   isSelectableBankCategory,
 } from "@/lib/bank/categories";
 import { incomeCategorySelectOptions } from "@/lib/bank/income-categories";
+import { REFUND_INCOME_CATEGORY } from "@/lib/bank/credit-explain";
+import { categoryOptionGroups } from "@/lib/categories/catalogue";
 import type { MatchScoreBreakdown } from "@/lib/bank/match";
 import { explainMatch } from "@/lib/bookkeeper/explain";
 import { cn } from "@/lib/utils";
@@ -734,8 +736,10 @@ export function ExplainCreditDialog({
   const [error, setError] = useState<string | null>(null);
   const [matchType, setMatchType] = useState<string>("other_income");
   const [incomeCategory, setIncomeCategory] = useState("Interest");
+  const [refundCategory, setRefundCategory] = useState("");
   const [note, setNote] = useState("");
-  const categoryOptions = incomeCategorySelectOptions(incomeCategories);
+  const incomeOptions = incomeCategorySelectOptions(incomeCategories);
+  const isRefund = matchType === "other_income" && incomeCategory === REFUND_INCOME_CATEGORY;
 
   const handleClose = () => {
     if (!pending) onClose();
@@ -776,12 +780,29 @@ export function ExplainCreditDialog({
               onChange={(e) => setIncomeCategory(e.target.value)}
               disabled={pending}
             >
-              {categoryOptions.map((c) => (
+              {incomeOptions.map((c) => (
                 <option key={c.value} value={c.value}>
                   {c.label}
                 </option>
               ))}
             </Select>
+          </div>
+        ) : null}
+        {isRefund ? (
+          <div>
+            <Label htmlFor="explain-refund-of">Refund of</Label>
+            <Select
+              id="explain-refund-of"
+              value={refundCategory}
+              onChange={(e) => setRefundCategory(e.target.value)}
+              disabled={pending}
+            >
+              <option value="">Choose the cost it refunds</option>
+              {categoryOptions(categoryOptionGroups("refund"))}
+            </Select>
+            <p className="mt-1 text-xs text-muted">
+              The refund reduces this cost in your accounts and tax figures, instead of counting as income.
+            </p>
           </div>
         ) : null}
         <div>
@@ -808,11 +829,16 @@ export function ExplainCreditDialog({
           disabled={pending}
           onClick={() => {
             setError(null);
+            if (isRefund && !refundCategory) {
+              setError("Choose which cost this refunds");
+              return;
+            }
             startTransition(async () => {
               const explanation = {
                 matchType,
                 incomeCategory:
                   matchType === "other_income" ? incomeCategory : null,
+                refundCategory: isRefund ? refundCategory || null : null,
                 note: note.trim() || null,
               };
               const result =

@@ -1,4 +1,8 @@
 import { isBuiltinIncomeCategory } from "@/lib/bank/income-categories";
+import { refundCategoryName } from "@/lib/categories/catalogue";
+
+/** The built-in income category whose payments can reduce a cost instead. */
+export const REFUND_INCOME_CATEGORY = "Refund";
 
 export const CREDIT_EXPLAIN_TYPES = [
   "other_income",
@@ -11,12 +15,15 @@ export type CreditExplainType = (typeof CREDIT_EXPLAIN_TYPES)[number];
 export type CreditExplainInput = {
   matchType: CreditExplainType;
   incomeCategory?: string | null;
+  /** Required for a Refund: the expense category it refunds. */
+  refundCategory?: string | null;
   note?: string | null;
 };
 
 export type CreditExplainParsed = {
   matchType: CreditExplainType;
   incomeCategory: string | null;
+  refundCategory: string | null;
   note: string | null;
 };
 
@@ -46,11 +53,19 @@ export function parseCreditExplainInput(
     if (isBuiltinIncomeCategory(resolvedCategory) && resolvedCategory === "Other" && !note) {
       return { ok: false, error: "Add a note when the category is Other" };
     }
+    let refundCategory: string | null = null;
+    if (resolvedCategory === REFUND_INCOME_CATEGORY) {
+      refundCategory = refundCategoryName(input.refundCategory);
+      if (!refundCategory) {
+        return { ok: false, error: "Choose which cost this refunds" };
+      }
+    }
     return {
       ok: true,
       value: {
         matchType: "other_income",
         incomeCategory: resolvedCategory,
+        refundCategory,
         note,
       },
     };
@@ -61,6 +76,7 @@ export function parseCreditExplainInput(
     value: {
       matchType: input.matchType,
       incomeCategory: null,
+      refundCategory: null,
       note,
     },
   };
@@ -69,11 +85,14 @@ export function parseCreditExplainInput(
 export function creditExplainLabel(match: {
   matchType: string;
   incomeCategory?: string | null;
+  refundCategory?: string | null;
   note?: string | null;
 }): string {
   if (match.matchType === "other_income") {
     const cat = match.incomeCategory?.trim() || "Other income";
-    const base = `Other income · ${cat}`;
+    const base = match.refundCategory
+      ? `Refund of ${match.refundCategory}`
+      : `Other income · ${cat}`;
     return match.note?.trim() ? `${base}: ${match.note.trim()}` : base;
   }
   if (match.matchType === "transfer") {

@@ -8,7 +8,10 @@ import type { ItsaPeriod } from "@/lib/income-tax/periods";
 import { buildPeriodSummary, type PeriodSummary, type SummaryInput } from "@/lib/income-tax/summary";
 import { formatExpenseRef } from "@/lib/references";
 import { loadYearEndData } from "@/lib/year-end/data";
-import { deriveFigures } from "@/lib/year-end/figures";
+import { deriveFigures, refundCategoryOf } from "@/lib/year-end/figures";
+
+/** The built-in income category for bank interest. */
+const INTEREST_INCOME_CATEGORY = "Interest";
 
 /** The business's saved category mappings. */
 export async function getCategoryMappings(companyId: string): Promise<Map<string, CategoryMapping>> {
@@ -26,7 +29,13 @@ export async function getCategoryMappings(companyId: string): Promise<Map<string
 }
 
 export type ItsaSummaryResult =
-  | { ok: true; summary: PeriodSummary; basis: "cash" | "accruals" }
+  | {
+      ok: true;
+      summary: PeriodSummary;
+      basis: "cash" | "accruals";
+      /** Bank interest left out: savings income for the tax return, not business income. */
+      savingsInterestPence: number;
+    }
   | { ok: false; reason: "no_basis" };
 
 /**
@@ -80,17 +89,32 @@ export async function getItsaPeriodSummary(
           })),
         ];
 
+  const label = (t: (typeof figures.otherIncome)[number]) =>
+    t.counterparty ?? t.description ?? t.reference ?? "Bank credit";
+  const incomeCategory = (t: (typeof figures.otherIncome)[number]) =>
+    t.matches.find((m) => m.matchType === "other_income")?.incomeCategory?.trim() || "Other";
+  // A sole trader's bank interest is savings income on the tax return, not business income.
+  const isSavingsInterest = (t: (typeof figures.otherIncome)[number]) =>
+    !data.isLimited && incomeCategory(t).toLowerCase() === INTEREST_INCOME_CATEGORY.toLowerCase();
+  const income = figures.otherIncome.filter((t) => refundCategoryOf(t) === null);
+
   const summary = buildPeriodSummary({
     basis,
     fixedAssetThresholdPence: data.company.fixedAssetThresholdPence,
     turnover,
-    otherIncome: figures.otherIncome.map((t) => ({
-      id: t.id,
-      date: t.bookedAt,
-      label: t.counterparty ?? t.description ?? t.reference ?? "Bank credit",
-      category: t.matches.find((m) => m.matchType === "other_income")?.incomeCategory?.trim() || "Other",
-      pence: t.amountPence,
-    })),
+    otherIncome: income
+      .filter((t) => !isSavingsInterest(t))
+      .map((t) => ({
+        id: t.id,
+        date: t.bookedAt,
+        label: label(t),
+        category: incomeCategory(t),
+        pence: t.amountPence,
+      })),
+    refunds: figures.otherIncome.flatMap((t) => {
+      const category = refundCategoryOf(t);
+      return category ? [{ id: t.id, date: t.bookedAt, label: label(t), category, pence: t.amountPence }] : [];
+    }),
     expenses: figures.periodExpenses.map((e) => ({
       id: e.id,
       ref: figures.expenseRef.get(e.id) ?? formatExpenseRef(e.refNumber),
@@ -112,7 +136,8 @@ export async function getItsaPeriodSummary(
           })),
     mappings,
   });
-  return { ok: true, summary, basis };
+  const savingsInterestPence = income.filter(isSavingsInterest).reduce((t, x) => t + x.amountPence, 0);
+  return { ok: true, summary, basis, savingsInterestPence };
 }
 
 export interface MappingInput {

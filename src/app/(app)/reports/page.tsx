@@ -1,4 +1,5 @@
 import { Download } from "lucide-react";
+import { formatGBP } from '@/lib/money';
 import { guardTenantPage, hasPermission } from '@/lib/auth';
 import { financialYearStartDate, monthName, todayIsoDate } from '@/lib/dates';
 import { InvoiceCutoverCard } from '@/components/reports/invoice-cutover-card';
@@ -190,6 +191,9 @@ export default async function ReportsPage({
                             ),
                             note:
                                 [
+                                    pnl.refundsPence > 0
+                                        ? `After ${formatGBP(pnl.refundsPence)} of refunds`
+                                        : null,
                                     pnl.writeOffPence > 0
                                         ? `Includes ${pnl.writeOffFormatted} of invoices written off`
                                         : null,

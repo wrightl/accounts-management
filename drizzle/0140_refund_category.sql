@@ -1,0 +1,1 @@
+ALTER TABLE "reconciliation_matches" ADD COLUMN "refund_category" text;

@@ -397,6 +397,17 @@ export function bankListWhere(
     if (filters.reconciliation === 'unreconciled') {
         conditions.push(sql`NOT ${confirmedReconciliationExists}`);
     }
+    if (filters.reconciliation === 'refund_to_sort') {
+        // A Refund with no cost named yet: it still counts as income.
+        conditions.push(sql`EXISTS (
+          SELECT 1 FROM ${reconciliationMatches}
+          WHERE ${reconciliationMatches.bankTransactionId} = ${bankTransactions.id}
+            AND ${reconciliationMatches.confirmed} = true
+            AND ${reconciliationMatches.matchType} = 'other_income'
+            AND lower(${reconciliationMatches.incomeCategory}) = 'refund'
+            AND ${reconciliationMatches.refundCategory} IS NULL
+        )`);
+    }
     if (filters.labels?.length) {
         conditions.push(sql`EXISTS (
           SELECT 1 FROM ${bankTransactionLabels}
@@ -1877,6 +1888,7 @@ export async function explainBankCredits(
                     bankTransactionId,
                     matchType: parsed.value.matchType,
                     incomeCategory: parsed.value.incomeCategory,
+                    refundCategory: parsed.value.refundCategory,
                     note: parsed.value.note,
                     confirmed: true,
                 })),
