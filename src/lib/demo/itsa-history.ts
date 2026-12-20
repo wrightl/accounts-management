@@ -31,8 +31,6 @@ export const DEMO_MTD_FROM = "2026-04-06";
  * Only the ones Alfa can't be sure of need saying; the rest follow the defaults.
  */
 const CONFIRMED: Record<string, CategoryMapping> = {
-  // The demo's meals are coffee and lunches with clients: entertainment, which isn't allowable.
-  Meals: { line: "businessEntertainmentCosts", disallowable: true },
   Office: { line: "adminCosts", disallowable: false },
   Equipment: { line: "otherExpenses", disallowable: false },
   Other: { line: "otherExpenses", disallowable: false },

@@ -201,7 +201,10 @@ const expenseInput = z.object({
     .refine((v) => v > 0, "Enter an amount above zero")
     .describe("Total paid in pounds, including any VAT"),
   spentOn: isoDate.optional().describe("Defaults to today"),
-  category: z.enum(EXPENSE_CATEGORIES).optional(),
+  category: z
+    .enum(EXPENSE_CATEGORIES)
+    .optional()
+    .describe("Meals with clients go in Client entertainment; other food and drink in Subsistence. Fuel and car costs in Vehicle and fuel"),
   taxCode: z
     .enum(TAX_CODES)
     .optional()

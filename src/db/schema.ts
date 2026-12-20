@@ -1067,9 +1067,14 @@ export const expenses = pgTable(
     check("expenses_tax_code_rate", taxCodeMatchesRate(t)),
     check(
       "expenses_category_known",
+      // EXPENSE_CATEGORIES (from src/lib/categories/catalogue.ts), in the same order; tests/unit/category-catalogue.test.ts checks this.
       sql`${t.category} is null or ${t.category} in (
-        'Travel', 'Meals', 'Software', 'Office', 'Marketing',
-        'Professional fees', 'Equipment', 'Training', 'Other'
+        'Stock and materials', 'Construction subcontractors', 'Subcontractors and freelancers',
+        'Staff costs', 'Travel', 'Vehicle and fuel', 'Mileage', 'Subsistence',
+        'Rent and rates', 'Utilities', 'Insurance', 'Use of home', 'Repairs and maintenance',
+        'Office', 'Phone and internet', 'Software', 'Marketing', 'Client entertainment',
+        'Loan interest', 'Bank charges', 'Professional fees', 'Equipment', 'Training',
+        'Subscriptions and memberships', 'Charity donations', 'Other'
       )`,
     ),
     check("expenses_ref_number_assigned", sql`${t.refNumber} > 0`),

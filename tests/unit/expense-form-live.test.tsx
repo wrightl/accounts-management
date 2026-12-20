@@ -159,3 +159,34 @@ describe("foreign currency amounts", () => {
     expect((screen.getByLabelText(/^Amount in GBP/) as HTMLInputElement).value).toBe("16.2");
   });
 });
+
+describe("mileage claims", () => {
+  const box = () => screen.getByLabelText(/Log as mileage allowance/) as HTMLInputElement;
+  const miles = () => screen.queryByLabelText(/^Miles/);
+  const category = () => screen.getByLabelText(/^Category/).textContent;
+
+  it("files a claim as Mileage while it's ticked, and goes back to Travel when unticked", () => {
+    renderExpensePage();
+    choose(/^Category/, "Travel");
+
+    fireEvent.click(box());
+    expect(box().checked).toBe(true);
+    expect(category()).toContain("Mileage");
+    expect(miles()).toBeTruthy();
+
+    fireEvent.click(box());
+    expect(category()).toContain("Travel");
+    expect(miles()).toBeNull();
+  });
+
+  it("starts a claim when Mileage is picked, and ends it when another category is", () => {
+    renderExpensePage();
+    choose(/^Category/, "Mileage");
+    expect(box().checked).toBe(true);
+    expect(miles()).toBeTruthy();
+
+    choose(/^Category/, "Office");
+    expect(screen.queryByLabelText(/Log as mileage allowance/)).toBeNull();
+    expect(miles()).toBeNull();
+  });
+});

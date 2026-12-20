@@ -8,6 +8,7 @@ import { bankAccounts, bankTransactions } from "@/db/schema";
 import { rowOfCompany } from "@/lib/tenant-scope";
 import { BULK_MODEL, aiGatewayConfigured } from "@/lib/ai/models";
 import { BANK_SPENDING_CATEGORIES, formatBankCategory } from "@/lib/bank/categories";
+import { findCategory } from "@/lib/categories/catalogue";
 import { listBankSpendingCategoryNames } from "@/lib/bank/spending-categories";
 import { learnCategories, suggestFromHistory } from "@/lib/bookkeeper/learn";
 import { formatGBP } from "@/lib/money";
@@ -94,7 +95,12 @@ Choose one category per payment from the allowed list, using the exact value giv
 Give a reason of at most 15 words in plain English, e.g. "Adobe sells design software subscriptions."
 Follow the company's own earlier choices for similar payees.`,
     prompt: JSON.stringify({
-      allowedCategories: categories.map((value) => ({ value, label: formatBankCategory(value) })),
+      allowedCategories: categories.map((value) => {
+        const builtin = findCategory(value);
+        return builtin?.forBank
+          ? { value, label: builtin.name, meaning: builtin.hint }
+          : { value, label: formatBankCategory(value) };
+      }),
       earlierChoices: examples,
       payments: rows.map((r) => ({
         id: r.id,

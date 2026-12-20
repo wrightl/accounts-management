@@ -25,6 +25,8 @@ export type SelectOption = {
   value: string;
   label: ReactNode;
   disabled?: boolean;
+  /** The heading it sits under, from an `<optgroup>`. */
+  group?: string;
 };
 
 type MenuPosition = {
@@ -74,10 +76,10 @@ function optionValue(value: unknown): string {
   return String(value);
 }
 
-function optionsFromChildren(children: ReactNode): SelectOption[] {
-  const opts: SelectOption[] = [];
+function optionsFromChildren(children: ReactNode, group?: string, opts: SelectOption[] = []): SelectOption[] {
   Children.forEach(children, (child) => {
-    if (isValidElement(child) && child.type === "option") {
+    if (!isValidElement(child)) return;
+    if (child.type === "option") {
       const props = (child as ReactElement<{ value?: string | number; disabled?: boolean; children?: ReactNode }>)
         .props;
       const value = optionValue(props.value);
@@ -85,7 +87,11 @@ function optionsFromChildren(children: ReactNode): SelectOption[] {
         value,
         label: props.children ?? value,
         disabled: props.disabled,
+        group,
       });
+    } else if (child.type === "optgroup") {
+      const props = (child as ReactElement<{ label?: string; children?: ReactNode }>).props;
+      optionsFromChildren(props.children, props.label, opts);
     }
   });
   return opts;
@@ -302,7 +308,18 @@ export function Select({
           const enabledIdx = enabledOptions.indexOf(opt);
           const isHighlighted = enabledIdx === highlight;
           const isSelected = opt.value === value;
-          return (
+          const heading =
+            opt.group && opt.group !== options[i - 1]?.group ? (
+              <li
+                key={`group-${opt.group}-${i}`}
+                role="presentation"
+                className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide text-muted"
+              >
+                {opt.group}
+              </li>
+            ) : null;
+          return [
+            heading,
             <li
               key={`${opt.value}-${i}`}
               role="option"
@@ -327,8 +344,8 @@ export function Select({
               {isSelected ? (
                 <Check className="h-4 w-4 shrink-0 text-navy" aria-hidden />
               ) : null}
-            </li>
-          );
+            </li>,
+          ];
         })}
       </ul>
     ) : null;

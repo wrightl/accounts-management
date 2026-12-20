@@ -1,21 +1,18 @@
-/** Managed expense categories for consistent reporting. */
-export const EXPENSE_CATEGORIES = [
-  "Travel",
-  "Meals",
-  "Software",
-  "Office",
-  "Marketing",
-  "Professional fees",
-  "Equipment",
-  "Training",
-  "Other",
-] as const;
+import { CATEGORY_CATALOGUE, type Category } from "@/lib/categories/catalogue";
 
-export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
+export type ExpenseCategory = Extract<Category, { forExpenses: true }>["name"];
+
+/** Categories an expense can have, in picker order (see CATEGORY_CATALOGUE). */
+export const EXPENSE_CATEGORIES = CATEGORY_CATALOGUE.filter((c) => c.forExpenses).map(
+  (c) => c.name,
+) as unknown as readonly [ExpenseCategory, ...ExpenseCategory[]];
 
 export function isExpenseCategory(value: string): value is ExpenseCategory {
   return (EXPENSE_CATEGORIES as readonly string[]).includes(value);
 }
+
+/** Every mileage claim is filed as Mileage. */
+export const MILEAGE_CATEGORY: ExpenseCategory = "Mileage";
 
 export type ExpenseStatus =
   | "pending"

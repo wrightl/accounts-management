@@ -3,6 +3,9 @@
  * client email is on example.com, which can't receive mail.
  */
 
+import type { BankSpendingCategory } from "@/lib/bank/categories";
+import type { ExpenseCategory as SharedExpenseCategory } from "@/lib/expenses/categories";
+
 export const DEMO_COMPANY = {
   name: "Brightwater Advisory",
   legalName: "Brightwater Advisory Ltd",
@@ -336,31 +339,42 @@ export const DEMO_LABELS = [
 
 export type DemoLabelKey = (typeof DEMO_LABELS)[number]["key"];
 
-export type ExpenseCategory =
+/** The expense categories the demo uses, from the shared list. */
+export type ExpenseCategory = Extract<
+  SharedExpenseCategory,
   | "Travel"
-  | "Meals"
+  | "Mileage"
+  | "Subsistence"
+  | "Client entertainment"
+  | "Staff costs"
   | "Software"
   | "Office"
   | "Marketing"
   | "Professional fees"
   | "Equipment"
   | "Training"
-  | "Other";
+  | "Insurance"
+  | "Other"
+>;
 
-/** Bank spending category for each expense category. */
-export const SPENDING_CATEGORY: Record<ExpenseCategory, string> = {
-  Travel: "TRAVEL",
-  Meals: "BUSINESS_ENTERTAINMENT",
-  Software: "SOFTWARE_AND_SUBSCRIPTIONS",
-  Office: "WORKPLACE",
-  Marketing: "MARKETING",
-  "Professional fees": "PROFESSIONAL_SERVICES",
-  Equipment: "EQUIPMENT",
-  Training: "STAFF",
-  Other: "ADMIN",
+/** Bank spending category for each expense category: the same name, as the list is shared. */
+export const SPENDING_CATEGORY: Record<ExpenseCategory, BankSpendingCategory> = {
+  Travel: "Travel",
+  // Mileage is paid back to the person, not spent on the card; the payment is travel.
+  Mileage: "Travel",
+  Subsistence: "Subsistence",
+  "Client entertainment": "Client entertainment",
+  "Staff costs": "Staff costs",
+  Software: "Software",
+  Office: "Office",
+  Marketing: "Marketing",
+  "Professional fees": "Professional fees",
+  Equipment: "Equipment",
+  Training: "Training",
+  Insurance: "Insurance",
+  Other: "Other",
 };
 
-/** A custom spending category for associate consultants. */
 export const ASSOCIATES_CATEGORY = "Associates";
 
 /** Monthly subscriptions and bills paid on the company card. */
@@ -395,9 +409,9 @@ export const DEMO_TRAVEL = [
 ] as const;
 
 export const DEMO_MEALS = [
-  ["Bean & Leaf Café", "Coffee meeting with client", "Meals", 7, 19, 20],
-  ["The Copper Kettle", "Client lunch", "Meals", 32, 96, 20],
-  ["Harbour Kitchen", "Team lunch after workshop", "Meals", 24, 71, 20],
+  ["Bean & Leaf Café", "Coffee meeting with client", "Client entertainment", 7, 19, 20],
+  ["The Copper Kettle", "Client lunch", "Client entertainment", 32, 96, 20],
+  ["Harbour Kitchen", "Team lunch after workshop", "Staff costs", 24, 71, 20],
 ] as const;
 
 export const DEMO_OCCASIONAL = [
@@ -411,7 +425,7 @@ export const DEMO_OCCASIONAL = [
 export const DEMO_ASSOCIATES = ["Reeve Consulting Ltd", "Clarity Data Ltd", "Hollis Change Partners"] as const;
 
 export const DEMO_SPECIALS = {
-  insurance: { supplier: "Shieldsure Insurance", description: "Professional indemnity and public liability insurance — annual", category: "Other" as ExpenseCategory, amountPence: 68_400, vatRate: 0, month: 1 },
+  insurance: { supplier: "Shieldsure Insurance", description: "Professional indemnity and public liability insurance — annual", category: "Insurance" as ExpenseCategory, amountPence: 68_400, vatRate: 0, month: 1 },
   hosting: { supplier: "Webnest Hosting", description: "Website hosting and domains — annual", category: "Software" as ExpenseCategory, amountPence: 11_520, vatRate: 20, month: 2 },
   laptop: { supplier: "Techbase Direct", description: "Laptop for consultant", category: "Equipment" as ExpenseCategory, amountPence: 149_880, vatRate: 20 },
   monitor: { supplier: "Techbase Direct", description: "27-inch monitor", category: "Equipment" as ExpenseCategory, amountPence: 22_900, vatRate: 20 },

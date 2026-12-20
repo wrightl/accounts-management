@@ -42,7 +42,7 @@ async function seedTransactions() {
       amountPence: 12_000,
       counterparty: "Acme Ltd",
       reference: "INV-100",
-      spendingCategory: "REVENUE",
+      spendingCategory: null,
       raw: { "Balance (GBP)": "1500.00" },
     },
     {
@@ -52,7 +52,7 @@ async function seedTransactions() {
       amountPence: -4_500,
       counterparty: "Trainline",
       reference: "Travel Aug",
-      spendingCategory: "TRAVEL",
+      spendingCategory: "Travel",
     },
     {
       bankAccountId: account.id,
@@ -61,7 +61,7 @@ async function seedTransactions() {
       amountPence: -9_900,
       counterparty: "AWS",
       reference: "Cloud",
-      spendingCategory: "SOFTWARE_AND_SUBSCRIPTIONS",
+      spendingCategory: "Software",
     },
     {
       bankAccountId: account.id,
@@ -70,7 +70,7 @@ async function seedTransactions() {
       amountPence: -1_200,
       counterparty: "Pret",
       reference: "Lunch",
-      spendingCategory: "FOOD_AND_DRINK",
+      spendingCategory: "Subsistence",
     },
   ];
   await db.insert(bankTransactions).values(rows);
@@ -104,11 +104,15 @@ describe("listBankTransactions paging and filters", () => {
     expect(incoming.rows[0].counterparty).toBe("Acme Ltd");
 
     const travel = await listBankTransactions(companyId, {
-      category: "TRAVEL",
+      category: "Travel",
       pageSize: 10,
     });
     expect(travel.total).toBe(1);
     expect(travel.rows[0].counterparty).toBe("Trainline");
+
+    // A link saved before the shared list names Starling's label.
+    const bookmarked = await listBankTransactions(companyId, { category: "TRAVEL", pageSize: 10 });
+    expect(bookmarked.rows.map((r) => r.counterparty)).toEqual(["Trainline"]);
 
     const search = await listBankTransactions(companyId, { q: "aws", pageSize: 10 });
     expect(search.total).toBe(1);

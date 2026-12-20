@@ -825,10 +825,10 @@ describe("bank categories through the assistant", () => {
   });
 
   it("suggests from earlier choices and the bookkeeper, leaving out locked periods, money in and other companies", async () => {
-    await payment("Adobe Creative", "2026-05-01", -2000, { spendingCategory: "SOFTWARE_AND_SUBSCRIPTIONS" });
+    await payment("Adobe Creative", "2026-05-01", -2000, { spendingCategory: "Software" });
     const adobe = await payment("Adobe Creative", "2026-06-01", -2000);
     const train = await payment("Trainline", "2026-06-02", -4200, {
-      suggestedCategory: "TRAVEL",
+      suggestedCategory: "Travel",
       suggestedCategoryReason: "Trainline sells train tickets.",
     });
     const unknown = await payment("Mystery Shop", "2026-06-03", -999);
@@ -849,14 +849,14 @@ describe("bank categories through the assistant", () => {
       expect.objectContaining({ id: unknown, amount: "£9.99", suggestion: null }),
       expect.objectContaining({
         id: train,
-        suggestion: { category: "TRAVEL", label: "Travel", reason: "Trainline sells train tickets." },
+        suggestion: { category: "Travel", label: "Travel", reason: "Trainline sells train tickets." },
       }),
       expect.objectContaining({
         id: adobe,
-        suggestion: expect.objectContaining({ category: "SOFTWARE_AND_SUBSCRIPTIONS" }),
+        suggestion: expect.objectContaining({ category: "Software" }),
       }),
     ]);
-    expect(result.categories).toContainEqual({ value: "TRAVEL", label: "Travel" });
+    expect(result.categories).toContainEqual({ value: "Travel", label: "Travel" });
     // It only read.
     const [row] = await db.select().from(bankTransactions).where(eq(bankTransactions.id, adobe));
     expect(row!.spendingCategory).toBeNull();
@@ -865,7 +865,7 @@ describe("bank categories through the assistant", () => {
   it("sets only the categories accepted, skipping what it mustn't change, and audits them", async () => {
     const train = await payment("Trainline", "2026-06-02", -4200);
     const adobe = await payment("Adobe", "2026-06-03", -2000);
-    const done = await payment("Shop", "2026-06-04", -100, { spendingCategory: "OTHER" });
+    const done = await payment("Shop", "2026-06-04", -100, { spendingCategory: "Other" });
     const locked = await payment("Old Payee", "2026-02-01", -500);
     const [accountB] = await db
       .insert(bankAccounts)
@@ -877,19 +877,19 @@ describe("bank categories through the assistant", () => {
 
     const { isError, json } = await callTool("admin-token", "categorise_bank_payments", {
       payments: [
-        { id: train, category: "TRAVEL" },
-        { id: adobe, category: "Software and subscriptions" },
-        { id: done, category: "TRAVEL" },
-        { id: locked, category: "TRAVEL" },
-        { id: theirs, category: "TRAVEL" },
+        { id: train, category: "Travel" },
+        { id: adobe, category: "software" },
+        { id: done, category: "Travel" },
+        { id: locked, category: "Travel" },
+        { id: theirs, category: "Travel" },
         { id: untouched, category: "Not a real category" },
-        { id: income, category: "TRAVEL" },
+        { id: income, category: "Travel" },
       ],
     });
     expect(isError).toBe(false);
     expect(json.created.changed).toEqual([
       { id: train, category: "Travel" },
-      { id: adobe, category: "Software and subscriptions" },
+      { id: adobe, category: "Software" },
     ]);
     expect(json.created.notChanged.map((n: { id: string }) => n.id)).toEqual([done, locked, theirs, untouched, income]);
     expect(json.openInAlfa).toBe("http://localhost/transactions");
@@ -897,9 +897,9 @@ describe("bank categories through the assistant", () => {
     const rows = new Map(
       (await db.select().from(bankTransactions)).map((r) => [r.id, r.spendingCategory]),
     );
-    expect(rows.get(train)).toBe("TRAVEL");
-    expect(rows.get(adobe)).toBe("SOFTWARE_AND_SUBSCRIPTIONS");
-    expect(rows.get(done)).toBe("OTHER");
+    expect(rows.get(train)).toBe("Travel");
+    expect(rows.get(adobe)).toBe("Software");
+    expect(rows.get(done)).toBe("Other");
     expect(rows.get(locked)).toBeNull();
     expect(rows.get(theirs)).toBeNull();
     expect(rows.get(untouched)).toBeNull();
@@ -917,41 +917,41 @@ describe("bank categories through the assistant", () => {
     const cafe = await payment("Cafe", "2026-06-03", -200);
     const train = await payment("Trainline", "2026-07-04", -300);
     beforeCategorySave.run = async (value) => {
-      if (value === "OTHER") {
-        await db.update(bankTransactions).set({ spendingCategory: "FOOD_AND_DRINK" }).where(eq(bankTransactions.id, shop));
+      if (value === "Other") {
+        await db.update(bankTransactions).set({ spendingCategory: "Subsistence" }).where(eq(bankTransactions.id, shop));
       }
-      if (value === "MARKETING") {
+      if (value === "Marketing") {
         await db.update(companies).set({ booksLockedThrough: "2026-06-30" }).where(eq(companies.id, companyA));
       }
     };
     const { json } = await callTool("admin-token", "categorise_bank_payments", {
       payments: [
-        { id: shop, category: "OTHER" },
-        { id: cafe, category: "MARKETING" },
-        { id: train, category: "TRAVEL" },
+        { id: shop, category: "Other" },
+        { id: cafe, category: "Marketing" },
+        { id: train, category: "Travel" },
       ],
     });
     expect(json.created.changed).toEqual([{ id: train, category: "Travel" }]);
     expect(json.created.notChanged).toEqual([
-      { id: shop, why: "Already in Food and drink." },
+      { id: shop, why: "Already in Subsistence." },
       { id: cafe, why: "In a locked period, so it can't be changed." },
     ]);
     const rows = new Map((await db.select().from(bankTransactions)).map((r) => [r.id, r.spendingCategory]));
-    expect(rows.get(shop)).toBe("FOOD_AND_DRINK");
+    expect(rows.get(shop)).toBe("Subsistence");
     expect(rows.get(cafe)).toBeNull();
-    expect(rows.get(train)).toBe("TRAVEL");
+    expect(rows.get(train)).toBe("Travel");
   });
 
   it("saves the rest, and audits what it saved, when one payment fails", async () => {
     const shop = await payment("Shop", "2026-06-02", -100);
     const train = await payment("Trainline", "2026-06-04", -300);
     beforeCategorySave.run = async (value) => {
-      if (value === "OTHER") throw new Error("database hiccup");
+      if (value === "Other") throw new Error("database hiccup");
     };
     const { json } = await callTool("admin-token", "categorise_bank_payments", {
       payments: [
-        { id: shop, category: "OTHER" },
-        { id: train, category: "TRAVEL" },
+        { id: shop, category: "Other" },
+        { id: train, category: "Travel" },
       ],
     });
     expect(json.created.changed).toEqual([{ id: train, category: "Travel" }]);
@@ -963,7 +963,7 @@ describe("bank categories through the assistant", () => {
   it("changes nothing, and says why, when none of them can be changed", async () => {
     const locked = await payment("Old Payee", "2026-02-01", -500);
     const { isError, text } = await callTool("admin-token", "categorise_bank_payments", {
-      payments: [{ id: locked, category: "TRAVEL" }],
+      payments: [{ id: locked, category: "Travel" }],
     });
     expect(isError).toBe(true);
     expect(text).toContain("locked period");

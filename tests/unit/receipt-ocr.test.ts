@@ -118,7 +118,7 @@ describe("extractReceiptFromBytes", () => {
         description: "Coffee",
         amountPounds: "5.20",
         spentAt: "2026-08-23",
-        category: "Meals",
+        category: "Subsistence",
       },
     });
     const png = Buffer.from([0xff, 0xd8, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -132,7 +132,7 @@ describe("extractReceiptFromBytes", () => {
       expect.objectContaining({ model: "openai/gpt-5.4" }),
     );
     expect(result.amountPounds).toBe("5.20");
-    expect(result.category).toBe("Meals");
+    expect(result.category).toBe("Subsistence");
   });
 
   const PDF = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0, 0, 0, 0]);

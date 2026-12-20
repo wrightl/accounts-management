@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { lineTaxCodeSchema } from "@/lib/documents/schema";
-import { EXPENSE_CATEGORIES } from "@/lib/expenses/categories";
+import { EXPENSE_CATEGORIES, MILEAGE_CATEGORY } from "@/lib/expenses/categories";
 import {
   hmrcMileageRatePence,
   mileageAmountPence,
@@ -290,6 +290,9 @@ export function normalizeExpensePaymentFields(data: {
   return { ok: true, status: data.status, paidByUserId: data.paidByUserId };
 }
 
+export const MILEAGE_NEEDS_MILES =
+  "Mileage is for mileage claims. Log it as a mileage allowance with the miles, or pick another category.";
+
 export function parseExpenseInput(
   raw: unknown,
   opts: { allowZeroAmount?: boolean } = {},
@@ -307,6 +310,14 @@ export function parseExpenseInput(
     return {
       ok: false,
       fieldErrors: amountResult.fieldErrors,
+      error: FORM_FIELD_ERROR_SUMMARY,
+    };
+  }
+  // Mileage holds mileage claims only, kept apart from actual vehicle costs.
+  if (parsed.data.category === MILEAGE_CATEGORY && amountResult.mileageMiles == null) {
+    return {
+      ok: false,
+      fieldErrors: { category: MILEAGE_NEEDS_MILES },
       error: FORM_FIELD_ERROR_SUMMARY,
     };
   }

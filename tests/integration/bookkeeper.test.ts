@@ -106,17 +106,17 @@ async function seedTx(counterparty: string, amountPence: number, opts: { categor
 
 describe("category suggestions", () => {
   it("learns from history first, then asks AI about the rest", async () => {
-    await seedTx("ADOBE *CREATIVE 1", -1999, { category: "SOFTWARE_AND_SUBSCRIPTIONS" });
-    await seedTx("Adobe Creative 2", -1999, { category: "SOFTWARE_AND_SUBSCRIPTIONS" });
+    await seedTx("ADOBE *CREATIVE 1", -1999, { category: "Software" });
+    await seedTx("Adobe Creative 2", -1999, { category: "Software" });
     const adobe = await seedTx("ADOBE CREATIVE 3", -1999);
     const pret = await seedTx("PRET A MANGER", -650);
     const odd = await seedTx("XYZ LTD", -10000);
     generateText.mockImplementation(async () => ({
       output: {
         suggestions: [
-          { id: pret, category: "FOOD_AND_DRINK", reason: "Pret is a café chain." },
+          { id: pret, category: "Subsistence", reason: "Pret is a café chain." },
           { id: odd, category: "NOT_A_CATEGORY", reason: "Guess." },
-          { id: "someone-elses-row", category: "TRAVEL", reason: "Nope." },
+          { id: "someone-elses-row", category: "Travel", reason: "Nope." },
         ],
       },
     }));
@@ -130,14 +130,14 @@ describe("category suggestions", () => {
     const prompt = JSON.parse(generateText.mock.calls[0]![0].prompt);
     expect(prompt.payments.map((p: { id: string }) => p.id).sort()).toEqual([pret, odd].sort());
     expect(prompt.earlierChoices).toEqual([
-      { payee: "adobe creative", category: "SOFTWARE_AND_SUBSCRIPTIONS" },
+      { payee: "adobe creative", category: "Software" },
     ]);
 
     const list = await listCategorySuggestions(companyId);
     expect(list.map((r) => [r.id, r.category, r.source])).toEqual(
       expect.arrayContaining([
-        [adobe, "SOFTWARE_AND_SUBSCRIPTIONS", "history"],
-        [pret, "FOOD_AND_DRINK", "ai"],
+        [adobe, "Software", "history"],
+        [pret, "Subsistence", "ai"],
       ]),
     );
     expect(list).toHaveLength(2);
@@ -155,7 +155,7 @@ describe("category suggestions", () => {
   });
 
   it("applies accepted suggestions and never re-suggests dismissed ones", async () => {
-    await seedTx("Adobe Creative", -1999, { category: "SOFTWARE_AND_SUBSCRIPTIONS" });
+    await seedTx("Adobe Creative", -1999, { category: "Software" });
     const a = await seedTx("Adobe Creative", -1999);
     const b = await seedTx("Adobe Creative", -2999);
     aiOn = false;
@@ -165,7 +165,7 @@ describe("category suggestions", () => {
     expect((await dismissCategorySuggestions([b])).ok).toBe(true);
     const [rowA] = await db.select().from(bankTransactions).where(eq(bankTransactions.id, a));
     const [rowB] = await db.select().from(bankTransactions).where(eq(bankTransactions.id, b));
-    expect(rowA).toMatchObject({ spendingCategory: "SOFTWARE_AND_SUBSCRIPTIONS", suggestedCategory: null });
+    expect(rowA).toMatchObject({ spendingCategory: "Software", suggestedCategory: null });
     expect(rowB).toMatchObject({ spendingCategory: null, categorySuggestionDismissed: true });
 
     await suggestBankCategories(companyId);
@@ -173,13 +173,13 @@ describe("category suggestions", () => {
   });
 
   it("learns from a manual correction", async () => {
-    const first = await seedTx("Uber Trip", -1200, { category: "TRAVEL" });
-    expect((await updateBankCategory(first, "STAFF")).ok).toBe(true);
+    const first = await seedTx("Uber Trip", -1200, { category: "Travel" });
+    expect((await updateBankCategory(first, "Staff costs")).ok).toBe(true);
     await seedTx("Uber Trip", -900);
     aiOn = false;
     await suggestBankCategories(companyId);
     const [s] = await listCategorySuggestions(companyId);
-    expect(s?.category).toBe("STAFF");
+    expect(s?.category).toBe("Staff costs");
   });
 });
 

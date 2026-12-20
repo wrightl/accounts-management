@@ -2,7 +2,7 @@ import "server-only";
 import { and, asc, eq, ilike, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { bankAccounts, bankTransactions, categoryRules, users } from "@/db/schema";
-import { formatBankCategory } from "@/lib/bank/categories";
+import { builtinBankCategory, formatBankCategory } from "@/lib/bank/categories";
 import { upsertBankSpendingCategory } from "@/lib/bank/spending-categories";
 import { payeeKey } from "@/lib/bookkeeper/learn";
 import { isDateLocked } from "@/lib/period-lock";
@@ -138,9 +138,16 @@ async function upsertRule(
   return row!.id;
 }
 
+/** The built-in spelling of a category, the value itself for the business's own, or null for one that is dropped. */
+function canonicalCategory(value: string): string | null {
+  const builtin = builtinBankCategory(value);
+  return builtin === undefined ? value : builtin;
+}
+
 /** Set the category on these payments, which must belong to the company. */
-async function setCategory(companyId: string, ids: string[], category: string) {
-  if (ids.length === 0) return;
+async function setCategory(companyId: string, ids: string[], value: string) {
+  const category = canonicalCategory(value);
+  if (ids.length === 0 || !category) return;
   await getDb()
     .update(bankTransactions)
     .set({
@@ -269,7 +276,13 @@ export async function applyCategoryRules(companyId: string, transactionIds: stri
     .from(categoryRules)
     .where(and(eq(categoryRules.companyId, companyId), isNotNull(categoryRules.category)));
   if (rules.length === 0) return 0;
-  const byKey = new Map(rules.map((r) => [r.payeeKey, r.category!]));
+  // Rules saved before the shared list may hold another spelling ("software"): write the built-in one.
+  const byKey = new Map(
+    rules.flatMap((r) => {
+      const category = canonicalCategory(r.category!);
+      return category ? [[r.payeeKey, category] as const] : [];
+    }),
+  );
 
   const [rows, lockedThrough] = await Promise.all([
     db

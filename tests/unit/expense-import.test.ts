@@ -66,4 +66,23 @@ describe("parseExpenseImportCsv", () => {
     expect(rows[0].errors.some((e) => e.includes("Unknown paid_by"))).toBe(true);
     expect(expenseImportHasErrors(rows)).toBe(true);
   });
+
+  it("reads the old Meals name as Subsistence", () => {
+    const csv = [
+      "date,description,amount_gbp,category,paid_by,status",
+      "2026-04-01,Lunch on site,9.50,Meals,lee@example.com,reimbursable",
+    ].join("\n");
+    const rows = parseExpenseImportCsv(csv, founders);
+    expect(rows[0].errors).toHaveLength(0);
+    expect(rows[0].category).toBe("Subsistence");
+  });
+
+  it("refuses Mileage on a row with no miles", () => {
+    const csv = [
+      "date,description,amount_gbp,category,paid_by,status",
+      "2026-04-01,Fuel,60.00,Mileage,lee@example.com,reimbursable",
+    ].join("\n");
+    const rows = parseExpenseImportCsv(csv, founders);
+    expect(rows[0].errors.some((e) => e.startsWith("Mileage is for mileage claims"))).toBe(true);
+  });
 });

@@ -13,7 +13,10 @@ import { scheduleFocusFirstFieldError } from "@/components/ui/focus-first-field-
 import { preventResetSubmit } from "@/components/ui/prevent-reset-submit";
 import { useFieldErrors } from "@/components/ui/use-field-errors";
 import { useUnsavedChangesGuard } from "@/components/ui/use-unsaved-changes-guard";
-import { EXPENSE_CATEGORIES } from "@/lib/expenses/categories";
+import { MILEAGE_CATEGORY } from "@/lib/expenses/categories";
+import { categoryOptionGroups, findCategory } from "@/lib/categories/catalogue";
+import { categoryOptions } from "@/components/ui/category-options";
+
 import {
   hmrcMileageRatePence,
   mileageAmountPence,
@@ -59,6 +62,8 @@ import {
 import { useDateFormat } from "@/components/date-format-provider";
 import { formatIsoDate } from "@/lib/dates";
 import { PAGE_WIDTH } from "@/components/ui/page-width";
+
+const EXPENSE_CATEGORY_GROUPS = categoryOptionGroups("expense");
 
 /** The last day of the 12 months starting on `iso`: 2026-03-10 gives 2027-03-09. */
 function dayBeforeNextYear(iso: string): string {
@@ -768,18 +773,23 @@ export function ExpenseForm({
             onChange={(e) => {
               setCategory(e.target.value);
               clearField("category");
+              // Mileage is only for mileage claims: picking it starts one, leaving it ends one.
+              // (Not on a bank payment or emailed receipt, which can't be mileage: the server says so.)
+              if (e.target.value === MILEAGE_CATEGORY && !isEmailSubmission && !fromBankTransaction && !linkedToBank) {
+                setUseMileage(true);
+              }
+              else if (useMileage) setUseMileage(false);
             }}
             disabled={!canWrite || pending}
             aria-invalid={Boolean(fieldErrors.category)}
             aria-describedby={fieldErrors.category ? "category-error" : undefined}
           >
             <option value="">Select…</option>
-            {EXPENSE_CATEGORIES.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
+            {categoryOptions(EXPENSE_CATEGORY_GROUPS)}
           </Select>
+          {findCategory(category)?.hint ? (
+            <p className="mt-1 text-xs text-muted">{findCategory(category)!.hint}</p>
+          ) : null}
           <FieldError id="category-error">{fieldErrors.category}</FieldError>
         </div>
         <div>
@@ -802,14 +812,18 @@ export function ExpenseForm({
         </div>
       </div>
 
-      {category === "Travel" && !isEmailSubmission && !fromBankTransaction && !linkedToBank && (
+      {(category === "Travel" || category === MILEAGE_CATEGORY) && !isEmailSubmission && !fromBankTransaction && !linkedToBank && (
         <div className="space-y-3 rounded-xl border border-border p-4">
           <div className="flex items-center gap-2">
             <input
               id="useMileage"
               type="checkbox"
               checked={useMileage}
-              onChange={(e) => setUseMileage(e.target.checked)}
+              onChange={(e) => {
+                setUseMileage(e.target.checked);
+                // Mileage claims are filed as Mileage; unticking goes back to Travel.
+                setCategory(e.target.checked ? MILEAGE_CATEGORY : "Travel");
+              }}
               disabled={!canWrite || pending}
               className="h-4 w-4"
             />

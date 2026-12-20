@@ -96,12 +96,20 @@ const MONTHS: Record<string, number> = {
 
 const CATEGORY_KEYWORDS: { category: ExpenseCategory; keywords: string[] }[] = [
   {
-    category: "Travel",
-    keywords: ["uber", "lyft", "taxi", "train", "rail", "flight", "airline", "hotel", "parking", "fuel", "petrol", "shell", "bp "],
+    category: "Vehicle and fuel",
+    keywords: ["fuel", "petrol", "diesel", "shell", "bp ", "esso", "texaco", "mot ", "kwik fit", "halfords"],
   },
   {
-    category: "Meals",
+    category: "Travel",
+    keywords: ["uber", "lyft", "taxi", "train", "rail", "flight", "airline", "hotel", "parking"],
+  },
+  {
+    category: "Subsistence",
     keywords: ["restaurant", "cafe", "coffee", "starbucks", "pret", "deliveroo", "just eat", "ubereats", "lunch", "dinner"],
+  },
+  {
+    category: "Phone and internet",
+    keywords: ["vodafone", "ee limited", "telefonica", "virgin media", "sky broadband", "broadband", "mobile phone"],
   },
   {
     category: "Software",
@@ -114,6 +122,14 @@ const CATEGORY_KEYWORDS: { category: ExpenseCategory; keywords: string[] }[] = [
   {
     category: "Marketing",
     keywords: ["advert", "ads", "facebook", "linkedin", "google ads", "marketing", "campaign"],
+  },
+  {
+    category: "Insurance",
+    keywords: ["insurance", "aviva", "hiscox", "axa", "simply business"],
+  },
+  {
+    category: "Utilities",
+    keywords: ["electricity", "british gas", "octopus energy", "edf", "water bill", "thames water"],
   },
   {
     category: "Professional fees",
@@ -359,8 +375,9 @@ export function normalizeAiExtraction(raw: {
   const description = raw.description?.trim() || raw.merchant?.trim() || undefined;
   const amountPounds = raw.amountPounds?.trim() || undefined;
   const spentAt = raw.spentAt?.match(/^\d{4}-\d{2}-\d{2}$/) ? raw.spentAt : undefined;
+  // A receipt is never a mileage claim, which only the miles make.
   const category =
-    raw.category && isExpenseCategory(raw.category) ? raw.category : undefined;
+    raw.category && isExpenseCategory(raw.category) && raw.category !== "Mileage" ? raw.category : undefined;
   const currency = normalizeCurrencyCode(raw.currency);
   const cardDigits = raw.cardLast4?.replace(/\D/g, "") ?? "";
   const cardLast4 = cardDigits.length === 4 ? cardDigits : undefined;

@@ -48,8 +48,8 @@ starling_map (old_name, new_name, note) AS (
 shared (name) AS (
   VALUES
     ('Stock and materials'), ('Construction subcontractors'), ('Subcontractors and freelancers'),
-    ('Staff costs'), ('Travel'), ('Vehicle and fuel'), ('Mileage'), ('Subsistence'),
-    ('Rent and rates'), ('Utilities'), ('Insurance'), ('Use of home'),
+    ('Staff costs'), ('Travel'), ('Vehicle and fuel'), ('Subsistence'),
+    ('Rent and rates'), ('Utilities'), ('Insurance'),
     ('Repairs and maintenance'), ('Office'), ('Phone and internet'), ('Software'),
     ('Client entertainment'), ('Marketing'), ('Loan interest'), ('Bank charges'),
     ('Professional fees'), ('Equipment'), ('Training'), ('Subscriptions and memberships'),
@@ -84,17 +84,43 @@ changes AS (
   WHERE e.category = 'Meals'
 
   UNION ALL
-  -- 2. Mileage claims move to the new Mileage category. Same HMRC line
-  --    (car, van and travel) unless the company had remapped their old category.
+  -- 2. Mileage claims move to the new Mileage category, on the same HMRC line
+  --    (a company's own choice for Travel is carried over: see 2b).
   SELECT co.id, co.name, co.entity_type,
          'expense category', 'expenses', e.id, e.spent_at,
          'EXP-' || lpad(e.ref_number::text, 4, '0') || ' ' || e.description,
          e.amount_pence,
          e.category, 'Mileage',
-         'Moved to Mileage (simplified expenses). HMRC line: car, van and travel'
+         CASE
+           WHEN e.category = 'Travel'
+             THEN 'Moved to Mileage (simplified expenses). HMRC line unchanged: car, van and travel, or the company''s own choice for Travel (2b)'
+           ELSE 'FIGURES CHANGE: was ' || coalesce('in ' || e.category, 'uncategorised')
+                || ', so on that HMRC line; now on Mileage''s line, car, van and travel'
+         END
   FROM expenses e JOIN co ON co.id = e.company_id
   WHERE e.mileage_miles IS NOT NULL
     AND e.category IS DISTINCT FROM 'Mileage'
+
+  UNION ALL
+  -- 2b. A saved HMRC line choice for Travel, at a company whose mileage claims
+  --     are in Travel, is carried over to Mileage so those claims stay on the
+  --     same line. The Travel choice itself stays.
+  SELECT co.id, co.name, co.entity_type,
+         'HMRC line choice', 'itsa_category_mappings', im.id, NULL::date,
+         im.category, NULL::integer,
+         im.line || CASE WHEN im.disallowable THEN ' (disallowable)' ELSE '' END,
+         coalesce(mil.line || CASE WHEN mil.disallowable THEN ' (disallowable)' ELSE '' END,
+                  im.line || CASE WHEN im.disallowable THEN ' (disallowable)' ELSE '' END),
+         CASE
+           WHEN mil.id IS NULL THEN 'Carried over to Mileage: figures unchanged. Travel keeps its choice too'
+           WHEN mil.line = im.line AND mil.disallowable = im.disallowable
+             THEN 'Mileage already has the same choice, so no figures change'
+           ELSE 'FIGURES CHANGE: Mileage already has a different saved choice, which these mileage claims will follow'
+         END
+  FROM itsa_category_mappings im JOIN co ON co.id = im.company_id
+  LEFT JOIN itsa_category_mappings mil ON mil.company_id = im.company_id AND mil.category = 'Mileage'
+  WHERE im.category = 'Travel'
+    AND EXISTS (SELECT 1 FROM expenses e WHERE e.company_id = im.company_id AND e.mileage_miles IS NOT NULL AND e.category = 'Travel')
 
   UNION ALL
   -- 3. Bank payments with a Starling label: renamed to the shared category.
@@ -141,6 +167,23 @@ changes AS (
   JOIN starling_map m ON m.old_name = tx.suggested_category
 
   UNION ALL
+  -- 5b. Waiting suggestions that are a shared category apart from letter case,
+  --     or a Meals label: spelt the built-in way.
+  SELECT co.id, co.name, co.entity_type,
+         'bank suggestion', 'bank_transactions', tx.id, tx.booked_at,
+         coalesce(tx.counterparty, tx.description, tx.reference, 'Bank transaction'),
+         tx.amount_pence,
+         tx.suggested_category,
+         CASE WHEN lower(trim(tx.suggested_category)) IN ('meals', 'food and drink', 'food & drink')
+              THEN 'Subsistence' ELSE s.name END,
+         'Suggestion renamed'
+  FROM tx JOIN co ON co.id = tx.company_id
+  LEFT JOIN shared s ON lower(s.name) = lower(tx.suggested_category)
+  WHERE tx.suggested_category NOT IN (SELECT old_name FROM starling_map)
+    AND ((s.name IS NOT NULL AND s.name <> tx.suggested_category)
+         OR lower(trim(tx.suggested_category)) IN ('meals', 'food and drink', 'food & drink'))
+
+  UNION ALL
   -- 6. "Always use this category" payee rules with a Starling label.
   SELECT co.id, co.name, co.entity_type,
          'payee rule', 'category_rules', r.id, NULL::date,
@@ -149,6 +192,16 @@ changes AS (
          CASE WHEN m.new_name IS NULL THEN 'Rule removed' ELSE 'Rule renamed' END
   FROM category_rules r JOIN co ON co.id = r.company_id
   JOIN starling_map m ON m.old_name = r.category
+
+  UNION ALL
+  -- 6a. Payee rules that are a shared category apart from letter case ("software").
+  SELECT co.id, co.name, co.entity_type,
+         'payee rule', 'category_rules', r.id, NULL::date,
+         r.payee_label, NULL::integer,
+         r.category, s.name, 'Rule renamed: spelling matched to the built-in category'
+  FROM category_rules r JOIN co ON co.id = r.company_id
+  JOIN shared s ON lower(s.name) = lower(r.category) AND s.name <> r.category
+  WHERE r.category NOT IN (SELECT old_name FROM starling_map)
 
   UNION ALL
   -- 6b. Payee rules with a custom Meals label.
@@ -215,24 +268,29 @@ changes AS (
     AND lower(trim(rm.income_category)) = 'refund'
 
   UNION ALL
-  -- 10. Saved HMRC line choices for Meals. Once the expenses move to
-  --     Subsistence, Meals has nothing left in it and the choice is deleted.
-  --     Where it differed from Subsistence's default (car, van and travel,
-  --     allowable), the company's quarterly figures change: shown separately.
+  -- 10. Saved HMRC line choices for Meals. The choice is carried over to
+  --     Subsistence, where the Meals expenses go, so the company's figures
+  --     stay the same; then the Meals row is deleted. Only if the company
+  --     somehow already has a Subsistence choice does Meals' choice give way.
   SELECT co.id, co.name, co.entity_type,
          'HMRC line choice', 'itsa_category_mappings', im.id, NULL::date,
          im.category, NULL::integer,
          im.line || CASE WHEN im.disallowable THEN ' (disallowable)' ELSE '' END,
-         'carVanTravelExpenses',
+         coalesce(sub.line || CASE WHEN sub.disallowable THEN ' (disallowable)' ELSE '' END,
+                  im.line || CASE WHEN im.disallowable THEN ' (disallowable)' ELSE '' END),
          CASE
-           WHEN im.line = 'carVanTravelExpenses' AND NOT im.disallowable
-             THEN 'Deleted: same as the Subsistence default, so no figures change'
-           ELSE 'FIGURES CHANGE: this company chose a different line or treatment for Meals. '
-                || 'Its Meals expenses (' || (
-                  SELECT count(*) FROM expenses e2 WHERE e2.company_id = im.company_id AND e2.category = 'Meals'
-                ) || ') move to Subsistence''s default unless kept apart'
+           WHEN NOT EXISTS (SELECT 1 FROM expenses e3 WHERE e3.company_id = im.company_id AND e3.category = 'Meals')
+             THEN 'Deleted: no Meals expenses, so nothing to carry over and no figures change'
+           WHEN sub.id IS NULL
+             THEN 'Carried over to Subsistence: figures unchanged. Future Subsistence expenses follow it too ('
+                  || (SELECT count(*) FROM expenses e2 WHERE e2.company_id = im.company_id AND e2.category = 'Meals')
+                  || ' Meals expenses move)'
+           WHEN sub.line = im.line AND sub.disallowable = im.disallowable
+             THEN 'Deleted: Subsistence already has the same choice, so no figures change'
+           ELSE 'FIGURES CHANGE: Subsistence already has a different saved choice, which its Meals expenses will follow'
          END
   FROM itsa_category_mappings im JOIN co ON co.id = im.company_id
+  LEFT JOIN itsa_category_mappings sub ON sub.company_id = im.company_id AND sub.category = 'Subsistence'
   WHERE im.category = 'Meals'
 
   UNION ALL

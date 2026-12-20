@@ -2,7 +2,7 @@ import "server-only";
 import { and, desc, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { bankAccounts, bankTransactions, companies } from "@/db/schema";
-import { bankCategorySelectOptions, formatBankCategory, isKnownBankCategory } from "@/lib/bank/categories";
+import { bankCategorySelectOptions, builtinBankCategory, formatBankCategory } from "@/lib/bank/categories";
 import { listBankSpendingCategoryNames, upsertBankSpendingCategory } from "@/lib/bank/spending-categories";
 import { learnCategories, suggestFromHistory } from "@/lib/bookkeeper/learn";
 import { formatGBP } from "@/lib/money";
@@ -191,5 +191,5 @@ function canonicalCategory(given: string, custom: readonly string[]): string | n
   for (const option of bankCategorySelectOptions(custom)) {
     if (option.value.toLowerCase() === wanted || option.label.toLowerCase() === wanted) return option.value;
   }
-  return isKnownBankCategory(given.trim()) ? given.trim() : null;
+  return builtinBankCategory(given) ?? null;
 }

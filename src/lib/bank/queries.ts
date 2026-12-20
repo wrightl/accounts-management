@@ -6,6 +6,7 @@ import {
     type RecordScope,
 } from '@/lib/accountant/record-scope';
 import type { RecordQuery } from '@/lib/queries/status';
+import { builtinBankCategory } from '@/lib/bank/categories';
 import {
     and,
     asc,
@@ -385,7 +386,11 @@ export function bankListWhere(
         conditions.push(lt(bankTransactions.amountPence, 0));
     if (filters.category)
         conditions.push(
-            eq(bankTransactions.spendingCategory, filters.category),
+            // A link saved before the shared list may name Starling's label ("TRAVEL").
+            eq(
+                bankTransactions.spendingCategory,
+                builtinBankCategory(filters.category) ?? filters.category,
+            ),
         );
     if (filters.reconciliation === 'reconciled')
         conditions.push(confirmedReconciliationExists);

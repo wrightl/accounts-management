@@ -47,7 +47,7 @@ afterEach(async () => {
 function form(fields: Record<string, string>) {
   const f = new FormData();
   f.set("description", "Lunch with client");
-  f.set("category", "Meals");
+  f.set("category", "Subsistence");
   f.set("spentAt", "2026-06-02");
   f.set("amountPounds", "12.00");
   f.set("status", "recorded");

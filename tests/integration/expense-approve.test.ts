@@ -113,7 +113,7 @@ describe("pending expense approval", () => {
     form.set("amountPounds", "12.50");
     form.set("status", "reimbursable");
     form.set("paidByUserId", founder.id);
-    form.set("category", "Meals");
+    form.set("category", "Subsistence");
 
     const result = await approveExpense(expense.id, form);
     expect(result.ok).toBe(true);

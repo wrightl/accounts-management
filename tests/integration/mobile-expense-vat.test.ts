@@ -61,7 +61,7 @@ function post(body: Record<string, unknown>) {
       body: JSON.stringify({
         description: "Lunch with client",
         amountPence: 1200,
-        category: "Meals",
+        category: "Subsistence",
         expenseDate: "2026-11-20",
         status: "company_paid",
         ...body,

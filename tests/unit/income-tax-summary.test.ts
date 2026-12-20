@@ -20,7 +20,7 @@ function input(over: Partial<SummaryInput> = {}): SummaryInput {
     otherIncome: [{ id: "b1", date: "2027-06-10", label: "Council", category: "Grant", pence: 20_000 }],
     expenses: [
       { id: "e1", ref: "EXP-1", date: "2027-04-10", label: "Train", category: "Travel", pence: 12_000 },
-      { id: "e2", ref: "EXP-2", date: "2027-04-11", label: "Lunch", category: "Meals", pence: 3_000 },
+      { id: "e2", ref: "EXP-2", date: "2027-04-11", label: "Lunch", category: "Subsistence", pence: 3_000 },
       { id: "e3", ref: "EXP-3", date: "2027-04-12", label: "Laptop", category: "Equipment", pence: 120_000 },
       { id: "e4", ref: "EXP-4", date: "2027-04-13", label: "Cable", category: "Equipment", pence: 2_000 },
       { id: "e5", ref: "EXP-5", date: "2027-04-14", label: "Mystery", category: null, pence: 1_000 },
@@ -35,10 +35,10 @@ const line = (s: ReturnType<typeof buildPeriodSummary>, name: string) => s.lines
 
 describe("mapping Alfa's categories to HMRC's lines", () => {
   it("uses the business's choice over the default, and counts it as confirmed", () => {
-    expect(resolveMapping("Meals", none)).toMatchObject({ line: "carVanTravelExpenses", confirmed: false });
-    expect(resolveMapping("Meals", none).check).toContain("business entertainment");
-    const saved = new Map([["Meals", { line: "businessEntertainmentCosts" as const, disallowable: true }]]);
-    expect(resolveMapping("Meals", saved)).toEqual({
+    expect(resolveMapping("Subsistence", none)).toMatchObject({ line: "carVanTravelExpenses", confirmed: false });
+    expect(resolveMapping("Subsistence", none).check).toContain("business entertainment");
+    const saved = new Map([["Subsistence", { line: "businessEntertainmentCosts" as const, disallowable: true }]]);
+    expect(resolveMapping("Subsistence", saved)).toEqual({
       line: "businessEntertainmentCosts",
       disallowable: true,
       confirmed: true,
@@ -69,17 +69,17 @@ describe("the cumulative period summary", () => {
   });
 
   it("counts a whole category as disallowable when the business says so", () => {
-    const mappings = new Map([["Meals", { line: "businessEntertainmentCosts" as const, disallowable: true }]]);
+    const mappings = new Map([["Subsistence", { line: "businessEntertainmentCosts" as const, disallowable: true }]]);
     const s = buildPeriodSummary(input({ mappings }));
     expect(line(s, "businessEntertainmentCosts")).toMatchObject({ expensePence: 3_000, disallowablePence: 3_000 });
   });
 
   it("flags categories to check until they're confirmed", () => {
     const s = buildPeriodSummary(input());
-    expect(s.checks.map((c) => c.category)).toEqual(["Equipment", "Meals", UNCATEGORISED]);
+    expect(s.checks.map((c) => c.category)).toEqual(["Equipment", UNCATEGORISED, "Subsistence"]);
     expect(s.uncategorisedCount).toBe(1);
     const confirmed = new Map([
-      ["Meals", { line: "carVanTravelExpenses" as const, disallowable: false }],
+      ["Subsistence", { line: "carVanTravelExpenses" as const, disallowable: false }],
       ["Equipment", { line: "otherExpenses" as const, disallowable: false }],
       [UNCATEGORISED, { line: "otherExpenses" as const, disallowable: false }],
     ]);

@@ -485,7 +485,7 @@ export async function seedPromoDemo(
     .values({
       companyId,
       description: PROMO_EXPENSE_DESCRIPTIONS[0],
-      category: "Meals",
+      category: "Client entertainment",
       spentAt: day(-11),
       amountPence: 4_850,
       ...promoTax(0),

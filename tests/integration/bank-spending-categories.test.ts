@@ -50,9 +50,13 @@ describe("bank spending categories", () => {
     expect(rows[0]?.name).toBe("Client hospitality");
   });
 
-  it("does not catalog built-in Starling categories", async () => {
-    const value = await upsertBankSpendingCategory(companyId, "TRAVEL");
-    expect(value).toBe("TRAVEL");
+  it("does not catalog built-in categories, and maps Starling's labels onto them", async () => {
+    expect(await upsertBankSpendingCategory(companyId, "Travel")).toBe("Travel");
+    expect(await upsertBankSpendingCategory(companyId, "travel")).toBe("Travel");
+    expect(await upsertBankSpendingCategory(companyId, "TRAVEL")).toBe("Travel");
+    expect(await upsertBankSpendingCategory(companyId, "FOOD_AND_DRINK")).toBe("Subsistence");
+    expect(await upsertBankSpendingCategory(companyId, "Meals")).toBe("Subsistence");
+    expect(await upsertBankSpendingCategory(companyId, "REVENUE")).toBeNull();
 
     const rows = await db.select().from(bankSpendingCategories);
     expect(rows).toHaveLength(0);

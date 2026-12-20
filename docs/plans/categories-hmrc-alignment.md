@@ -132,36 +132,34 @@ These are outside the category work, but found while checking:
 
 ## Data migration
 
-A data migration (`src/db/data-migrations/0009_shared_categories.ts`) makes the changes the preview query lists. Each write is an `UPDATE` with the old value in its `WHERE` and a filter on the company, so a second run changes nothing and no rows are created:
+The schema migration `drizzle/0139_shared_categories.sql` makes the changes the preview query lists, between dropping the old `expenses_category_known` check and adding the new one, all in the one transaction the migrator runs. Each write is an `UPDATE` with the old value in its `WHERE`, so a second run changes nothing and no rows are created. `tests/integration/migration-0139.test.ts` runs it on old-style data, runs it twice, and checks every row the preview lists ends up as the preview says:
 
 1. Bank `spending_category` and `suggested_category`: Starling labels to shared categories, `REVENUE` cleared (suggestion withdrawn with it).
 2. Custom labels matching a shared category apart from case: respelt, then the duplicate custom catalogue row deleted.
 3. Payee rules: renamed, `REVENUE` rules deleted.
-4. Expenses with `mileage_miles` set: category set to Mileage.
+4. Expenses with `mileage_miles` set: category set to Mileage. A saved HMRC choice for Travel, at a company whose mileage claims were in Travel, is copied to Mileage first, so those claims stay on the same line.
 5. Expenses on Meals, bank labels and payee rules for food and drink (Starling's `FOOD_AND_DRINK` and custom Meals labels): set to Subsistence. Custom Meals labels are removed from the catalogue.
-6. Saved HMRC choices for Meals are deleted once nothing is filed under Meals. Where a company had chosen a different line or treatment for Meals (for example business entertainment, disallowable), its figures change: the preview lists these as "FIGURES CHANGE" (see Open points).
+6. A saved HMRC choice for Meals is carried over to Subsistence, where those expenses go, so figures already sent to HMRC this year don't change; then the Meals choice is deleted. Future Subsistence expenses at that company follow the same choice until someone changes it on the Income tax categories page.
 7. Refund explanations are kept as they are, with no cost chosen yet.
 
 Demo company data is updated in `src/lib/demo` and `src/db/seed-promo-demo.ts` instead.
 
-The schema needs one migration: the `expenses_category_known` check gets the new names, and `reconciliation_matches` gets a nullable `refund_category`. The project denies me edits to `drizzle/meta`, which `npm run db:generate` writes. I'll need you to run that step, or to allow it for this change.
+The `expenses_category_known` check gets the new names in the same migration. The nullable `refund_category` on `reconciliation_matches` comes with the other-income PR.
 
 ## Pull requests
 
 Each is small enough to review alone and leaves the app working.
 
-1. **Shared category list.** One catalogue in `src/lib/categories/` with name, default line, default treatment, check note, whether it is offered for expenses or bank payments, and whether it is retired. `EXPENSE_CATEGORIES`, `BANK_SPENDING_CATEGORIES` and `DEFAULT_CATEGORY_MAPPING` all read from it. Schema migration for the check constraint. Category pickers on web, mobile API, receipt reading, CSV import, AI suggestions and the assistant's draft tools use it. Meals hidden from pickers, and dropped from the check constraint once PR 2 has moved everything to Subsistence. `isKnownBankCategory` and `formatBankCategory` keep accepting old Starling labels until PR 2 is live, so nothing breaks in between.
-2. **Data migration** as above, with tests that run it twice and that change a row between the check and the write. Merged after you have run the preview query.
-3. **Other income.** Sole trader interest left out of HMRC's figure, refund cost category (column, explain form, summary, profit and loss), and the "Refunds to sort" list described below.
-4. **Bank payments with no explanation.** Warning and list on the quarterly update page for money out in the period with no match, each with "Record as expense" that prefills the bank label as the category. Bank label used as the default category whenever an expense is created from a bank payment.
-5. **Simplified expenses.** Mileage rates by date (55p from 6th April 2026), tiers and vehicle type, the company setting change, and the use of home flat rate and allowance.
+1. **Shared category list and data migration (one PR).** One catalogue in `src/lib/categories/` with name, default line, default treatment, check note, whether it is offered for expenses or bank payments, and whether it is retired. `EXPENSE_CATEGORIES`, `BANK_SPENDING_CATEGORIES` and `DEFAULT_CATEGORY_MAPPING` all read from it. Schema migration for the check constraint. Category pickers on web, mobile API, receipt reading, CSV import, AI suggestions and the assistant's draft tools use it. Pickers are grouped by HMRC area, and sole traders and limited companies see the same list. The data migration above ships in the same PR, so the app never mixes old and new names, and Meals leaves the check constraint at once. Bank imports map Starling's labels onto the shared list as they arrive. Merged after you have run the preview query.
+2. **Other income.** Sole trader interest left out of HMRC's figure, refund cost category (column, explain form, summary, profit and loss), and the "Refunds to sort" list described below.
+3. **Bank payments with no explanation.** Warning and list on the quarterly update page for money out in the period with no match, each with "Record as expense" that prefills the bank label as the category. Bank label used as the default category whenever an expense is created from a bank payment.
+4. **Simplified expenses.** Mileage rates by date (55p from 6th April 2026), tiers and vehicle type, the company setting change, and the use of home flat rate and allowance.
 
-The mileage rate fix ships first, on its own: rates by journey date (55p from 6th April 2026), the rate fixed at HMRC's for sole traders, a limited company's setting turned into an optional lower rate (migration `drizzle/0138_mileage_rate_optional.sql`), and the CSV import working the rate out again on save. Existing claims keep their amounts. PR 5 then adds the 25p tier after 10,000 miles, vehicle types and use of home.
+The mileage rate fix ships first, on its own: rates by journey date (55p from 6th April 2026), the rate fixed at HMRC's for sole traders, a limited company's setting turned into an optional lower rate (migration `drizzle/0138_mileage_rate_optional.sql`), and the CSV import working the rate out again on save. Existing claims keep their amounts. PR 4 then adds the 25p tier after 10,000 miles, vehicle types and use of home.
 
 Each PR runs `verify-change`. Rules from `CLAUDE.md` that apply: every query filters on `companyId`; updates carry the old state in their `WHERE`; any cached category data is keyed and tagged by company and expired on change; the refund prompt must reach everyone who could see the old categories, including people without income tax access.
 
 ## Open points
 
-1. The `drizzle/meta` step above.
-2. Companies that saved their own HMRC choice for Meals. If any show up in the preview, decide whether their Meals expenses still become Subsistence, or follow their saved choice (for example to Client entertainment).
-3. Moving all food and drink to Subsistence makes client meals allowable unless someone recategorises them as Client entertainment. That is a judgement for each business, so the Subsistence check note on the Income tax categories page will say so.
+1. Companies that saved their own HMRC choice for Meals keep it, now on Subsistence. The preview lists them as "Carried over to Subsistence". If one had chosen business entertainment, its genuine subsistence costs will also be treated that way until someone changes the choice or moves client meals to Client entertainment.
+2. Moving all food and drink to Subsistence makes client meals allowable unless someone recategorises them as Client entertainment. That is a judgement for each business, so the Subsistence check note on the Income tax categories page will say so.

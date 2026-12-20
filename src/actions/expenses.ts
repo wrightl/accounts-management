@@ -23,6 +23,7 @@ import {
   type ParsedExpenseImportRow,
 } from "@/lib/expenses/import-csv";
 import { getOrCreateCompanySettings } from "@/lib/settings/queries";
+import { MILEAGE_CATEGORY } from "@/lib/expenses/categories";
 import { withSterlingAmount } from "@/lib/expenses/convert";
 import {
   isAllowedExpenseCurrency,
@@ -685,7 +686,7 @@ export async function commitExpenseImport(
             .values({
               companyId,
               description: mileage?.description ?? row.description,
-              category: row.category,
+              category: mileage ? MILEAGE_CATEGORY : row.category,
               spentAt: row.spentAt,
               amountPence: mileage?.amountPence ?? row.amountPence,
               ...capturedExpenseTax(company),

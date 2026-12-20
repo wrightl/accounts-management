@@ -220,10 +220,11 @@ describe("sending a quarterly update", () => {
 
   it("waits until flagged categories are confirmed", async () => {
     await db.update(companies).set({ booksLockedThrough: null }).where(eq(companies.id, companyId));
-    const { itsaCategoryMappings } = await import("@/db/schema");
+    const { expenses, itsaCategoryMappings } = await import("@/db/schema");
     await db.delete(itsaCategoryMappings).where(eq(itsaCategoryMappings.companyId, companyId));
+    await db.insert(expenses).values({ companyId, description: "Odds and ends", category: "Other", spentAt: TAX_YEAR.from, amountPence: 1_000 });
     const result = await send(vi.fn() as unknown as typeof fetch, await body());
-    expect(result).toMatchObject({ ok: false, error: expect.stringContaining("Office") });
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining("Other") });
   });
 
   it("records HMRC's refusal and explains it", async () => {

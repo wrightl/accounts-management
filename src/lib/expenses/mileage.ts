@@ -1,4 +1,5 @@
 import { todayIsoDate } from "@/lib/dates";
+import { MILEAGE_CATEGORY } from "@/lib/expenses/categories";
 
 /**
  * HMRC's rate per business mile for cars and vans, for the first 10,000 miles
@@ -95,7 +96,8 @@ export function appendMileageDescription(
 
 /**
  * A parsed expense with its mileage rate and amount set by the business's
- * policy. Anything that isn't a mileage claim comes back unchanged.
+ * policy, filed as Mileage. Anything that isn't a mileage claim comes back
+ * unchanged.
  */
 export function withMileagePolicy<
   T extends {
@@ -119,5 +121,12 @@ export function withMileagePolicy<
     { date: data.spentAt || null, miles, postedRatePence: data.mileageRatePence },
     existing,
   );
-  return { ...data, resolvedMileageRatePence: rate, amountPence: mileageAmountPence(miles, rate) };
+  return {
+    ...data,
+    // Every mileage claim is filed as Mileage, which keeps it apart from
+    // actual vehicle costs (a sole trader can't claim both for one vehicle).
+    ...("category" in data ? { category: MILEAGE_CATEGORY } : {}),
+    resolvedMileageRatePence: rate,
+    amountPence: mileageAmountPence(miles, rate),
+  };
 }

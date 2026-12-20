@@ -12,17 +12,17 @@ describe("payeeKey", () => {
 
 describe("learning from history", () => {
   const learned = learnCategories([
-    { counterparty: "ADOBE *CREATIVE 1", spendingCategory: "SOFTWARE_AND_SUBSCRIPTIONS" },
-    { counterparty: "Adobe Creative 2", spendingCategory: "SOFTWARE_AND_SUBSCRIPTIONS" },
-    { counterparty: "Adobe Creative 3", spendingCategory: "SOFTWARE_AND_SUBSCRIPTIONS" },
-    { counterparty: "Tesco Stores", spendingCategory: "FOOD_AND_DRINK" },
-    { counterparty: "Tesco Stores", spendingCategory: "WORKPLACE" },
+    { counterparty: "ADOBE *CREATIVE 1", spendingCategory: "Software" },
+    { counterparty: "Adobe Creative 2", spendingCategory: "Software" },
+    { counterparty: "Adobe Creative 3", spendingCategory: "Software" },
+    { counterparty: "Tesco Stores", spendingCategory: "Subsistence" },
+    { counterparty: "Tesco Stores", spendingCategory: "Rent and rates" },
   ]);
 
   it("suggests the category a payee is consistently given", () => {
     expect(suggestFromHistory("ADOBE CREATIVE 99", learned)).toEqual({
-      category: "SOFTWARE_AND_SUBSCRIPTIONS",
-      reason: "You put 3 earlier payments to ADOBE CREATIVE 99 in Software and subscriptions.",
+      category: "Software",
+      reason: "You put 3 earlier payments to ADOBE CREATIVE 99 in Software.",
     });
   });
 
