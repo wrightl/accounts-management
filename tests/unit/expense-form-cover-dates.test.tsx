@@ -51,7 +51,7 @@ function renderForm() {
         founders={[]}
         clients={[]}
         canWrite
-        defaultMileageRatePence={45}
+        mileagePolicy={{ rateEditable: true, lowerRatePence: null }}
       />
     </AlertProvider>,
   );

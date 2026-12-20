@@ -12,7 +12,10 @@ import { mutate, mutateWide } from "@/lib/mutate";
 import { getStorage } from "@/lib/storage";
 import {
   appendMileageDescription,
-  DEFAULT_MILEAGE_RATE_PENCE,
+  mileageAmountPence,
+  mileagePolicyOf,
+  mileageRateToStore,
+  withMileagePolicy,
 } from "@/lib/expenses/mileage";
 import {
   expenseImportHasErrors,
@@ -173,10 +176,19 @@ export async function updateExpense(
           fieldErrors: { currency: UNSUPPORTED_CURRENCY_ERROR },
         };
       }
-      const parsed = await withSterlingAmount(input.data, {
+      const sterling = await withSterlingAmount(input.data, {
         required: existing.status !== "pending",
       });
-      if (!parsed.ok) return parsed;
+      if (!sterling.ok) return sterling;
+      const company = await getOrCreateCompanySettings(companyId);
+      const parsed = {
+        ...sterling,
+        data: withMileagePolicy(sterling.data, mileagePolicyOf(company), {
+          date: existing.spentAt,
+          miles: existing.mileageMiles,
+          ratePence: existing.mileageRatePence,
+        }),
+      };
 
       if (
         existing.status !== "pending" &&
@@ -234,7 +246,6 @@ export async function updateExpense(
         };
       }
 
-      const company = await getOrCreateCompanySettings(companyId);
       // Pending submissions aren't in the books yet, so they stay editable.
       if (existing.status !== "pending") {
         const locked = periodLockError(
@@ -596,7 +607,7 @@ export async function previewExpenseImport(
     const rows = parseExpenseImportCsv(
       text,
       founders,
-      settings.defaultMileageRatePence ?? DEFAULT_MILEAGE_RATE_PENCE,
+      mileagePolicyOf(settings),
     );
     if (rows.length === 0) {
       return {
@@ -651,23 +662,39 @@ export async function commitExpenseImport(
       const db = getDb();
       const insertedIds: string[] = [];
       const company = await getOrCreateCompanySettings(companyId);
+      const mileagePolicy = mileagePolicyOf(company);
       await db.transaction(async (tx) => {
         for (const row of rows) {
+          // The rows come back from the browser, so the mileage rate and
+          // amount are worked out again here rather than trusted.
+          let mileage: { description: string; amountPence: number; ratePence: number } | null = null;
+          if (row.mileageMiles != null && row.mileageMiles > 0) {
+            const ratePence = mileageRateToStore(mileagePolicy, {
+              date: row.spentAt,
+              miles: row.mileageMiles,
+              postedRatePence: row.mileageRatePence,
+            });
+            mileage = {
+              ratePence,
+              amountPence: mileageAmountPence(row.mileageMiles, ratePence),
+              description: appendMileageDescription(row.description, row.mileageMiles, ratePence),
+            };
+          }
           const [created] = await tx
             .insert(expenses)
             .values({
               companyId,
-              description: row.description,
+              description: mileage?.description ?? row.description,
               category: row.category,
               spentAt: row.spentAt,
-              amountPence: row.amountPence,
+              amountPence: mileage?.amountPence ?? row.amountPence,
               ...capturedExpenseTax(company),
               vatPence: 0,
               status: row.status,
               billable: false,
               paidByUserId: row.status === "company_paid" ? null : row.paidByUserId,
-              mileageMiles: row.mileageMiles,
-              mileageRatePence: row.mileageRatePence,
+              mileageMiles: mileage ? row.mileageMiles : null,
+              mileageRatePence: mileage?.ratePence ?? null,
               createdByUserId: localUserId,
             })
             .returning({ id: expenses.id });

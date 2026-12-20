@@ -156,7 +156,7 @@ Each is small enough to review alone and leaves the app working.
 4. **Bank payments with no explanation.** Warning and list on the quarterly update page for money out in the period with no match, each with "Record as expense" that prefills the bank label as the category. Bank label used as the default category whenever an expense is created from a bank payment.
 5. **Simplified expenses.** Mileage rates by date (55p from 6th April 2026), tiers and vehicle type, the company setting change, and the use of home flat rate and allowance.
 
-The mileage rate fix (55p from 6th April 2026) could ship on its own ahead of the rest, as claims are being under-calculated now.
+The mileage rate fix ships first, on its own: rates by journey date (55p from 6th April 2026), the rate fixed at HMRC's for sole traders, a limited company's setting turned into an optional lower rate (migration `drizzle/0138_mileage_rate_optional.sql`), and the CSV import working the rate out again on save. Existing claims keep their amounts. PR 5 then adds the 25p tier after 10,000 miles, vehicle types and use of home.
 
 Each PR runs `verify-change`. Rules from `CLAUDE.md` that apply: every query filters on `companyId`; updates carry the old state in their `WHERE`; any cached category data is keyed and tagged by company and expired on change; the refund prompt must reach everyone who could see the old categories, including people without income tax access.
 

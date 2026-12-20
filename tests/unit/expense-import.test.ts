@@ -28,11 +28,33 @@ describe("parseExpenseImportCsv", () => {
       "date,description,miles,paid_by",
       "2026-04-02,Site visit,84,lee@example.com",
     ].join("\n");
-    const rows = parseExpenseImportCsv(csv, founders, 45);
+    const rows = parseExpenseImportCsv(csv, founders);
     expect(rows[0].errors).toHaveLength(0);
     expect(rows[0].amountPence).toBe(3780);
     expect(rows[0].mileageMiles).toBe(84);
     expect(rows[0].description).toContain("84 miles @ 45p/mi");
+  });
+
+  it("uses HMRC's rate for each journey's date", () => {
+    const csv = [
+      "date,description,miles,paid_by",
+      "2026-04-05,Before the change,10,lee@example.com",
+      "2026-04-06,From the change,10,lee@example.com",
+    ].join("\n");
+    const rows = parseExpenseImportCsv(csv, founders);
+    expect(rows.map((r) => r.mileageRatePence)).toEqual([45, 55]);
+    expect(rows.map((r) => r.amountPence)).toEqual([450, 550]);
+  });
+
+  it("ignores a rate in the file for a sole trader, and keeps it for a company", () => {
+    const csv = [
+      "date,description,miles,mileage_rate_pence,paid_by",
+      "2026-05-01,Site visit,10,40,lee@example.com",
+    ].join("\n");
+    const soleTrader = parseExpenseImportCsv(csv, founders, { rateEditable: false, lowerRatePence: null });
+    expect(soleTrader[0].mileageRatePence).toBe(55);
+    const company = parseExpenseImportCsv(csv, founders, { rateEditable: true, lowerRatePence: null });
+    expect(company[0].mileageRatePence).toBe(40);
   });
 
   it("flags unknown paid_by in preview", () => {

@@ -1,3 +1,4 @@
+import { mileagePolicyOf } from "@/lib/expenses/mileage";
 import { cookies } from "next/headers";
 import { guardTenantPage, hasPermission } from "@/lib/auth";
 import { listClients } from "@/lib/clients/queries";
@@ -82,7 +83,7 @@ export default async function NewExpensePage({
         }
         canWrite={canWrite}
         defaultStatus={status === "reimbursable" ? "reimbursable" : ""}
-        defaultMileageRatePence={settings.defaultMileageRatePence}
+        mileagePolicy={mileagePolicyOf(settings)}
         receiptOcrProvider={ocr.provider ?? "local"}
         receiptOcrModel={ocr.model}
         vatRegistered={settings.vatRegistered}

@@ -68,7 +68,7 @@ function renderExpensePage(expense: Parameters<typeof ExpenseForm>[0]["expense"]
           founders={[]}
           clients={[]}
           canWrite
-          defaultMileageRatePence={45}
+          mileagePolicy={{ rateEditable: true, lowerRatePence: null }}
         />
       </ExpenseSummaryProvider>
     </AlertProvider>,

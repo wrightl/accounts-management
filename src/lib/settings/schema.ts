@@ -10,6 +10,7 @@ import { poundsToPence } from "@/lib/money";
 import { parseUkVatNumber } from "@/lib/vat";
 import type { BankProviderId } from "@/lib/bank/providers";
 import { VAT_ACCOUNTING_SCHEMES } from "@/lib/vat-schemes";
+import { hmrcMileageRatePence } from "@/lib/expenses/mileage";
 
 const optionalText = z
   .string()
@@ -85,11 +86,24 @@ export const companySettingsFieldsSchema = z
       .int()
       .min(1, "Payment terms must be between 1 and 365 days")
       .max(365, "Payment terms must be between 1 and 365 days"),
-    defaultMileageRatePence: z.coerce
-      .number({ error: "Enter a mileage rate" })
-      .int()
-      .min(1, "Mileage rate must be between 1 and 1000 pence")
-      .max(1000, "Mileage rate must be between 1 and 1000 pence"),
+    /** A limited company's own lower mileage rate; blank for HMRC's rate. */
+    defaultMileageRatePence: z
+      .string()
+      .trim()
+      .optional()
+      .transform((v, ctx) => {
+        if (!v) return null;
+        const pence = Number(v);
+        const hmrc = hmrcMileageRatePence();
+        if (!Number.isInteger(pence) || pence < 1 || pence >= hmrc) {
+          ctx.addIssue({
+            code: "custom",
+            message: `Enter a whole number of pence below HMRC's rate of ${hmrc}p, or leave it blank to use HMRC's rate`,
+          });
+          return z.NEVER;
+        }
+        return pence;
+      }),
     bankProvider: z.string().optional().or(z.literal("")),
     bankName: z.string().optional().or(z.literal("")),
     /** Optional GBP string for spreadsheet cutover cash; empty clears. */
@@ -256,7 +270,7 @@ export function companySettingsRawFromFormData(formData: FormData): Record<strin
     orderNumberPrefix: formData.get("orderNumberPrefix") ?? "O",
     creditNoteNumberPrefix: formData.get("creditNoteNumberPrefix") ?? "CN",
     invoicePaymentTermsDays: formData.get("invoicePaymentTermsDays") ?? "14",
-    defaultMileageRatePence: formData.get("defaultMileageRatePence") ?? "45",
+    defaultMileageRatePence: formData.get("defaultMileageRatePence") ?? "",
     bankProvider: formData.get("bankProvider") ?? "",
     bankName: formData.get("bankName") ?? "",
     openingCashGbp: formData.get("openingCashGbp") ?? "",

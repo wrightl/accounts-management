@@ -38,7 +38,7 @@ function submit(href: string | null) {
         founders={[]}
         clients={[]}
         canWrite
-        defaultMileageRatePence={45}
+        mileagePolicy={{ rateEditable: true, lowerRatePence: null }}
         returnHref={href}
         fromBankTransaction={{
           id: "00000000-0000-4000-8000-000000000002",

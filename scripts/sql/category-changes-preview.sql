@@ -254,20 +254,29 @@ changes AS (
     AND e.mileage_rate_pence < 55
 
   UNION ALL
-  -- 12. Companies whose saved default mileage rate is no longer HMRC's rate.
-  --     The setting is replaced by HMRC's rates by journey date (sole traders)
-  --     or kept as an optional lower rate (limited companies).
+  -- 12. The saved default mileage rate (drizzle/0138_mileage_rate_optional.sql).
+  --     It becomes a limited company's own lower rate. It is cleared (HMRC's
+  --     rate by journey date) for sole traders, for 45p (the old column
+  --     default) and for 55p or more. A company rate below 55p, other than
+  --     45p, is kept.
   SELECT co.id, co.name, co.entity_type,
          'mileage setting', 'companies', c.id, NULL::date,
          'Default mileage rate', NULL::integer,
          c.default_mileage_rate_pence || 'p a mile',
-         CASE WHEN co.entity_type = 'sole_trader' THEN 'HMRC rates by journey date'
-              ELSE 'HMRC rates by journey date, unless a lower rate is chosen' END,
          CASE WHEN co.entity_type = 'sole_trader'
-              THEN 'Setting removed: simplified expenses must use HMRC''s rates'
-              ELSE 'Setting kept only if it is meant to be lower than HMRC''s rates: listed so the company can confirm' END
+                OR c.default_mileage_rate_pence = 45
+                OR c.default_mileage_rate_pence >= 55
+              THEN 'HMRC rate by journey date'
+              ELSE c.default_mileage_rate_pence || 'p a mile (kept as the company''s own lower rate)' END,
+         CASE WHEN co.entity_type = 'sole_trader'
+              THEN 'Cleared: simplified expenses must use HMRC''s rate'
+              WHEN c.default_mileage_rate_pence = 45
+              THEN 'Cleared: 45p was the old default, so new claims get 55p'
+              WHEN c.default_mileage_rate_pence >= 55
+              THEN 'Cleared: not lower than HMRC''s rate, so new claims get 55p'
+              ELSE 'Kept: new claims use this rate while it is below HMRC''s' END
   FROM companies c JOIN co ON co.id = c.id
-  WHERE c.default_mileage_rate_pence <> 55
+  WHERE c.default_mileage_rate_pence IS NOT NULL
 )
 
 SELECT '1 summary' AS section,
