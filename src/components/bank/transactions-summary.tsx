@@ -1,5 +1,9 @@
 import { DisplayDate } from "@/components/date-format-provider";
-import { Figure, SummaryStrip } from "@/components/ui/list-layout";
+import {
+  Figure,
+  ResultFigure,
+  SummaryStrip,
+} from "@/components/ui/list-layout";
 import type { BankTransactionSummaryData } from "@/lib/bank/summary-types";
 
 export function signedNet(pence: number, formatted: string): string {
@@ -56,12 +60,16 @@ export function TransactionsResultsDetail({
 }) {
   return (
     <>
-      <span className="font-medium text-success tabular-nums">{summary.incomingFormatted}</span> in,{" "}
-      <span className="font-medium text-foreground tabular-nums">{summary.outgoingFormatted}</span> out,
-      net{" "}
-      <span className="font-medium text-foreground tabular-nums">
-        {signedNet(summary.netPence, summary.netFormatted)}
-      </span>
+      <ResultFigure
+        label="In"
+        value={summary.incomingFormatted}
+        tone="success"
+      />
+      <ResultFigure label="Out" value={summary.outgoingFormatted} />
+      <ResultFigure
+        label="Net"
+        value={signedNet(summary.netPence, summary.netFormatted)}
+      />
     </>
   );
 }

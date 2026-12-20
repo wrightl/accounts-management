@@ -17,7 +17,10 @@ import { cn } from "@/lib/utils";
 
 /** Classes for the box round a list's filters, so every filter bar looks the same. */
 export function filterBarClasses(className?: string): string {
-  return cn("grid gap-3 rounded-xl border border-border bg-surface p-4", className);
+  return cn(
+    "grid gap-3 rounded-xl border border-border bg-surface p-4",
+    className,
+  );
 }
 
 /** The muted link at the end of a filter bar that clears every filter. */
@@ -65,7 +68,9 @@ export function Figure({
   return (
     <div>
       <dt className="text-xs text-muted">{label}</dt>
-      <dd className={cn("font-display text-xl tabular-nums", tone && tones[tone])}>
+      <dd
+        className={cn("font-display text-xl tabular-nums", tone && tones[tone])}
+      >
         {href ? (
           <Link
             href={href}
@@ -122,14 +127,20 @@ export function ViewTabs({
   className?: string;
 }) {
   return (
-    <nav aria-label={label} className={cn("mt-6 flex flex-wrap gap-2", className)}>
+    <nav
+      aria-label={label}
+      className={cn("mt-6 flex flex-wrap gap-2", className)}
+    >
       {tabs.map((tab) => (
         <Link
           key={tab.href}
           href={tab.href}
           scroll={false}
           aria-current={tab.current ? "page" : undefined}
-          className={buttonClasses(tab.current ? "secondary" : "ghost", "text-sm")}
+          className={buttonClasses(
+            tab.current ? "secondary" : "ghost",
+            "text-sm",
+          )}
         >
           {tab.label}
         </Link>
@@ -139,7 +150,38 @@ export function ViewTabs({
 }
 
 /**
- * The line above a list's table: how many records the filters match and what
+ * One figure in a ListResultsBar after the count and total: "In £1,200.00".
+ * Pass several as the bar's `detail`.
+ */
+export function ResultFigure({
+  label,
+  value,
+  note,
+  tone,
+}: {
+  label: ReactNode;
+  value: ReactNode;
+  note?: ReactNode;
+  tone?: keyof typeof tones;
+}) {
+  return (
+    <span className="flex items-baseline gap-1.5 whitespace-nowrap">
+      <span className="text-muted">{label}</span>
+      <span
+        className={cn(
+          "text-lg font-semibold tabular-nums",
+          tone ? tones[tone] : "text-foreground",
+        )}
+      >
+        {value}
+      </span>
+      {note ? <span className="text-sm text-muted">{note}</span> : null}
+    </span>
+  );
+}
+
+/**
+ * The band above a list's table: how many records the filters match and what
  * they add up to, across every page. Controls for the whole list (view
  * toggle, bulk actions) go in `actions`, on the right. Put it first inside
  * the list's container. Hidden when nothing matches, since the empty state
@@ -167,31 +209,52 @@ export function ListResultsBar({
   total?: ReactNode;
   /** Records counted but left out of the total: "2 void". */
   notInTotal?: ReactNode;
-  /** Figures that don't fit "totalling…", shown after a colon instead. */
+  /** More figures after the total, as ResultFigures. */
   detail?: ReactNode;
   actions?: ReactNode;
   className?: string;
 }) {
   if (count === 0 && !actions) return null;
   return (
-    <div className={cn("mb-3 flex flex-wrap items-center justify-between gap-3", className)}>
+    <div
+      className={cn(
+        "mb-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-lg bg-wash px-4 py-3",
+        className,
+      )}
+    >
       {count > 0 ? (
-        <p className="text-sm text-muted" aria-live="polite">
-          <span className="font-medium text-foreground tabular-nums">{count}</span>{" "}
-          {count === 1 ? noun : plural}
-          {filtered ? (count === 1 ? " matches these filters" : " match these filters") : ""}
+        <p
+          className="flex flex-wrap items-baseline gap-x-6 gap-y-2 text-base"
+          aria-live="polite"
+        >
+          <span className="flex items-baseline gap-1.5 whitespace-nowrap">
+            <span className="text-lg font-semibold text-foreground tabular-nums">
+              {count}
+            </span>
+            <span className="text-muted">
+              {count === 1 ? noun : plural}
+              {filtered
+                ? count === 1
+                  ? " matches these filters"
+                  : " match these filters"
+                : ""}
+            </span>
+          </span>
           {total != null ? (
-            <>
-              , totalling <span className="font-medium text-foreground tabular-nums">{total}</span>
-              {notInTotal ? <>, not counting {notInTotal}</> : null}
-            </>
+            <ResultFigure
+              label="Total"
+              value={total}
+              note={notInTotal ? <>not counting {notInTotal}</> : undefined}
+            />
           ) : null}
-          {detail != null ? <>: {detail}</> : null}
+          {detail}
         </p>
       ) : (
         <span />
       )}
-      {actions ? <div className="flex flex-wrap items-center gap-3">{actions}</div> : null}
+      {actions ? (
+        <div className="flex flex-wrap items-center gap-3">{actions}</div>
+      ) : null}
     </div>
   );
 }
