@@ -30,7 +30,7 @@ starling_map (old_name, new_name, note) AS (
     ('BUSINESS_ENTERTAINMENT',     'Client entertainment', 'Renamed'),
     ('CHARITY',                    'Charity donations',    'Renamed'),
     ('EQUIPMENT',                  'Equipment',            'Renamed'),
-    ('FOOD_AND_DRINK',             'Meals',                'Renamed to Meals, which is retired: someone picks Subsistence or Client entertainment'),
+    ('FOOD_AND_DRINK',             'Subsistence',          'Renamed: all food and drink is Subsistence'),
     ('INSURANCE',                  'Insurance',            'Renamed'),
     ('MARKETING',                  'Marketing',            'Renamed'),
     ('OTHER',                      'Other',                'Renamed'),
@@ -53,7 +53,7 @@ shared (name) AS (
     ('Repairs and maintenance'), ('Office'), ('Phone and internet'), ('Software'),
     ('Client entertainment'), ('Marketing'), ('Loan interest'), ('Bank charges'),
     ('Professional fees'), ('Equipment'), ('Training'), ('Subscriptions and memberships'),
-    ('Charity donations'), ('Other'), ('Tax payments'), ('Meals')
+    ('Charity donations'), ('Other'), ('Tax payments')
 ),
 
 co AS (
@@ -69,16 +69,17 @@ tx AS (
 ),
 
 changes AS (
-  -- 1. Expenses filed as Meals: the value stays, but Meals is retired and
-  --    each one is listed for someone to move to Subsistence or Client
-  --    entertainment. HMRC figures only change once they do.
+  -- 1. Expenses filed as Meals move to Subsistence (car, van and travel,
+  --    allowable). This is the line Meals already went to by default, so HMRC
+  --    figures only change where the company had saved its own choice for
+  --    Meals (see 10).
   SELECT co.id AS company_id, co.name AS company_name, co.entity_type,
          'expense category' AS area, 'expenses' AS record_table, e.id AS record_id,
          e.spent_at AS record_date,
          'EXP-' || lpad(e.ref_number::text, 4, '0') || ' ' || e.description AS record_label,
          e.amount_pence,
-         e.category AS current_value, e.category AS new_value,
-         'Review: Meals is retired. Pick Subsistence (allowable, travel line) or Client entertainment (disallowable)' AS effect
+         e.category AS current_value, 'Subsistence'::text AS new_value,
+         'Renamed: all food and drink is Subsistence' AS effect
   FROM expenses e JOIN co ON co.id = e.company_id
   WHERE e.category = 'Meals'
 
@@ -119,6 +120,16 @@ changes AS (
   WHERE tx.spending_category NOT IN (SELECT old_name FROM starling_map)
 
   UNION ALL
+  -- 4b. Bank payments with a custom Meals label, in any spelling.
+  SELECT co.id, co.name, co.entity_type,
+         'bank payment category', 'bank_transactions', tx.id, tx.booked_at,
+         coalesce(tx.counterparty, tx.description, tx.reference, 'Bank transaction'),
+         tx.amount_pence,
+         tx.spending_category, 'Subsistence', 'Renamed: all food and drink is Subsistence'
+  FROM tx JOIN co ON co.id = tx.company_id
+  WHERE lower(trim(tx.spending_category)) IN ('meals', 'food and drink', 'food & drink')
+
+  UNION ALL
   -- 5. Waiting suggestions with a Starling label: renamed the same way.
   SELECT co.id, co.name, co.entity_type,
          'bank suggestion', 'bank_transactions', tx.id, tx.booked_at,
@@ -140,6 +151,15 @@ changes AS (
   JOIN starling_map m ON m.old_name = r.category
 
   UNION ALL
+  -- 6b. Payee rules with a custom Meals label.
+  SELECT co.id, co.name, co.entity_type,
+         'payee rule', 'category_rules', r.id, NULL::date,
+         r.payee_label, NULL::integer,
+         r.category, 'Subsistence', 'Rule renamed: all food and drink is Subsistence'
+  FROM category_rules r JOIN co ON co.id = r.company_id
+  WHERE lower(trim(r.category)) IN ('meals', 'food and drink', 'food & drink')
+
+  UNION ALL
   -- 7. Custom bank labels that duplicate a shared category: removed from the
   --    company's custom list, since the built-in one now covers them.
   SELECT co.id, co.name, co.entity_type,
@@ -150,6 +170,16 @@ changes AS (
   FROM bank_spending_categories b JOIN co ON co.id = b.company_id
   JOIN shared s ON lower(s.name) = lower(b.name)
   WHERE b.name NOT IN (SELECT old_name FROM starling_map)
+
+  UNION ALL
+  -- 7b. Custom Meals labels: removed, as Subsistence covers them.
+  SELECT co.id, co.name, co.entity_type,
+         'custom bank category', 'bank_spending_categories', b.id, NULL::date,
+         b.name, NULL::integer,
+         b.name, NULL,
+         'Removed from the custom list: now a built-in category (Subsistence)'
+  FROM bank_spending_categories b JOIN co ON co.id = b.company_id
+  WHERE lower(trim(b.name)) IN ('meals', 'food and drink', 'food & drink')
 
   UNION ALL
   -- 8. Bank interest explained as other income at a sole trader: the record
@@ -185,14 +215,23 @@ changes AS (
     AND lower(trim(rm.income_category)) = 'refund'
 
   UNION ALL
-  -- 10. Saved HMRC line choices for Meals: kept, and still used for any
-  --     expense left on Meals, but listed so the company knows.
+  -- 10. Saved HMRC line choices for Meals. Once the expenses move to
+  --     Subsistence, Meals has nothing left in it and the choice is deleted.
+  --     Where it differed from Subsistence's default (car, van and travel,
+  --     allowable), the company's quarterly figures change: shown separately.
   SELECT co.id, co.name, co.entity_type,
          'HMRC line choice', 'itsa_category_mappings', im.id, NULL::date,
          im.category, NULL::integer,
          im.line || CASE WHEN im.disallowable THEN ' (disallowable)' ELSE '' END,
-         im.line || CASE WHEN im.disallowable THEN ' (disallowable)' ELSE '' END,
-         'Kept for expenses still on Meals. New categories start from Alfa''s defaults'
+         'carVanTravelExpenses',
+         CASE
+           WHEN im.line = 'carVanTravelExpenses' AND NOT im.disallowable
+             THEN 'Deleted: same as the Subsistence default, so no figures change'
+           ELSE 'FIGURES CHANGE: this company chose a different line or treatment for Meals. '
+                || 'Its Meals expenses (' || (
+                  SELECT count(*) FROM expenses e2 WHERE e2.company_id = im.company_id AND e2.category = 'Meals'
+                ) || ') move to Subsistence''s default unless kept apart'
+         END
   FROM itsa_category_mappings im JOIN co ON co.id = im.company_id
   WHERE im.category = 'Meals'
 )

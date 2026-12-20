@@ -18,7 +18,7 @@ A review of the expense, bank and other-income categories against HMRC's self-em
 
 - **One shared category list** for expenses and money out of the bank, each with a default HMRC line and allowable or disallowable treatment.
 - **Expense records stay the books.** A bank label on its own still doesn't count as an expense, which is how the year-end pack and profit and loss work today. A label is now the default category when someone records the payment as an expense, and the quarterly update page warns about payments with no explanation. This avoids counting a cost twice when a payment has both a label and an expense record that isn't matched yet.
-- **Existing data is migrated** where the new value is certain. Where it isn't (Meals, Refund), the value is kept and the record is listed for someone to choose. Run `scripts/sql/category-changes-preview.sql` on production before merging to see every record affected.
+- **Existing data is migrated** where the new value is certain. All food and drink, including every Meals expense, becomes Subsistence. The only value someone has to pick is the cost a refund relates to (see "Picking a refund's cost"). Run `scripts/sql/category-changes-preview.sql` on production before merging to see every record affected.
 - **Simplified expenses are in scope:** mileage at HMRC's tiered rates, the use-of-home flat rate, and consolidated expenses for turnover under £90,000.
 
 ## The shared category list
@@ -34,8 +34,8 @@ A review of the expense, bank and other-income categories against HMRC's self-em
 | Travel | Car, van and travel (`carVanTravelExpenses`) | Allowable | expense Travel, bank `TRAVEL` | Trains, flights, taxis, parking, hotels |
 | Vehicle and fuel | Car, van and travel | Allowable | new | Actual vehicle costs. Can't be used with Mileage for the same vehicle (warning) |
 | Mileage | Car, van and travel | Allowable | mileage claims | Simplified expenses, see below |
-| Subsistence | Car, van and travel | Allowable | new (half of Meals) | Meals on business trips away from the usual place of work |
-| Client entertainment | Business entertainment (`businessEntertainmentCosts`) | **Disallowable** | bank `BUSINESS_ENTERTAINMENT` (other half of Meals) | Disallowable for corporation tax too |
+| Subsistence | Car, van and travel | Allowable | expense Meals, bank `FOOD_AND_DRINK` | All food and drink |
+| Client entertainment | Business entertainment (`businessEntertainmentCosts`) | **Disallowable** | bank `BUSINESS_ENTERTAINMENT` | Disallowable for corporation tax too |
 | Rent and rates | Premises running costs (`premisesRunningCosts`) | Allowable | bank `WORKPLACE` | Rent, business rates, coworking |
 | Utilities | Premises running costs | Allowable | new | Power, water, heating for business premises |
 | Insurance | Premises running costs | Allowable | bank `INSURANCE` | HMRC puts business insurance with rent, rates and power |
@@ -54,7 +54,6 @@ A review of the expense, bank and other-income categories against HMRC's self-em
 | Charity donations | Other expenses | **Disallowable** | bank `CHARITY` | Sole traders get relief through Gift Aid. Limited companies deduct them separately on the CT600 |
 | Other | Other expenses | Allowable | expense Other, bank `OTHER` | Still flagged for checking |
 | Tax payments | none | Never an expense | bank `TAX` | Bank only. Income tax, NI, VAT and corporation tax payments. Not offered on expenses |
-| Meals | Car, van and travel (as now) | Allowable (as now) | expense Meals, bank `FOOD_AND_DRINK` | **Retired.** Kept valid so old records still work, not offered for new ones, and listed for review |
 
 Bank `REVENUE` is cleared, as revenue is income and is explained through invoice payments or other income.
 
@@ -70,6 +69,21 @@ Custom bank labels stay as they are, except ones that now match a shared categor
 | Other | Unchanged |
 
 Money the owner pays in and loans received already have their own explanations (money put in, tax or loan), so no new income categories are needed.
+
+## Picking a refund's cost
+
+Refunds explained as other income are the only records where someone has to choose a value. Until they do, nothing breaks: the refund stays as other income, exactly as now, so profit is right and only the split between income and expenses is off.
+
+Where the choice is made:
+
+1. **New refunds.** On Transactions, explaining money in as other income with the Refund category shows a second picker, "Refund of", listing the shared expense categories. It is required for new refunds.
+2. **Existing refunds.** A "Refunds to sort" card lists each one with its date, payer, amount and a "Refund of" picker, saved row by row or several at once. The card is on:
+   - Transactions, as a filter and a banner, so anyone who can explain bank payments can sort them, including limited companies (who have no Income tax pages) and people without income tax access.
+   - Each quarterly update page, for refunds in that period, with a link to the same list.
+   - The year-end checks, as a new item.
+3. **Reminder.** One item on the Today list while any are left, which can be snoozed like other items.
+
+Nothing blocks a quarterly update: the page warns, shows the refunds counted as other income, and lets the person sort them first or send anyway. The save is an `UPDATE` that only sets `refund_category` where it is still empty and the match belongs to the company, so two people sorting the same refund can't overwrite each other.
 
 ## Simplified expenses
 
@@ -87,7 +101,9 @@ A data migration (`src/db/data-migrations/0009_shared_categories.ts`) makes the 
 2. Custom labels matching a shared category apart from case: respelt, then the duplicate custom catalogue row deleted.
 3. Payee rules: renamed, `REVENUE` rules deleted.
 4. Expenses with `mileage_miles` set: category set to Mileage.
-5. Nothing else changes in place. Expenses on Meals, Refund explanations and saved HMRC choices for Meals are kept and listed for review.
+5. Expenses on Meals, bank labels and payee rules for food and drink (Starling's `FOOD_AND_DRINK` and custom Meals labels): set to Subsistence. Custom Meals labels are removed from the catalogue.
+6. Saved HMRC choices for Meals are deleted once nothing is filed under Meals. Where a company had chosen a different line or treatment for Meals (for example business entertainment, disallowable), its figures change: the preview lists these as "FIGURES CHANGE" (see Open points).
+7. Refund explanations are kept as they are, with no cost chosen yet.
 
 Demo company data is updated in `src/lib/demo` and `src/db/seed-promo-demo.ts` instead.
 
@@ -97,15 +113,16 @@ The schema needs one migration: the `expenses_category_known` check gets the new
 
 Each is small enough to review alone and leaves the app working.
 
-1. **Shared category list.** One catalogue in `src/lib/categories/` with name, default line, default treatment, check note, whether it is offered for expenses or bank payments, and whether it is retired. `EXPENSE_CATEGORIES`, `BANK_SPENDING_CATEGORIES` and `DEFAULT_CATEGORY_MAPPING` all read from it. Schema migration for the check constraint. Category pickers on web, mobile API, receipt reading, CSV import, AI suggestions and the assistant's draft tools use it. Meals hidden from pickers. `isKnownBankCategory` and `formatBankCategory` keep accepting old Starling labels until PR 2 is live, so nothing breaks in between.
+1. **Shared category list.** One catalogue in `src/lib/categories/` with name, default line, default treatment, check note, whether it is offered for expenses or bank payments, and whether it is retired. `EXPENSE_CATEGORIES`, `BANK_SPENDING_CATEGORIES` and `DEFAULT_CATEGORY_MAPPING` all read from it. Schema migration for the check constraint. Category pickers on web, mobile API, receipt reading, CSV import, AI suggestions and the assistant's draft tools use it. Meals hidden from pickers, and dropped from the check constraint once PR 2 has moved everything to Subsistence. `isKnownBankCategory` and `formatBankCategory` keep accepting old Starling labels until PR 2 is live, so nothing breaks in between.
 2. **Data migration** as above, with tests that run it twice and that change a row between the check and the write. Merged after you have run the preview query.
-3. **Other income.** Sole trader interest left out of HMRC's figure, refund cost category (column, explain form, summary, profit and loss), review lists for Meals and Refund on the Income tax categories page.
+3. **Other income.** Sole trader interest left out of HMRC's figure, refund cost category (column, explain form, summary, profit and loss), and the "Refunds to sort" list described below.
 4. **Bank payments with no explanation.** Warning and list on the quarterly update page for money out in the period with no match, each with "Record as expense" that prefills the bank label as the category. Bank label used as the default category whenever an expense is created from a bank payment.
 5. **Simplified expenses.** Mileage tiers and vehicle type, use of home flat rate, consolidated expenses setting.
 
-Each PR runs `verify-change`. Rules from `CLAUDE.md` that apply: every query filters on `companyId`; updates carry the old state in their `WHERE`; any cached category data is keyed and tagged by company and expired on change; the Meals and Refund review prompts must reach everyone who could see the old categories, including people without income tax access.
+Each PR runs `verify-change`. Rules from `CLAUDE.md` that apply: every query filters on `companyId`; updates carry the old state in their `WHERE`; any cached category data is keyed and tagged by company and expired on change; the refund prompt must reach everyone who could see the old categories, including people without income tax access.
 
 ## Open points
 
 1. The `drizzle/meta` step above.
-2. Whether to offer an AI suggestion for each Meals expense (Subsistence or Client entertainment) from its description, to make the review quicker. Planned as a follow-up, not part of these PRs.
+2. Companies that saved their own HMRC choice for Meals. If any show up in the preview, decide whether their Meals expenses still become Subsistence, or follow their saved choice (for example to Client entertainment).
+3. Moving all food and drink to Subsistence makes client meals allowable unless someone recategorises them as Client entertainment. That is a judgement for each business, so the Subsistence check note on the Income tax categories page will say so.
