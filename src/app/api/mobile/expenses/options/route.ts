@@ -1,3 +1,4 @@
+import { mileagePolicyOf, suggestedMileageRatePence } from "@/lib/expenses/mileage";
 import { NextResponse } from "next/server";
 import { listClients } from "@/lib/clients/queries";
 import { clientDisplayName } from "@/lib/clients/display";
@@ -51,7 +52,10 @@ export async function GET() {
           rate: rateForTaxCode(code),
         })),
         defaultTaxCode: defaultLineTax(settings).taxCode,
-        defaultMileageRatePence: settings.defaultMileageRatePence,
+        // Today's rate for a new claim, for apps that don't send a date-based
+        // rate. The server sets the saved rate from the journey date anyway.
+        defaultMileageRatePence: suggestedMileageRatePence(mileagePolicyOf(settings)),
+        mileageRateEditable: mileagePolicyOf(settings).rateEditable,
       },
     });
   } catch (error) {

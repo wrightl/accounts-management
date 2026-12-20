@@ -1,3 +1,4 @@
+import { mileagePolicyOf } from "@/lib/expenses/mileage";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
@@ -247,7 +248,7 @@ export default async function ExpenseDetailPage({
           receiptCount={detail.receipts.length}
           suggestedApproveStatus={paymentSource?.suggestedStatus ?? null}
           canWrite={canWrite}
-          defaultMileageRatePence={settings.defaultMileageRatePence}
+          mileagePolicy={mileagePolicyOf(settings)}
           vatRegistered={settings.vatRegistered}
           defaultVatRate={settings.vatRegistered ? settings.defaultVatRate : 0}
         />

@@ -177,7 +177,8 @@ export default function SoleTradersGuidePage() {
             </GuideParagraph>
             <GuideParagraph>
               You can either claim simplified expenses using HMRC&apos;s mileage
-              rates (45p per mile for the first 10,000 miles, then 25p per mile)
+              rates (for cars and vans, 55p per mile for the first 10,000 miles
+              in the tax year from 6 April 2026, then 25p per mile)
               or claim actual vehicle costs based on the proportion of business
               use.
             </GuideParagraph>

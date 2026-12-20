@@ -2,7 +2,7 @@ import { z } from "zod";
 import { lineTaxCodeSchema } from "@/lib/documents/schema";
 import { EXPENSE_CATEGORIES } from "@/lib/expenses/categories";
 import {
-  DEFAULT_MILEAGE_RATE_PENCE,
+  hmrcMileageRatePence,
   mileageAmountPence,
 } from "@/lib/expenses/mileage";
 import { poundsToPence } from "@/lib/money";
@@ -189,7 +189,8 @@ function resolveExpenseAmount(
         fieldErrors: { mileageMiles: "Enter a positive number of miles" },
       };
     }
-    const rate = data.mileageRatePence ?? DEFAULT_MILEAGE_RATE_PENCE;
+    // Provisional: the save applies the business's mileage policy (see mileageRateToStore).
+    const rate = data.mileageRatePence ?? hmrcMileageRatePence(data.spentAt);
     if (!Number.isFinite(rate) || rate <= 0) {
       return {
         ok: false,

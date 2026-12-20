@@ -1,9 +1,13 @@
 import { EXPENSE_CATEGORIES, isExpenseCategory, type ExpenseStatus } from "@/lib/expenses/categories";
 import {
   appendMileageDescription,
-  DEFAULT_MILEAGE_RATE_PENCE,
   mileageAmountPence,
+  mileageRateToStore,
+  type MileagePolicy,
 } from "@/lib/expenses/mileage";
+
+/** HMRC's rates, for callers that don't pass the company's policy. */
+const HMRC_RATES_ONLY: MileagePolicy = { rateEditable: true, lowerRatePence: null };
 import { poundsToPence } from "@/lib/money";
 
 export interface ExpenseImportFounder {
@@ -122,7 +126,7 @@ function parseStatus(value: string): ExpenseStatus | null {
 export function parseExpenseImportCsv(
   csvText: string,
   founders: ExpenseImportFounder[],
-  defaultMileageRatePence = DEFAULT_MILEAGE_RATE_PENCE,
+  mileagePolicy: MileagePolicy = HMRC_RATES_ONLY,
 ): ParsedExpenseImportRow[] {
   const lines = csvText
     .replace(/^\uFEFF/, "")
@@ -178,7 +182,16 @@ export function parseExpenseImportCsv(
     const milesRaw = get("miles");
     const miles = milesRaw ? Number(milesRaw) : null;
     const rateRaw = get("mileage_rate_pence");
-    const mileageRatePence = rateRaw ? Number(rateRaw) : defaultMileageRatePence;
+    // A sole trader's rate is always HMRC's for the journey date; a company's
+    // can come from the file, or else its own rate or HMRC's for that date.
+    const mileageRatePence =
+      miles != null && Number.isFinite(miles) && miles > 0
+        ? mileageRateToStore(mileagePolicy, {
+            date: spentAt,
+            miles,
+            postedRatePence: rateRaw ? Number(rateRaw) : null,
+          })
+        : 0;
 
     let amountPence = 0;
     let mileageMiles: number | null = null;

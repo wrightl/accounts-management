@@ -479,8 +479,10 @@ export function HelpGuide({
             enter the sterling amount yourself.
           </p>
           <p className="mt-2 text-sm text-foreground/90">
-            Mileage: choose the Travel category, then log miles × the rate in
-            Settings (default 45p per mile).
+            Mileage: choose the Travel category and enter the miles. Alfa uses
+            HMRC&apos;s rate for the date of the journey (55p a mile from 6 April
+            2026, 45p before). A limited company can set a lower rate of its own
+            in Settings.
           </p>
           <p className="mt-2 text-sm text-foreground/90">
             Spent money on a client project? Pick the client or order on the

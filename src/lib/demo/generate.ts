@@ -2,6 +2,7 @@
  * Builds the demo company's books as plain rows, counted back from `today`.
  * Pure: no database, no clock. The same inputs always give the same rows.
  */
+import { hmrcMileageRatePence } from "@/lib/expenses/mileage";
 import { documentTotals, sterlingTotals, toSterlingPence } from "@/lib/currency";
 import { contentHashExternalId } from "@/lib/bank/csv";
 import type {
@@ -1042,13 +1043,14 @@ class DemoBuilder {
         const [from, to, miles] = this.rng.pick(DEMO_TRIPS);
         const total = miles * 2;
         const lead = this.rng.chance(0.6);
+        const spentAt = nextWorkday(dayOfMonth(month, this.rng.int(2, 27)));
         this.expenses.push({
           id: this.id(),
           description: `Mileage: ${from} to ${to} and back`,
           supplier: lead ? this.profile.lead.name : this.profile.second.name,
           category: "Travel",
-          spentAt: nextWorkday(dayOfMonth(month, this.rng.int(2, 27))),
-          amountPence: total * 45,
+          spentAt,
+          amountPence: total * hmrcMileageRatePence(spentAt),
           vatRate: 0,
           paidBy: lead ? "lead" : "second",
           via: "card",
@@ -1428,9 +1430,10 @@ class DemoBuilder {
     // Always something in the waiting run.
     const [from, to, miles] = DEMO_TRIPS[1]!;
     const claimed = pendingMonth === currentMonth ? previousWorkday(addDays(this.today, -2)) : addDays(lastWorkdayOfMonth(pendingMonth), -3);
+    const tripOn = claimed < pendingMonth ? pendingMonth : claimed;
     this.expenses.push({
       id: this.id(), description: `Mileage: ${from} to ${to} and back`, supplier: this.profile.lead.name,
-      category: "Travel", spentAt: claimed < pendingMonth ? pendingMonth : claimed, amountPence: miles * 2 * 45,
+      category: "Travel", spentAt: tripOn, amountPence: miles * 2 * hmrcMileageRatePence(tripOn),
       vatRate: 0, paidBy: "lead", via: "card", mileageMiles: miles * 2, labels: [], noReceipt: true,
     });
     const people = [
@@ -1933,7 +1936,7 @@ class DemoBuilder {
         paidByUserId,
         submittedByUserId: e.pending?.submittedBy ?? paidByUserId ?? this.people.leadId,
         mileageMiles: e.mileageMiles ?? null,
-        mileageRatePence: e.mileageMiles ? 45 : null,
+        mileageRatePence: e.mileageMiles ? hmrcMileageRatePence(e.spentAt) : null,
         detectedCurrency: e.usdCents ? "USD" : null,
         originalAmountMinor: e.usdCents ?? null,
         statedPaymentSource: e.pending ? (e.paidBy === "company" ? "company" : "personal") : null,

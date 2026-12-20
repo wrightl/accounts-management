@@ -14,6 +14,7 @@ import { updateCompany } from "@/actions/settings";
 import { toast } from "@/components/ui/toast";
 import { LOGO_ACCEPT } from "@/lib/company-logo-file";
 import { STANDARD_VAT_RATE } from "@/lib/vat";
+import { hmrcMileageRatePence } from "@/lib/expenses/mileage";
 import {
   companySettingsRawFromFormData,
   parseCompanySettingsInput,
@@ -62,7 +63,7 @@ export function SettingsForm({
     orderNumberPrefix: string;
     creditNoteNumberPrefix: string;
     invoicePaymentTermsDays: number;
-    defaultMileageRatePence: number;
+    defaultMileageRatePence: number | null;
     openingCashPence: number | null;
     openingCashAsAt: string | null;
     yearEndOnFifthApril: boolean;
@@ -87,6 +88,7 @@ export function SettingsForm({
   const formRef = useRef<HTMLFormElement>(null);
   const [pending, startTransition] = useTransition();
   const [vatRegistered, setVatRegistered] = useState(settings.vatRegistered);
+  const currentHmrcRate = hmrcMileageRatePence();
   const initialRate = settings.defaultVatRate;
   const [rateChoice, setRateChoice] = useState<"0" | "20" | "custom">(
     initialRate === 0 ? "0" : initialRate === STANDARD_VAT_RATE ? "20" : "custom",
@@ -770,34 +772,41 @@ export function SettingsForm({
         </div>
 
         <h2 id="expenses" className="scroll-mt-8 pt-4 font-display text-lg font-semibold">Expenses</h2>
-        <div>
-          <Label htmlFor="defaultMileageRatePence" required>
-            Default mileage rate (pence per mile)
-          </Label>
-          <Input
-            id="defaultMileageRatePence"
-            name="defaultMileageRatePence"
-            type="number"
-            min={1}
-            max={1000}
-            required
-            defaultValue={String(settings.defaultMileageRatePence)}
-            disabled={pending}
-            aria-invalid={Boolean(fieldErrors.defaultMileageRatePence)}
-            aria-describedby={
-              fieldErrors.defaultMileageRatePence
-                ? "defaultMileageRatePence-error"
-                : undefined
-            }
-            onChange={() => clearField("defaultMileageRatePence")}
-          />
-          <p className="mt-1 text-xs text-muted">
-            HMRC-style allowance for Travel expenses, e.g. 45 = 45p per mile.
+        {settings.entityType === "limited_company" ? (
+          <div>
+            <Label htmlFor="defaultMileageRatePence">
+              Your own mileage rate (pence per mile, optional)
+            </Label>
+            <Input
+              id="defaultMileageRatePence"
+              name="defaultMileageRatePence"
+              type="number"
+              min={1}
+              max={currentHmrcRate - 1}
+              defaultValue={settings.defaultMileageRatePence == null ? "" : String(settings.defaultMileageRatePence)}
+              disabled={pending}
+              aria-invalid={Boolean(fieldErrors.defaultMileageRatePence)}
+              aria-describedby={
+                fieldErrors.defaultMileageRatePence
+                  ? "defaultMileageRatePence-error defaultMileageRatePence-hint"
+                  : "defaultMileageRatePence-hint"
+              }
+              onChange={() => clearField("defaultMileageRatePence")}
+            />
+            <p id="defaultMileageRatePence-hint" className="mt-1 text-xs text-muted">
+              Leave blank to pay HMRC&apos;s tax-free rate for the date of each journey: {currentHmrcRate}p a mile
+              now. Only fill this in if the company pays less.
+            </p>
+            <FieldError id="defaultMileageRatePence-error">
+              {fieldErrors.defaultMileageRatePence}
+            </FieldError>
+          </div>
+        ) : (
+          <p className="text-sm text-muted">
+            Mileage claims use HMRC&apos;s simplified expenses rate for the date of each journey:{" "}
+            {currentHmrcRate}p a mile now.
           </p>
-          <FieldError id="defaultMileageRatePence-error">
-            {fieldErrors.defaultMileageRatePence}
-          </FieldError>
-        </div>
+        )}
 
         <FormStickyActions error={error}>
           <Button type="submit" disabled={pending}>

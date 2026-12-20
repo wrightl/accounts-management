@@ -14,7 +14,12 @@ import { preventResetSubmit } from "@/components/ui/prevent-reset-submit";
 import { useFieldErrors } from "@/components/ui/use-field-errors";
 import { useUnsavedChangesGuard } from "@/components/ui/use-unsaved-changes-guard";
 import { EXPENSE_CATEGORIES } from "@/lib/expenses/categories";
-import { mileageAmountPence } from "@/lib/expenses/mileage";
+import {
+  hmrcMileageRatePence,
+  mileageAmountPence,
+  suggestedMileageRatePence,
+  type MileagePolicy,
+} from "@/lib/expenses/mileage";
 import {
   createExpense,
   updateExpense,
@@ -73,7 +78,7 @@ export function ExpenseForm({
   clients,
   canWrite,
   defaultStatus = "",
-  defaultMileageRatePence,
+  mileagePolicy,
   receiptOcrProvider = "local",
   receiptOcrModel,
   vatRegistered = false,
@@ -129,7 +134,8 @@ export function ExpenseForm({
   canWrite: boolean;
   /** Pre-selected status for a new expense, e.g. "reimbursable" when a founder paid. */
   defaultStatus?: ExpenseStatusOption;
-  defaultMileageRatePence: number;
+  /** How this business sets mileage rates: HMRC's by journey date, or its own for a company. */
+  mileagePolicy: MileagePolicy;
   receiptOcrProvider?: string;
   receiptOcrModel?: string;
   vatRegistered?: boolean;
@@ -190,9 +196,22 @@ export function ExpenseForm({
   const [mileageMiles, setMileageMiles] = useState(
     expense?.mileageMiles != null ? String(expense.mileageMiles) : "",
   );
-  const [mileageRatePence, setMileageRatePence] = useState(
-    String(expense?.mileageRatePence ?? defaultMileageRatePence),
-  );
+  // A claim already saved keeps its rate until someone changes it. A new
+  // claim follows the journey date: HMRC's rate, or the company's own.
+  const savedRatePence = expense?.mileageRatePence ?? null;
+  const [rateEdited, setRateEdited] = useState(savedRatePence != null);
+  const [rateInput, setRateInput] = useState(savedRatePence != null ? String(savedRatePence) : "");
+  const [useHmrcRate, setUseHmrcRate] = useState(false);
+  const hmrcRateForDate = hmrcMileageRatePence(spentAt);
+  const savedClaimUnchanged =
+    savedRatePence != null &&
+    expense?.spentAt === spentAt &&
+    expense?.mileageMiles === Math.round(Number(mileageMiles));
+  const mileageRatePence = mileagePolicy.rateEditable
+    ? rateEdited
+      ? rateInput
+      : String(suggestedMileageRatePence(mileagePolicy, spentAt))
+    : String(savedClaimUnchanged && !useHmrcRate ? savedRatePence : hmrcRateForDate);
   const [amountPounds, setAmountPounds] = useState(() => {
     if (expense) return String(penceToPounds(expense.amountPence));
     if (fromBankTransaction) return String(penceToPounds(fromBankTransaction.amountPence));
@@ -826,34 +845,68 @@ export function ExpenseForm({
                   {fieldErrors.mileageMiles}
                 </FieldError>
               </div>
-              <div>
-                <Label htmlFor="mileageRatePence" required>
-                  Rate (pence per mile)
-                </Label>
-                <Input
-                  id="mileageRatePence"
-                  name="mileageRatePence"
-                  type="number"
-                  min={1}
-                  step={1}
-                  value={mileageRatePence}
-                  onChange={(e) => {
-                    setMileageRatePence(e.target.value);
-                    clearField("mileageRatePence");
-                  }}
-                  disabled={!canWrite || pending}
-                  required
-                  aria-invalid={Boolean(fieldErrors.mileageRatePence)}
-                  aria-describedby={
-                    fieldErrors.mileageRatePence
-                      ? "mileageRatePence-error"
-                      : undefined
-                  }
-                />
-                <FieldError id="mileageRatePence-error">
-                  {fieldErrors.mileageRatePence}
-                </FieldError>
-              </div>
+              {mileagePolicy.rateEditable ? (
+                <div>
+                  <Label htmlFor="mileageRatePence" required>
+                    Rate (pence per mile)
+                  </Label>
+                  <Input
+                    id="mileageRatePence"
+                    name="mileageRatePence"
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={mileageRatePence}
+                    onChange={(e) => {
+                      setRateEdited(true);
+                      setRateInput(e.target.value);
+                      clearField("mileageRatePence");
+                    }}
+                    disabled={!canWrite || pending}
+                    required
+                    aria-invalid={Boolean(fieldErrors.mileageRatePence)}
+                    aria-describedby={
+                      fieldErrors.mileageRatePence
+                        ? "mileageRatePence-error mileageRatePence-hint"
+                        : "mileageRatePence-hint"
+                    }
+                  />
+                  <p id="mileageRatePence-hint" className="mt-1 text-xs text-muted">
+                    HMRC&apos;s tax-free rate for this date is {hmrcRateForDate}p a mile.
+                  </p>
+                  <FieldError id="mileageRatePence-error">
+                    {fieldErrors.mileageRatePence}
+                  </FieldError>
+                </div>
+              ) : (
+                <div>
+                  <p className="text-sm font-medium">Rate</p>
+                  <p className="mt-1 text-sm" data-testid="mileage-rate">
+                    {mileageRatePence}p a mile
+                    {mileageRatePence === String(hmrcRateForDate)
+                      ? ", HMRC's simplified expenses rate for this date"
+                      : null}
+                  </p>
+                  {mileageRatePence !== String(hmrcRateForDate) ? (
+                    <p className="mt-1 text-xs text-muted">
+                      Saved at {mileageRatePence}p. HMRC&apos;s rate for this date is {hmrcRateForDate}p.{" "}
+                      {canWrite ? (
+                        <button
+                          type="button"
+                          className="underline"
+                          onClick={() => setUseHmrcRate(true)}
+                          disabled={pending}
+                        >
+                          Use {hmrcRateForDate}p
+                        </button>
+                      ) : null}
+                    </p>
+                  ) : null}
+                  <FieldError id="mileageRatePence-error">
+                    {fieldErrors.mileageRatePence}
+                  </FieldError>
+                </div>
+              )}
             </div>
           )}
           {useMileage && computedMileagePence != null && (

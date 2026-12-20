@@ -233,8 +233,13 @@ export const companies = pgTable("companies", {
     .default(false),
   /** Default days from issue date until invoice due date. */
   invoicePaymentTermsDays: integer("invoice_payment_terms_days").notNull().default(14),
-  /** Default HMRC mileage rate in pence per mile (e.g. 45 = 45p/mi). */
-  defaultMileageRatePence: integer("default_mileage_rate_pence").notNull().default(45),
+  /**
+   * A limited company's own lower mileage rate in pence per mile, used while
+   * it is below HMRC's. Null means HMRC's rate for the journey date (see
+   * HMRC_MILEAGE_RATES). Always null for sole traders, whose simplified
+   * expenses must use HMRC's rate.
+   */
+  defaultMileageRatePence: integer("default_mileage_rate_pence"),
   /**
    * Optional cash at bank on the cutover date (spreadsheet migration).
    * Context only — not used in P&L.

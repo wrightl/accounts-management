@@ -10,7 +10,7 @@ import {
   UNSUPPORTED_CURRENCY_ERROR,
 } from "@/lib/expenses/currency";
 import { FORM_FIELD_ERROR_SUMMARY } from "@/lib/validation/field-errors";
-import { appendMileageDescription } from "@/lib/expenses/mileage";
+import { appendMileageDescription, mileagePolicyOf, withMileagePolicy } from "@/lib/expenses/mileage";
 import { resolveExpenseProject } from "@/lib/expenses/project";
 import type { ReviewContext } from "@/lib/expenses/review";
 import {
@@ -51,7 +51,8 @@ export async function createExpenseRecord(
   }
   const converted = await withSterlingAmount(input, { required: true });
   if (!converted.ok) return converted;
-  const data = converted.data;
+  const company = await getOrCreateCompanySettings(companyId);
+  const data = withMileagePolicy(converted.data, mileagePolicyOf(company));
   const {
     amountPence,
     resolvedMileageMiles: mileageMiles,
@@ -63,7 +64,6 @@ export async function createExpenseRecord(
     description = appendMileageDescription(description, mileageMiles, mileageRatePence);
   }
 
-  const company = await getOrCreateCompanySettings(companyId);
   const locked = periodLockError(company.booksLockedThrough, data.spentAt);
   if (locked) return { ok: false, error: locked };
   const paidByDefault =

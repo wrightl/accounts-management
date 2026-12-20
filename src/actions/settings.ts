@@ -65,7 +65,9 @@ export async function updateCompany(formData: FormData): Promise<ActionResult> {
         orderNumberPrefix: rest.orderNumberPrefix,
         creditNoteNumberPrefix: rest.creditNoteNumberPrefix,
         invoicePaymentTermsDays: rest.invoicePaymentTermsDays,
-        defaultMileageRatePence: rest.defaultMileageRatePence,
+        // Sole traders' simplified expenses must use HMRC's rate.
+        defaultMileageRatePence:
+          current.entityType === "limited_company" ? rest.defaultMileageRatePence : null,
         bankProvider: rest.bankProvider,
         bankName: rest.bankName,
         openingCashPence: rest.openingCashPence,
