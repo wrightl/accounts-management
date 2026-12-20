@@ -15,7 +15,7 @@ import { useFieldErrors } from "@/components/ui/use-field-errors";
 import { useUnsavedChangesGuard } from "@/components/ui/use-unsaved-changes-guard";
 import { MILEAGE_CATEGORY } from "@/lib/expenses/categories";
 import { categoryOptionGroups, findCategory } from "@/lib/categories/catalogue";
-import { CategoryOptions } from "@/components/ui/category-options";
+import { categoryOptions } from "@/components/ui/category-options";
 
 import {
   hmrcMileageRatePence,
@@ -773,13 +773,19 @@ export function ExpenseForm({
             onChange={(e) => {
               setCategory(e.target.value);
               clearField("category");
+              // Mileage is only for mileage claims: picking it starts one, leaving it ends one.
+              // (Not on a bank payment or emailed receipt, which can't be mileage: the server says so.)
+              if (e.target.value === MILEAGE_CATEGORY && !isEmailSubmission && !fromBankTransaction && !linkedToBank) {
+                setUseMileage(true);
+              }
+              else if (useMileage) setUseMileage(false);
             }}
             disabled={!canWrite || pending}
             aria-invalid={Boolean(fieldErrors.category)}
             aria-describedby={fieldErrors.category ? "category-error" : undefined}
           >
             <option value="">Select…</option>
-            <CategoryOptions groups={EXPENSE_CATEGORY_GROUPS} />
+            {categoryOptions(EXPENSE_CATEGORY_GROUPS)}
           </Select>
           {findCategory(category)?.hint ? (
             <p className="mt-1 text-xs text-muted">{findCategory(category)!.hint}</p>
@@ -806,7 +812,7 @@ export function ExpenseForm({
         </div>
       </div>
 
-      {category === "Travel" && !isEmailSubmission && !fromBankTransaction && !linkedToBank && (
+      {(category === "Travel" || category === MILEAGE_CATEGORY) && !isEmailSubmission && !fromBankTransaction && !linkedToBank && (
         <div className="space-y-3 rounded-xl border border-border p-4">
           <div className="flex items-center gap-2">
             <input
@@ -815,8 +821,8 @@ export function ExpenseForm({
               checked={useMileage}
               onChange={(e) => {
                 setUseMileage(e.target.checked);
-                // Mileage claims are filed as Mileage.
-                if (e.target.checked) setCategory(MILEAGE_CATEGORY);
+                // Mileage claims are filed as Mileage; unticking goes back to Travel.
+                setCategory(e.target.checked ? MILEAGE_CATEGORY : "Travel");
               }}
               disabled={!canWrite || pending}
               className="h-4 w-4"

@@ -8,7 +8,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { FieldError, Select } from "@/components/ui/form";
 import { bankCategoryOptionGroups, formatBankCategory } from "@/lib/bank/categories";
 import type { CategoryOptionGroup } from "@/lib/categories/catalogue";
-import { CategoryOptions } from "@/components/ui/category-options";
+import { categoryOptions } from "@/components/ui/category-options";
 
 export type CategoryRuleView = {
   id: string;
@@ -72,7 +72,7 @@ function RuleRow({
             onChange={(e) => setCategory(e.target.value)}
           >
             <option value="">Choose a category</option>
-            <CategoryOptions groups={options} />
+            {categoryOptions(options)}
           </Select>
         </div>
       ) : (

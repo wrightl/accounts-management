@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { FORM_FIELD_ERROR_SUMMARY } from "@/lib/validation/field-errors";
-import { parseExpenseInput } from "@/lib/expenses/schema";
+import { MILEAGE_NEEDS_MILES, parseExpenseInput } from "@/lib/expenses/schema";
 
 describe("parseExpenseInput", () => {
   it("returns fieldErrors for missing amount and status", () => {
@@ -125,5 +125,29 @@ describe("parseExpenseInput", () => {
       if (!result.ok) return;
       expect(result.data.foreignCurrency).toBeNull();
     });
+  });
+
+  it("keeps Mileage for mileage claims", () => {
+    const base = {
+      description: "Fuel",
+      category: "Mileage",
+      spentAt: "2026-05-15",
+      amountPounds: "60.00",
+      status: "recorded",
+      billable: "",
+      clientId: "",
+      paidByUserId: "",
+      useMileage: "",
+      mileageMiles: "",
+      mileageRatePence: "",
+      vatRate: "0",
+    };
+    const refused = parseExpenseInput(base);
+    expect(refused.ok).toBe(false);
+    if (refused.ok) return;
+    expect(refused.fieldErrors.category).toBe(MILEAGE_NEEDS_MILES);
+
+    const claim = parseExpenseInput({ ...base, amountPounds: "", useMileage: "true", mileageMiles: "10" });
+    expect(claim.ok).toBe(true);
   });
 });

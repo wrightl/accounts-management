@@ -1,7 +1,11 @@
 import type { CategoryOptionGroup } from "@/lib/categories/catalogue";
 
-/** `<option>`s for a category `<Select>`, under a heading for each HMRC area. */
-export function CategoryOptions({ groups }: { groups: readonly CategoryOptionGroup[] }) {
+/**
+ * `<optgroup>`s of `<option>`s for a category `<Select>`, one heading for each HMRC area.
+ * A plain function, not a component: `Select` reads its `<option>` and `<optgroup>`
+ * children directly, and can't see inside a component's output.
+ */
+export function categoryOptions(groups: readonly CategoryOptionGroup[]) {
   return groups.map((g) => (
     <optgroup key={g.group} label={g.group}>
       {g.options.map((o) => (

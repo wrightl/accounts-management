@@ -375,8 +375,9 @@ export function normalizeAiExtraction(raw: {
   const description = raw.description?.trim() || raw.merchant?.trim() || undefined;
   const amountPounds = raw.amountPounds?.trim() || undefined;
   const spentAt = raw.spentAt?.match(/^\d{4}-\d{2}-\d{2}$/) ? raw.spentAt : undefined;
+  // A receipt is never a mileage claim, which only the miles make.
   const category =
-    raw.category && isExpenseCategory(raw.category) ? raw.category : undefined;
+    raw.category && isExpenseCategory(raw.category) && raw.category !== "Mileage" ? raw.category : undefined;
   const currency = normalizeCurrencyCode(raw.currency);
   const cardDigits = raw.cardLast4?.replace(/\D/g, "") ?? "";
   const cardLast4 = cardDigits.length === 4 ? cardDigits : undefined;

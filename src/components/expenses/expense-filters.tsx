@@ -1,7 +1,7 @@
 "use client";
 
 import { categoryOptionGroups } from "@/lib/categories/catalogue";
-import { CategoryOptions } from "@/components/ui/category-options";
+import { categoryOptions } from "@/components/ui/category-options";
 import { Search } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -94,7 +94,7 @@ export function ExpenseFilters({
           onChange={(e) => apply({ category: e.target.value })}
         >
           <option value="">All</option>
-          <CategoryOptions groups={categoryGroups} />
+          {categoryOptions(categoryGroups)}
           {unknownCategory ? <option value={unknownCategory}>{unknownCategory}</option> : null}
         </Select>
       </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { CategoryOptions } from "@/components/ui/category-options";
+import { categoryOptions } from "@/components/ui/category-options";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
@@ -501,7 +501,7 @@ export function CategoryCell({
         }}
       >
         <option value="">—</option>
-        <CategoryOptions groups={categoryGroups} />
+        {categoryOptions(categoryGroups)}
         {spendingCategory && !selectable ? (
           <option value="__custom__">{spendingCategory}</option>
         ) : null}

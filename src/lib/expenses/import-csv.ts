@@ -1,4 +1,4 @@
-import { EXPENSE_CATEGORIES, isExpenseCategory, type ExpenseStatus } from "@/lib/expenses/categories";
+import { EXPENSE_CATEGORIES, MILEAGE_CATEGORY, isExpenseCategory, type ExpenseStatus } from "@/lib/expenses/categories";
 import {
   appendMileageDescription,
   mileageAmountPence,
@@ -7,6 +7,8 @@ import {
 } from "@/lib/expenses/mileage";
 
 /** HMRC's rates, for callers that don't pass the company's policy. */
+
+const OLD_SUBSISTENCE_NAMES = new Set(["meals", "food and drink", "food & drink"]);
 const HMRC_RATES_ONLY: MileagePolicy = { rateEditable: true, lowerRatePence: null };
 import { poundsToPence } from "@/lib/money";
 
@@ -175,6 +177,8 @@ export function parseExpenseImportCsv(
           (c) => c.toLowerCase() === categoryRaw.toLowerCase(),
         );
         if (match) category = match;
+        // The old name: all food and drink is Subsistence now.
+        else if (OLD_SUBSISTENCE_NAMES.has(categoryRaw.trim().toLowerCase())) category = "Subsistence";
         else errors.push(`Unknown category: ${categoryRaw}`);
       }
     }
@@ -192,6 +196,10 @@ export function parseExpenseImportCsv(
             postedRatePence: rateRaw ? Number(rateRaw) : null,
           })
         : 0;
+
+    if (category === MILEAGE_CATEGORY && !(miles != null && Number.isFinite(miles) && miles > 0)) {
+      errors.push("Mileage is for mileage claims: add the miles, or use another category");
+    }
 
     let amountPence = 0;
     let mileageMiles: number | null = null;

@@ -10,7 +10,7 @@ import { buttonClasses } from '@/components/ui/button';
 import { Input, Label, Select } from '@/components/ui/form';
 import { filterBarClasses } from '@/components/ui/list-layout';
 import { bankCategoryOptionGroups } from '@/lib/bank/categories';
-import { CategoryOptions } from '@/components/ui/category-options';
+import { categoryOptions } from '@/components/ui/category-options';
 import {
     bankListHref,
     hasActiveBankFilters,
@@ -108,7 +108,7 @@ export function BankFilters({
                     onChange={(e) => apply({ category: e.target.value })}
                 >
                     <option value="">All</option>
-                    <CategoryOptions groups={categoryGroups} />
+                    {categoryOptions(categoryGroups)}
                 </Select>
             </div>
             <div>
