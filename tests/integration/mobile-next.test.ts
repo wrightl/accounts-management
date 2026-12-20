@@ -221,7 +221,7 @@ describe("mobile AI bookkeeper", () => {
         bookedAt: todayIsoDate(),
         amountPence: -1999,
         counterparty: "ADOBE",
-        suggestedCategory: "SOFTWARE_AND_SUBSCRIPTIONS",
+        suggestedCategory: "Software",
         suggestedCategoryReason: "You chose this for Adobe before.",
         suggestedCategorySource: "history",
       })
@@ -240,7 +240,7 @@ describe("mobile AI bookkeeper", () => {
     const res = await bookkeeperAction(json({ action: "accept_categories", ids: [id] }));
     expect(res.status).toBe(200);
     const [tx] = await db.select().from(bankTransactions).where(eq(bankTransactions.id, id));
-    expect(tx.spendingCategory).toBe("SOFTWARE_AND_SUBSCRIPTIONS");
+    expect(tx.spendingCategory).toBe("Software");
   });
 
   it("dismisses a suggestion so it isn't offered again", async () => {

@@ -93,7 +93,7 @@ describe("mobile API authz and tenant isolation", () => {
     await db.insert(expenses).values({
       companyId: company.id,
       description: "Coffee",
-      category: "Meals",
+      category: "Subsistence",
       spentAt: "2026-03-01",
       amountPence: 500,
       status: "pending",
@@ -260,7 +260,7 @@ describe("mobile expense review matches web rules", () => {
       .values({
         companyId,
         description: "Lunch",
-        category: "Meals",
+        category: "Subsistence",
         spentAt: "2026-03-01",
         amountPence,
         status: "pending",

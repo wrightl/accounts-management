@@ -30,7 +30,7 @@ describe("parseBankListParams", () => {
     const params = parseBankListParams({
       q: " acme ",
       type: "incoming",
-      category: "TRAVEL",
+      category: "Travel",
       from: "2026-04-01",
       to: "not-a-date",
       page: "2",
@@ -38,7 +38,7 @@ describe("parseBankListParams", () => {
     });
     expect(params.q).toBe("acme");
     expect(params.type).toBe("incoming");
-    expect(params.category).toBe("TRAVEL");
+    expect(params.category).toBe("Travel");
     expect(params.from).toBe("2026-04-01");
     expect(params.to).toBe("");
     expect(params.period).toBe("custom");

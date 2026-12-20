@@ -743,7 +743,7 @@ describe("mobile offline capture", () => {
     const body = {
       description: "Coffee",
       amountPence: 350,
-      category: "Meals",
+      category: "Subsistence",
       expenseDate: "2026-03-02",
       status: "recorded",
       clientRequestId: "4f6c1a2e-0b1d-4c55-9a0e-2b7d0e3f9a11",
@@ -779,7 +779,7 @@ describe("mobile offline capture", () => {
       postJson("/api/mobile/expenses", {
         description: "Mine",
         amountPence: 100,
-        category: "Meals",
+        category: "Subsistence",
         expenseDate: "2026-03-02",
         status: "recorded",
         clientRequestId: "same-id-0001",

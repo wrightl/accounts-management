@@ -3,6 +3,7 @@ import type { Worker as TesseractWorker } from "tesseract.js";
 import { z } from "zod";
 import { aiGatewayConfigured } from "@/lib/ai/models";
 import { EXPENSE_CATEGORIES } from "@/lib/expenses/categories";
+import { findCategory } from "@/lib/categories/catalogue";
 import { normalizeReceiptOcrModel } from "@/lib/expenses/receipt-ocr-models";
 import {
   extractPdfText,
@@ -14,6 +15,11 @@ import {
   parseReceiptText,
   type ReceiptExtraction,
 } from "@/lib/expenses/receipt-parse";
+
+/** Each category with what belongs in it, for the model. Mileage needs miles, not a receipt. */
+const RECEIPT_CATEGORY_LIST = EXPENSE_CATEGORIES.filter((c) => c !== "Mileage")
+  .map((c) => `${c}: ${findCategory(c)?.hint ?? ""}`)
+  .join("; ");
 
 export type ReceiptOcrProvider = "local" | "ai_gateway";
 
@@ -218,7 +224,7 @@ async function runAiGatewayOcr(
 - description: short expense description (merchant + brief context)
 - amountPounds: total paid as a decimal string e.g. "12.50" (numeric amount only)
 - spentAt: transaction date as YYYY-MM-DD if visible. Read numeric dates in the receipt's own convention: US receipts are month first (MM/DD/YYYY), UK and most others day first.
-- category: best match from ${EXPENSE_CATEGORIES.join(", ")}
+- category: best match from this list, using the name before the colon exactly: ${RECEIPT_CATEGORY_LIST}
 - currency: ISO 4217 currency code of the total (e.g. GBP, USD, EUR). Use null if unclear.
 - cardLast4: the last 4 digits of the payment card if the receipt shows a masked card number (e.g. "**** 1234" gives "1234"). Use null if no card number is shown.
 - vatPounds: the total VAT shown on the receipt as a decimal string e.g. "2.00", in the same currency as the total. Not the VAT rate, not a VAT registration number, not a total including VAT. Use null if the receipt shows no VAT amount.

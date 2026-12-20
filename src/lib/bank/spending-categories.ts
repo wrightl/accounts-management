@@ -2,7 +2,7 @@ import "server-only";
 import { and, count, eq, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { bankAccounts, bankSpendingCategories, bankTransactions } from "@/db/schema";
-import { isKnownBankCategory } from "@/lib/bank/categories";
+import { builtinBankCategory } from "@/lib/bank/categories";
 import { isUniqueViolation } from "@/lib/db-errors";
 import { rowOfCompany } from "@/lib/tenant-scope";
 
@@ -23,7 +23,9 @@ export function normalizeSpendingCategoryName(value: string | null | undefined):
 
 /**
  * Ensure a custom label exists in the catalog and return its canonical spelling.
- * Built-in Starling categories are returned unchanged and not stored in the catalog.
+ * Built-in categories, Starling's labels and other spellings of a built-in
+ * come back as the built-in and are not stored in the catalog. Starling's
+ * REVENUE comes back as null, as income isn't a spending category.
  */
 export async function upsertBankSpendingCategory(
   companyId: string,
@@ -31,7 +33,8 @@ export async function upsertBankSpendingCategory(
 ): Promise<string | null> {
   const normalized = normalizeSpendingCategoryName(value);
   if (!normalized) return null;
-  if (isKnownBankCategory(normalized)) return normalized;
+  const builtin = builtinBankCategory(normalized);
+  if (builtin !== undefined) return builtin;
 
   const db = getDb();
   const [existing] = await db
@@ -154,7 +157,7 @@ export async function createBankSpendingCategory(
 ): Promise<CategoryMutationResult> {
   const normalized = normalizeSpendingCategoryName(value);
   if (!normalized) return { ok: false, error: "Enter a category name" };
-  if (isKnownBankCategory(normalized)) {
+  if (builtinBankCategory(normalized) !== undefined) {
     return { ok: false, error: "That is already a built-in category" };
   }
   const name = await upsertBankSpendingCategory(companyId, normalized);
@@ -172,7 +175,7 @@ export async function renameBankSpendingCategory(
 ): Promise<CategoryMutationResult> {
   const normalized = normalizeSpendingCategoryName(value);
   if (!normalized) return { ok: false, error: "Enter a category name" };
-  if (isKnownBankCategory(normalized)) {
+  if (builtinBankCategory(normalized) !== undefined) {
     return { ok: false, error: "That is already a built-in category" };
   }
 

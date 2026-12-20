@@ -99,7 +99,7 @@ describe("Income Tax actions", () => {
   });
 
   it("lets anyone who prepares returns choose the HMRC lines, the accountant included", async () => {
-    const entries = [{ category: "Meals", line: "businessEntertainmentCosts", disallowable: true }];
+    const entries = [{ category: "Subsistence", line: "businessEntertainmentCosts", disallowable: true }];
     state.role = "accountant";
     expect(await saveItsaCategoryMappingsAction(entries)).toEqual({ ok: true });
     expect(lib.saveCategoryMappings).toHaveBeenCalledWith("company-1", "user-1", entries);

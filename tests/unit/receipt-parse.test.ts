@@ -177,7 +177,7 @@ describe("parseReceiptText", () => {
     expect(result.description).toBe("Starbucks Coffee");
     expect(result.amountPounds).toBe("4.50");
     expect(result.spentAt).toBe("2026-08-23");
-    expect(result.category).toBe("Meals");
+    expect(result.category).toBe("Subsistence");
     expect(result.confidence).toBe("high");
   });
 

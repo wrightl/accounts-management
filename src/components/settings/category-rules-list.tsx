@@ -6,7 +6,9 @@ import { deleteCategoryRuleAction, updateCategoryRuleAction } from "@/actions/ca
 import { useAlert } from "@/components/ui/alert-dialog";
 import { buttonClasses } from "@/components/ui/button";
 import { FieldError, Select } from "@/components/ui/form";
-import { bankCategorySelectOptions, formatBankCategory } from "@/lib/bank/categories";
+import { bankCategoryOptionGroups, formatBankCategory } from "@/lib/bank/categories";
+import type { CategoryOptionGroup } from "@/lib/categories/catalogue";
+import { CategoryOptions } from "@/components/ui/category-options";
 
 export type CategoryRuleView = {
   id: string;
@@ -20,7 +22,7 @@ function RuleRow({
   canEdit,
 }: {
   rule: CategoryRuleView;
-  options: Array<{ value: string; label: string }>;
+  options: readonly CategoryOptionGroup[];
   canEdit: boolean;
 }) {
   const router = useRouter();
@@ -70,11 +72,7 @@ function RuleRow({
             onChange={(e) => setCategory(e.target.value)}
           >
             <option value="">Choose a category</option>
-            {options.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
+            <CategoryOptions groups={options} />
           </Select>
         </div>
       ) : (
@@ -154,7 +152,7 @@ export function CategoryRulesList({
   customCategories: readonly string[];
   canEdit: boolean;
 }) {
-  const options = bankCategorySelectOptions(customCategories);
+  const options = bankCategoryOptionGroups(customCategories);
   return (
     <ul className="divide-y divide-border rounded-2xl border border-border bg-surface" aria-label="Category rules">
       {rules.map((rule) => (

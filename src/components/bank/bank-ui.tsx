@@ -1,5 +1,6 @@
 "use client";
 
+import { CategoryOptions } from "@/components/ui/category-options";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
@@ -36,7 +37,7 @@ import { useNewExpenseFromBankList } from "@/components/bank/bank-list-position"
 import { CompanyCardsDialog } from "@/components/bank/company-cards-dialog";
 import type { BankAccountCards } from "@/lib/bank/company-cards";
 import {
-  bankCategorySelectOptions,
+  bankCategoryOptionGroups,
   formatBankCategory,
   isSelectableBankCategory,
 } from "@/lib/bank/categories";
@@ -439,7 +440,7 @@ export function CategoryCell({
     save(trimmed);
   };
 
-  const categoryOptions = bankCategorySelectOptions(customCategories);
+  const categoryGroups = bankCategoryOptionGroups(customCategories);
   const errorText = error ? <FieldError>{error}</FieldError> : null;
 
   if (mode === "custom") {
@@ -500,11 +501,7 @@ export function CategoryCell({
         }}
       >
         <option value="">—</option>
-        {categoryOptions.map((c) => (
-          <option key={c.value} value={c.value}>
-            {c.label}
-          </option>
-        ))}
+        <CategoryOptions groups={categoryGroups} />
         {spendingCategory && !selectable ? (
           <option value="__custom__">{spendingCategory}</option>
         ) : null}

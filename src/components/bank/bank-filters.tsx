@@ -9,7 +9,8 @@ import { BankPeriodRangeSelect } from '@/components/period/bank-period-range-sel
 import { buttonClasses } from '@/components/ui/button';
 import { Input, Label, Select } from '@/components/ui/form';
 import { filterBarClasses } from '@/components/ui/list-layout';
-import { bankCategorySelectOptions } from '@/lib/bank/categories';
+import { bankCategoryOptionGroups } from '@/lib/bank/categories';
+import { CategoryOptions } from '@/components/ui/category-options';
 import {
     bankListHref,
     hasActiveBankFilters,
@@ -34,7 +35,7 @@ export function BankFilters({
 }) {
     const router = useRouter();
     const [pending, startTransition] = useTransition();
-    const categoryOptions = bankCategorySelectOptions(customCategories);
+    const categoryGroups = bankCategoryOptionGroups(customCategories);
 
     const apply = (overrides: Partial<BankListParams>) => {
         startTransition(() => {
@@ -107,11 +108,7 @@ export function BankFilters({
                     onChange={(e) => apply({ category: e.target.value })}
                 >
                     <option value="">All</option>
-                    {categoryOptions.map((c) => (
-                        <option key={c.value} value={c.value}>
-                            {c.label}
-                        </option>
-                    ))}
+                    <CategoryOptions groups={categoryGroups} />
                 </Select>
             </div>
             <div>

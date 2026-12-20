@@ -553,12 +553,12 @@ describe("editing a linked expense", () => {
   it("allows changes to the description and category", async () => {
     const result = await updateExpense(
       linked.id,
-      form({ description: "Train to client", category: "Meals" }),
+      form({ description: "Train to client", category: "Subsistence" }),
     );
     expect(result).toMatchObject({ ok: true });
     expect(await reload()).toMatchObject({
       description: "Train to client",
-      category: "Meals",
+      category: "Subsistence",
       amountPence: 1500,
     });
   });

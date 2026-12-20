@@ -13,7 +13,10 @@ import { scheduleFocusFirstFieldError } from "@/components/ui/focus-first-field-
 import { preventResetSubmit } from "@/components/ui/prevent-reset-submit";
 import { useFieldErrors } from "@/components/ui/use-field-errors";
 import { useUnsavedChangesGuard } from "@/components/ui/use-unsaved-changes-guard";
-import { EXPENSE_CATEGORIES } from "@/lib/expenses/categories";
+import { MILEAGE_CATEGORY } from "@/lib/expenses/categories";
+import { categoryOptionGroups, findCategory } from "@/lib/categories/catalogue";
+import { CategoryOptions } from "@/components/ui/category-options";
+
 import {
   hmrcMileageRatePence,
   mileageAmountPence,
@@ -59,6 +62,8 @@ import {
 import { useDateFormat } from "@/components/date-format-provider";
 import { formatIsoDate } from "@/lib/dates";
 import { PAGE_WIDTH } from "@/components/ui/page-width";
+
+const EXPENSE_CATEGORY_GROUPS = categoryOptionGroups("expense");
 
 /** The last day of the 12 months starting on `iso`: 2026-03-10 gives 2027-03-09. */
 function dayBeforeNextYear(iso: string): string {
@@ -774,12 +779,11 @@ export function ExpenseForm({
             aria-describedby={fieldErrors.category ? "category-error" : undefined}
           >
             <option value="">Select…</option>
-            {EXPENSE_CATEGORIES.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
+            <CategoryOptions groups={EXPENSE_CATEGORY_GROUPS} />
           </Select>
+          {findCategory(category)?.hint ? (
+            <p className="mt-1 text-xs text-muted">{findCategory(category)!.hint}</p>
+          ) : null}
           <FieldError id="category-error">{fieldErrors.category}</FieldError>
         </div>
         <div>
@@ -809,7 +813,11 @@ export function ExpenseForm({
               id="useMileage"
               type="checkbox"
               checked={useMileage}
-              onChange={(e) => setUseMileage(e.target.checked)}
+              onChange={(e) => {
+                setUseMileage(e.target.checked);
+                // Mileage claims are filed as Mileage.
+                if (e.target.checked) setCategory(MILEAGE_CATEGORY);
+              }}
               disabled={!canWrite || pending}
               className="h-4 w-4"
             />

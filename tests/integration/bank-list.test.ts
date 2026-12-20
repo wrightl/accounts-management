@@ -42,7 +42,7 @@ async function seedTransactions() {
       amountPence: 12_000,
       counterparty: "Acme Ltd",
       reference: "INV-100",
-      spendingCategory: "REVENUE",
+      spendingCategory: null,
       raw: { "Balance (GBP)": "1500.00" },
     },
     {
@@ -52,7 +52,7 @@ async function seedTransactions() {
       amountPence: -4_500,
       counterparty: "Trainline",
       reference: "Travel Aug",
-      spendingCategory: "TRAVEL",
+      spendingCategory: "Travel",
     },
     {
       bankAccountId: account.id,
@@ -61,7 +61,7 @@ async function seedTransactions() {
       amountPence: -9_900,
       counterparty: "AWS",
       reference: "Cloud",
-      spendingCategory: "SOFTWARE_AND_SUBSCRIPTIONS",
+      spendingCategory: "Software",
     },
     {
       bankAccountId: account.id,
@@ -70,7 +70,7 @@ async function seedTransactions() {
       amountPence: -1_200,
       counterparty: "Pret",
       reference: "Lunch",
-      spendingCategory: "FOOD_AND_DRINK",
+      spendingCategory: "Subsistence",
     },
   ];
   await db.insert(bankTransactions).values(rows);
@@ -104,7 +104,7 @@ describe("listBankTransactions paging and filters", () => {
     expect(incoming.rows[0].counterparty).toBe("Acme Ltd");
 
     const travel = await listBankTransactions(companyId, {
-      category: "TRAVEL",
+      category: "Travel",
       pageSize: 10,
     });
     expect(travel.total).toBe(1);

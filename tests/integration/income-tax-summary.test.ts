@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDatabase } from "@/db/pglite";
 import { setTestDb, type Database } from "@/db";
-import { companies, itsaCategoryMappings } from "@/db/schema";
+import { companies, expenses, itsaCategoryMappings } from "@/db/schema";
 import { UNCATEGORISED } from "@/lib/income-tax/categories";
 import { loadYearEndData } from "@/lib/year-end/data";
 import { deriveFigures } from "@/lib/year-end/figures";
@@ -48,13 +48,15 @@ describe("the quarterly update figures", () => {
 
   it("puts each category on its HMRC line and flags the ones to check", async () => {
     const { companyId } = await seedYearEnd(db, { entityType: "sole_trader", period: TAX_YEAR, accountingBasis: "accruals" });
+    // Office is plainly admin costs; Other needs someone to say which line it belongs on.
+    await db.insert(expenses).values({ companyId, description: "Odds and ends", category: "Other", spentAt: TAX_YEAR.from, amountPence: 1_000 });
     const result = await getItsaPeriodSummary(companyId, WHOLE_YEAR);
     if (!result.ok) throw new Error("no summary");
     const line = (name: string) => result.summary.lines.find((l) => l.line === name)!.expensePence;
     // Train tickets on the first and last days (20 + 40); office costs in the period (lamp 25, notebook 9).
     expect(line("carVanTravelExpenses")).toBe(6_000);
     expect(line("adminCosts")).toBe(3_400);
-    expect(result.summary.checks.map((c) => c.category)).toEqual(["Office"]);
+    expect(result.summary.checks.map((c) => c.category)).toEqual(["Other"]);
     expect(result.summary.otherIncomePence).toBe(3_000);
   });
 
@@ -90,20 +92,20 @@ describe("saving category mappings", () => {
     // A category given twice is saved once, with the last choice.
     expect(
       await saveCategoryMappings(companyId, owner.id, [
-        { category: "Meals", line: "carVanTravelExpenses", disallowable: false },
-        { category: "Meals", line: "businessEntertainmentCosts", disallowable: true },
+        { category: "Subsistence", line: "carVanTravelExpenses", disallowable: false },
+        { category: "Subsistence", line: "businessEntertainmentCosts", disallowable: true },
       ]),
     ).toEqual({ ok: true, count: 1 });
-    expect((await getCategoryMappings(companyId)).get("Meals")).toEqual({ line: "businessEntertainmentCosts", disallowable: true });
+    expect((await getCategoryMappings(companyId)).get("Subsistence")).toEqual({ line: "businessEntertainmentCosts", disallowable: true });
   });
 
   it("keeps each company's choices to itself", async () => {
     const a = await seedYearEnd(db, { entityType: "sole_trader", period: TAX_YEAR, accountingBasis: "cash" });
     const b = await seedYearEnd(db, { entityType: "sole_trader", period: TAX_YEAR, accountingBasis: "cash" });
-    await saveCategoryMappings(a.companyId, a.owner.id, [{ category: "Meals", line: "businessEntertainmentCosts", disallowable: true }]);
-    await saveCategoryMappings(b.companyId, b.owner.id, [{ category: "Meals", line: "carVanTravelExpenses", disallowable: false }]);
-    expect((await getCategoryMappings(a.companyId)).get("Meals")).toEqual({ line: "businessEntertainmentCosts", disallowable: true });
-    expect((await getCategoryMappings(b.companyId)).get("Meals")).toEqual({ line: "carVanTravelExpenses", disallowable: false });
+    await saveCategoryMappings(a.companyId, a.owner.id, [{ category: "Subsistence", line: "businessEntertainmentCosts", disallowable: true }]);
+    await saveCategoryMappings(b.companyId, b.owner.id, [{ category: "Subsistence", line: "carVanTravelExpenses", disallowable: false }]);
+    expect((await getCategoryMappings(a.companyId)).get("Subsistence")).toEqual({ line: "businessEntertainmentCosts", disallowable: true });
+    expect((await getCategoryMappings(b.companyId)).get("Subsistence")).toEqual({ line: "carVanTravelExpenses", disallowable: false });
     expect(await db.select().from(itsaCategoryMappings)).toHaveLength(2);
   });
 });

@@ -96,12 +96,20 @@ const MONTHS: Record<string, number> = {
 
 const CATEGORY_KEYWORDS: { category: ExpenseCategory; keywords: string[] }[] = [
   {
-    category: "Travel",
-    keywords: ["uber", "lyft", "taxi", "train", "rail", "flight", "airline", "hotel", "parking", "fuel", "petrol", "shell", "bp "],
+    category: "Vehicle and fuel",
+    keywords: ["fuel", "petrol", "diesel", "shell", "bp ", "esso", "texaco", "mot ", "kwik fit", "halfords"],
   },
   {
-    category: "Meals",
+    category: "Travel",
+    keywords: ["uber", "lyft", "taxi", "train", "rail", "flight", "airline", "hotel", "parking"],
+  },
+  {
+    category: "Subsistence",
     keywords: ["restaurant", "cafe", "coffee", "starbucks", "pret", "deliveroo", "just eat", "ubereats", "lunch", "dinner"],
+  },
+  {
+    category: "Phone and internet",
+    keywords: ["vodafone", "ee limited", "telefonica", "virgin media", "sky broadband", "broadband", "mobile phone"],
   },
   {
     category: "Software",
@@ -114,6 +122,14 @@ const CATEGORY_KEYWORDS: { category: ExpenseCategory; keywords: string[] }[] = [
   {
     category: "Marketing",
     keywords: ["advert", "ads", "facebook", "linkedin", "google ads", "marketing", "campaign"],
+  },
+  {
+    category: "Insurance",
+    keywords: ["insurance", "aviva", "hiscox", "axa", "simply business"],
+  },
+  {
+    category: "Utilities",
+    keywords: ["electricity", "british gas", "octopus energy", "edf", "water bill", "thames water"],
   },
   {
     category: "Professional fees",

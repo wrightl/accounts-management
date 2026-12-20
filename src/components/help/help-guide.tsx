@@ -479,7 +479,15 @@ export function HelpGuide({
             enter the sterling amount yourself.
           </p>
           <p className="mt-2 text-sm text-foreground/90">
-            Mileage: choose the Travel category and enter the miles. Alfa uses
+            Categories: expenses and bank payments share one list, grouped by
+            the area of HMRC&apos;s self-employment form each belongs to. Pick
+            Subsistence for your own food and drink when travelling for work,
+            and Client entertainment for meals or drinks with clients, which
+            aren&apos;t allowable for tax.
+          </p>
+          <p className="mt-2 text-sm text-foreground/90">
+            Mileage: tick Log as mileage allowance and enter the miles. Alfa files
+            it under Mileage and uses
             HMRC&apos;s rate for the date of the journey (55p a mile from 6 April
             2026, 45p before). A limited company can set a lower rate of its own
             in Settings.

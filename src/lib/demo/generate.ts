@@ -57,6 +57,7 @@ import { invoiceTotals, type LineItem } from "@/lib/money";
 import { vatDueDate, vatQuarterFor } from "@/lib/safe-to-pay/calc";
 import { vatFromInclusiveGross } from "@/lib/vat";
 import type { TaxCode } from "@/lib/tax-codes";
+import type { BankSpendingCategory } from "@/lib/bank/categories";
 import {
   DEMO_FY_END_MONTH,
   DEMO_VAT_QUARTER_END_MONTH,
@@ -300,10 +301,10 @@ type BankEvent = {
   counterparty: string;
   reference: string;
   type: string;
-  category: string | null;
+  category: BankSpendingCategory | typeof ASSOCIATES_CATEGORY | null;
   match?: Omit<Row<typeof reconciliationMatches>, "bankTransactionId">;
   labels?: DemoLabelKey[];
-  suggestion?: { category: string; reason: string; source: "history" | "ai" };
+  suggestion?: { category: BankSpendingCategory; reason: string; source: "history" | "ai" };
   notes?: string;
   /** Sort tie-break within a day. */
   order: number;
@@ -1048,7 +1049,7 @@ class DemoBuilder {
           id: this.id(),
           description: `Mileage: ${from} to ${to} and back`,
           supplier: lead ? this.profile.lead.name : this.profile.second.name,
-          category: "Travel",
+          category: "Mileage",
           spentAt,
           amountPence: total * hmrcMileageRatePence(spentAt),
           vatRate: 0,
@@ -1263,7 +1264,7 @@ class DemoBuilder {
         counterparty: refunded.client.name,
         reference: `Refund ${refunded.number}`,
         type: "FASTER PAYMENT",
-        category: "REVENUE",
+        category: null,
         match: { matchType: "transfer", note: `Refund to client for the credit note on ${refunded.number}`, confirmed: true },
       });
     }
@@ -1285,7 +1286,7 @@ class DemoBuilder {
           counterparty: inv.client.name,
           reference: inv.number,
           type: "FASTER PAYMENT",
-          category: "REVENUE",
+          category: null,
           match: { matchType: "invoice_payment", invoiceId: inv.id, confirmed: false, note: `Amount and reference match ${inv.number}` },
         });
         continue;
@@ -1376,7 +1377,7 @@ class DemoBuilder {
       counterparty: inv.client.name,
       reference: this.rng.chance(0.7) ? inv.number : `Remittance ${inv.number}`,
       type: "FASTER PAYMENT",
-      category: "REVENUE",
+      category: null,
       match: { matchType: "invoice_payment", paymentId, invoiceId: inv.id, confirmed: true },
     });
   }
@@ -1433,7 +1434,7 @@ class DemoBuilder {
     const tripOn = claimed < pendingMonth ? pendingMonth : claimed;
     this.expenses.push({
       id: this.id(), description: `Mileage: ${from} to ${to} and back`, supplier: this.profile.lead.name,
-      category: "Travel", spentAt: tripOn, amountPence: miles * 2 * hmrcMileageRatePence(tripOn),
+      category: "Mileage", spentAt: tripOn, amountPence: miles * 2 * hmrcMileageRatePence(tripOn),
       vatRate: 0, paidBy: "lead", via: "card", mileageMiles: miles * 2, labels: [], noReceipt: true,
     });
     const people = [
@@ -1469,7 +1470,7 @@ class DemoBuilder {
         for (const e of items) this.out.reimbursementItems.push({ id: this.id(), reimbursementId: runId, expenseId: e.id });
         this.event({
           date: paidOn, account: "current", amountPence: -total, counterparty: p.name,
-          reference: `Expenses ${monthLabel(month)}`, type: "FASTER PAYMENT", category: "STAFF",
+          reference: `Expenses ${monthLabel(month)}`, type: "FASTER PAYMENT", category: "Staff costs",
           match: { matchType: "reimbursement", reimbursementId: runId, confirmed: true },
         });
       }
@@ -1487,7 +1488,7 @@ class DemoBuilder {
     });
     // Receipts emailed in this week, waiting for review.
     const pending: Array<[string, string, ExpenseCategory, number, string]> = [
-      ["The Copper Kettle", "Client lunch — Silverline kick-off", "Meals", 6_840, "second"],
+      ["The Copper Kettle", "Client lunch — Silverline kick-off", "Client entertainment", 6_840, "second"],
       ["RailPass UK", "Train to Cardiff — Northbridge board meeting", "Travel", 9_420, "lead"],
       ["OfficeHub Supplies", "Flip chart pads and markers", "Office", 3_699, "second"],
     ];
@@ -1522,7 +1523,7 @@ class DemoBuilder {
       category: null,
       suggestion: {
         category: SPENDING_CATEGORY[e.category],
-        reason: `You put earlier payments to ${e.supplier} in ${titleCase(SPENDING_CATEGORY[e.category])}`,
+        reason: `You put earlier payments to ${e.supplier} in ${SPENDING_CATEGORY[e.category]}`,
         source: "history",
       },
     });
@@ -1546,7 +1547,7 @@ class DemoBuilder {
       ] as const) {
         this.event({
           date: payday, account: "current", amountPence: -104_750, counterparty: name,
-          reference: "Salary", type: "FASTER PAYMENT", category: "STAFF",
+          reference: "Salary", type: "FASTER PAYMENT", category: "Staff costs",
           match: { matchType: "salary", personUserId: userId, confirmed: true, note: `Director's salary ${monthLabel(month)}` },
         });
       }
@@ -1564,7 +1565,7 @@ class DemoBuilder {
       const amount = Math.round((250_000 + 125_000 * this.progress(date)) / 5_000) * 5_000;
       this.event({
         date, account: "current", amountPence: -amount, counterparty: this.profile.lead.name,
-        reference: "Drawings", type: "FASTER PAYMENT", category: "OTHER",
+        reference: "Drawings", type: "FASTER PAYMENT", category: "Other",
         match: { matchType: "drawings", confirmed: true, note: `Drawings ${monthLabel(month)}` },
       });
       if (m % 7 === 3) {
@@ -1572,7 +1573,7 @@ class DemoBuilder {
         if (extra > this.today) continue;
         this.event({
           date: extra, account: "current", amountPence: -150_000, counterparty: this.profile.lead.name,
-          reference: "Drawings", type: "FASTER PAYMENT", category: "OTHER",
+          reference: "Drawings", type: "FASTER PAYMENT", category: "Other",
           match: { matchType: "drawings", confirmed: true, note: "Extra drawings" },
         });
       }
@@ -1645,7 +1646,7 @@ class DemoBuilder {
       this.out.vatQuarters.push({ periodStart: q.start, periodEnd: q.end, dueDate: due, paidOn: paid, paidPence: amount });
       this.event({
         date: paid, account: "current", amountPence: -amount, counterparty: "HMRC VAT",
-        reference: `${this.profile.company.vatNumber.replace(/\s/g, "")} ${q.end.slice(0, 7)}`, type: "FASTER PAYMENT", category: "TAX",
+        reference: `${this.profile.company.vatNumber.replace(/\s/g, "")} ${q.end.slice(0, 7)}`, type: "FASTER PAYMENT", category: "Tax payments",
         match: { matchType: "tax_or_loan", confirmed: true, note: `VAT return for the quarter ended ${q.end}` },
       });
       this.out.deadlineFilings.push({
@@ -1708,7 +1709,7 @@ class DemoBuilder {
         });
         this.event({
           date: payOn, account: "current", amountPence: -portion, counterparty: sh.name,
-          reference: "Dividend", type: "FASTER PAYMENT", category: "OTHER",
+          reference: "Dividend", type: "FASTER PAYMENT", category: "Other",
           match: { matchType: "transfer", confirmed: true, note: `Dividend declared ${date}` },
         });
       }
@@ -1733,7 +1734,7 @@ class DemoBuilder {
       if (paid > t || year.tax.taxPence <= 0) continue;
       this.event({
         date: paid, account: "current", amountPence: -year.tax.taxPence, counterparty: "HMRC Corporation Tax",
-        reference: `${this.profile.company.companyNumber} CT ${year.end.slice(0, 4)}`, type: "FASTER PAYMENT", category: "TAX",
+        reference: `${this.profile.company.companyNumber} CT ${year.end.slice(0, 4)}`, type: "FASTER PAYMENT", category: "Tax payments",
         match: { matchType: "tax_or_loan", confirmed: true, note: `Corporation tax for the year ended ${year.end}` },
       });
     }
@@ -1761,7 +1762,7 @@ class DemoBuilder {
         if (tax > 0) {
           this.event({
             date: jan, account: "current", amountPence: -Math.round(tax * 0.75 / 100) * 100, counterparty: "HMRC Self Assessment",
-            reference: `UTR 7421983650K ${lastYear}-${String((lastYear + 1) % 100).padStart(2, "0")}`, type: "FASTER PAYMENT", category: "TAX",
+            reference: `UTR 7421983650K ${lastYear}-${String((lastYear + 1) % 100).padStart(2, "0")}`, type: "FASTER PAYMENT", category: "Tax payments",
             match: { matchType: "drawings", confirmed: true, note: `Self Assessment balancing payment and first payment on account` },
           });
         }
@@ -1772,7 +1773,7 @@ class DemoBuilder {
         if (tax > 0) {
           this.event({
             date: jul, account: "current", amountPence: -Math.round(tax * 0.5 / 100) * 100, counterparty: "HMRC Self Assessment",
-            reference: `UTR 7421983650K POA ${year}`, type: "FASTER PAYMENT", category: "TAX",
+            reference: `UTR 7421983650K POA ${year}`, type: "FASTER PAYMENT", category: "Tax payments",
             match: { matchType: "drawings", confirmed: true, note: "Self Assessment second payment on account" },
           });
         }
@@ -1802,7 +1803,7 @@ class DemoBuilder {
       });
       this.event({
         date, account: "current", amountPence: amount, counterparty: this.profile.second.name,
-        reference: kind === "drawing" ? "Director loan" : "Loan repayment", type: "FASTER PAYMENT", category: "OTHER",
+        reference: kind === "drawing" ? "Director loan" : "Loan repayment", type: "FASTER PAYMENT", category: "Other",
         match: { matchType: "transfer", confirmed: true, note: `Director's loan — ${kind === "drawing" ? "drawing" : "repayment"}` },
       });
     }
@@ -2435,11 +2436,6 @@ function formatShortDate(iso: string): string {
   return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 }
 
-function titleCase(value: string): string {
-  const words = value.split("_").map((w) => w.toLowerCase());
-  words[0] = words[0]!.charAt(0).toUpperCase() + words[0]!.slice(1);
-  return words.join(" ");
-}
 
 function gbp(pence: number): string {
   return `£${(pence / 100).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

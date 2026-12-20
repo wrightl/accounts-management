@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { listClients } from "@/lib/clients/queries";
 import { clientDisplayName } from "@/lib/clients/display";
 import { EXPENSE_CATEGORIES } from "@/lib/expenses/categories";
+import { categoryOptionGroups } from "@/lib/categories/catalogue";
 import { EXPENSE_CURRENCIES } from "@/lib/expenses/currency";
 import { listFounders } from "@/lib/expenses/queries";
 import { requireMobileAuth } from "@/lib/mobile-auth";
@@ -30,6 +31,8 @@ export async function GET() {
       success: true,
       data: {
         categories: EXPENSE_CATEGORIES,
+        // The same categories under HMRC-area headings, as the web picker shows them.
+        categoryGroups: categoryOptionGroups("expense"),
         currencies: EXPENSE_CURRENCIES,
         payers: founders.map((f) => ({ id: f.id, name: f.name || f.email })),
         defaultPayerId: founders.some((f) => f.id === localUserId)

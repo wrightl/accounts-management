@@ -5,6 +5,8 @@
  * the SA103 self-employment pages.
  */
 
+import { CATEGORY_CATALOGUE, type HmrcExpenseLineKey } from "@/lib/categories/catalogue";
+
 export const HMRC_EXPENSE_LINES = [
   "costOfGoods",
   "paymentsToSubcontractors",
@@ -24,6 +26,15 @@ export const HMRC_EXPENSE_LINES = [
 ] as const;
 
 export type HmrcExpenseLine = (typeof HMRC_EXPENSE_LINES)[number];
+
+// The catalogue's line keys and HMRC's lines must be the same set.
+type _SameLines = [HmrcExpenseLine] extends [HmrcExpenseLineKey]
+  ? [HmrcExpenseLineKey] extends [HmrcExpenseLine]
+    ? true
+    : never
+  : never;
+const _sameLines: _SameLines = true;
+void _sameLines;
 
 export function isHmrcExpenseLine(value: string): value is HmrcExpenseLine {
   return (HMRC_EXPENSE_LINES as readonly string[]).includes(value);
@@ -63,38 +74,21 @@ interface DefaultMapping extends CategoryMapping {
 }
 
 /**
- * Where each Alfa expense category goes unless the business changes it. The
- * ones with a `check` aren't certain: they depend on what the costs actually
- * were, so they're flagged until someone confirms them.
+ * Where each Alfa expense category goes unless the business changes it, from
+ * CATEGORY_CATALOGUE. The ones with a `check` aren't certain: they depend on
+ * what the costs actually were, so they're flagged until someone confirms them.
  */
 export const DEFAULT_CATEGORY_MAPPING: Record<string, DefaultMapping> = {
-  Travel: { line: "carVanTravelExpenses", disallowable: false },
-  Meals: {
-    line: "carVanTravelExpenses",
-    disallowable: false,
-    check:
-      "Meals on business trips are travel costs. Meals with clients are business entertainment, which is disallowable, and everyday meals aren't business costs at all.",
-  },
-  Software: { line: "adminCosts", disallowable: false },
-  Office: {
-    line: "adminCosts",
-    disallowable: false,
-    check: "Office supplies are office costs. Rent, rates, power or insurance for premises belong on their own line.",
-  },
-  Marketing: { line: "advertisingCosts", disallowable: false },
-  "Professional fees": { line: "professionalFees", disallowable: false },
-  Equipment: {
-    line: "otherExpenses",
-    disallowable: false,
-    check:
-      "On the cash basis equipment is usually an allowable expense. On traditional accounting, equipment over your fixed asset threshold is shown as disallowable and claimed through capital allowances at the year end.",
-  },
-  Training: { line: "otherExpenses", disallowable: false },
-  Other: {
-    line: "otherExpenses",
-    disallowable: false,
-    check: "Check what these costs were: some may belong on a more specific line, or not be allowable.",
-  },
+  ...Object.fromEntries(
+    CATEGORY_CATALOGUE.filter((c) => c.forExpenses).map((c): [string, DefaultMapping] => [
+      c.name,
+      {
+        line: c.line as HmrcExpenseLine,
+        disallowable: c.disallowable,
+        ...("check" in c ? { check: c.check } : {}),
+      },
+    ]),
+  ),
   [UNCATEGORISED]: {
     line: "otherExpenses",
     disallowable: false,

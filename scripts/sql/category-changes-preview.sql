@@ -48,8 +48,8 @@ starling_map (old_name, new_name, note) AS (
 shared (name) AS (
   VALUES
     ('Stock and materials'), ('Construction subcontractors'), ('Subcontractors and freelancers'),
-    ('Staff costs'), ('Travel'), ('Vehicle and fuel'), ('Mileage'), ('Subsistence'),
-    ('Rent and rates'), ('Utilities'), ('Insurance'), ('Use of home'),
+    ('Staff costs'), ('Travel'), ('Vehicle and fuel'), ('Subsistence'),
+    ('Rent and rates'), ('Utilities'), ('Insurance'),
     ('Repairs and maintenance'), ('Office'), ('Phone and internet'), ('Software'),
     ('Client entertainment'), ('Marketing'), ('Loan interest'), ('Bank charges'),
     ('Professional fees'), ('Equipment'), ('Training'), ('Subscriptions and memberships'),

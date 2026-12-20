@@ -126,14 +126,14 @@ describe("mergeReceiptExtractions", () => {
         description: "Coffee Shop",
         amountPounds: "12.50",
         spentAt: "2026-03-01",
-        category: "Meals",
+        category: "Subsistence",
       },
     );
 
     expect(merged.description).toBe("Coffee Shop");
     expect(merged.amountPounds).toBe("12.50");
     expect(merged.spentAt).toBe("2026-03-01");
-    expect(merged.category).toBe("Meals");
+    expect(merged.category).toBe("Subsistence");
     expect(merged.confidence).toBe("high");
   });
 

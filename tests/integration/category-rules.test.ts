@@ -246,7 +246,7 @@ describe("changing and removing rules", () => {
     await rules.updateCategoryRule(companyId, ruleId, "meals");
     expect(await categoryOf(tx)).toBe("travel");
     const [rule] = await db.select().from(categoryRules).where(eq(categoryRules.id, ruleId));
-    expect(rule!.category).toBe("meals");
+    expect(rule!.category).toBe("Subsistence");
 
     const other = (await seedCompany(db, { name: "Other Co" })).id;
     await expect(rules.updateCategoryRule(other, ruleId, "travel")).rejects.toThrow("That rule doesn't exist.");
@@ -274,15 +274,15 @@ describe("the actions", () => {
     const other = await pay("Adobe Creative Cloud", "2026-10-02");
     expect(await updateBankCategory(tx, "software")).toMatchObject({ ok: true });
     const offered = await actions.getCategoryRuleOfferAction(tx);
-    expect(offered).toMatchObject({ ok: true, offer: { otherCount: 1, category: "software" } });
+    expect(offered).toMatchObject({ ok: true, offer: { otherCount: 1, category: "Software" } });
 
     expect(await actions.saveCategoryRuleAction(tx)).toMatchObject({ ok: true, changed: 1, skippedLocked: 0 });
-    expect(await categoryOf(other)).toBe("software");
+    expect(await categoryOf(other)).toBe("Software");
     const [entry] = await db
       .select()
       .from(auditLog)
       .where(and(eq(auditLog.companyId, companyId), eq(auditLog.action, "bank.category_rule.save")));
-    expect(entry!.meta).toMatchObject({ category: "software", changed: 1, changedIds: [other] });
+    expect(entry!.meta).toMatchObject({ category: "Software", changed: 1, changedIds: [other] });
   });
 
   it("refuse bad ids and people who can't change the books", async () => {

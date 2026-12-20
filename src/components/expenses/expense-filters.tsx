@@ -1,5 +1,7 @@
 "use client";
 
+import { categoryOptionGroups } from "@/lib/categories/catalogue";
+import { CategoryOptions } from "@/components/ui/category-options";
 import { Search } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -50,10 +52,9 @@ export function ExpenseFilters({
   };
 
   // A remembered category that's no longer managed (e.g. from an import) stays selectable.
-  const categoryOptions =
-    params.category && !categories.includes(params.category)
-      ? [...categories, params.category]
-      : categories;
+  const categoryGroups = categoryOptionGroups("expense");
+  const unknownCategory =
+    params.category && !categories.includes(params.category) ? params.category : null;
 
   return (
     <form
@@ -93,11 +94,8 @@ export function ExpenseFilters({
           onChange={(e) => apply({ category: e.target.value })}
         >
           <option value="">All</option>
-          {categoryOptions.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
+          <CategoryOptions groups={categoryGroups} />
+          {unknownCategory ? <option value={unknownCategory}>{unknownCategory}</option> : null}
         </Select>
       </div>
       <div>
