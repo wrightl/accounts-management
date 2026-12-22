@@ -48,6 +48,7 @@ export function RefundsToSort({
   if (rows.length === 0) return null;
   const total = rows.reduce((t, r) => t + r.amountPence, 0);
   const n = rows.length;
+  const canSort = canWrite && rows.some((r) => !r.locked);
 
   return (
     <Callout tone="warning" className={className}>
@@ -59,7 +60,7 @@ export function RefundsToSort({
       </p>
       <div className="mt-2 flex flex-wrap items-center gap-3">
         <Button type="button" onClick={() => setOpen(true)}>
-          {canWrite ? "Sort refunds" : "See refunds"}
+          {canSort ? "Sort refunds" : "See refunds"}
         </Button>
         {showAllHref ? (
           <Link href={showAllHref} className="text-sm underline">
@@ -67,7 +68,7 @@ export function RefundsToSort({
           </Link>
         ) : null}
       </div>
-      {open ? <SortRefundsDialog rows={rows} canWrite={canWrite} onClose={() => setOpen(false)} /> : null}
+      {open ? <SortRefundsDialog rows={rows} canWrite={canSort} onClose={() => setOpen(false)} /> : null}
     </Callout>
   );
 }

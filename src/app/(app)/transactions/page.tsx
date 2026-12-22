@@ -175,7 +175,8 @@ export default async function TransactionsPage({
 
       <RefundsToSort
         className="mt-6"
-        rows={refundsToSort}
+        // A refund in a locked period can't be sorted, so it doesn't prompt; the filter still finds it.
+        rows={refundsToSort.filter((r) => !r.locked)}
         canWrite={canWrite && !inPack}
         showAllHref={
           params.reconciliation === "refund_to_sort" ? undefined : "/transactions?reconciliation=refund_to_sort"

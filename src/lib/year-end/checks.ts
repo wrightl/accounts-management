@@ -1,6 +1,7 @@
 import { REFUND_INCOME_CATEGORY } from "@/lib/bank/credit-explain";
 import { formatIsoDateUk } from "@/lib/dates";
 import { formatGBP } from "@/lib/money";
+import { isDateLocked } from "@/lib/period-lock";
 import type { PackBankTransaction, YearEndData } from "@/lib/year-end/data";
 import { isPersonal, type Figures } from "@/lib/year-end/figures";
 import { businessWord } from "@/lib/year-end/labels";
@@ -177,7 +178,9 @@ export function runChecks(
         ),
       )
       .map((tx) => ({
-        text: bankText(tx),
+        text: isDateLocked(tx.bookedAt, company.booksLockedThrough)
+          ? `${bankText(tx)} (in the locked period, so move the lock date first if you want to sort it)`
+          : bankText(tx),
         href: REFUNDS_TO_SORT_HREF,
         pence: tx.amountPence,
       })),

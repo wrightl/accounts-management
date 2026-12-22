@@ -13,6 +13,7 @@ const { listBankTransactions } = await import("@/lib/bank/queries");
 const { getProfitAndLoss } = await import("@/lib/reports/queries");
 const { getItsaPeriodSummary } = await import("@/lib/income-tax/period-summary");
 const { prepareYearEndPack } = await import("@/lib/year-end/pack");
+const { getTodayCandidates } = await import("@/lib/today/queries");
 const { TAB } = await import("@/lib/year-end/workbook");
 
 let ctx: Awaited<ReturnType<typeof createTestDb>>;
@@ -173,5 +174,33 @@ describe("refunds to sort", () => {
     expect(await refundCategoryOf(theirs.id)).toBeNull();
     expect(await refundCategoryOf(locked.id)).toBeNull();
     expect((await listRefundsToSort(companyId))[0]?.locked).toBe(true);
+  });
+
+  it("only reminds people about refunds they can sort, not ones in the locked period", async () => {
+    const { companyId, accountId } = await companyWithAccount();
+    await refund(accountId, 400, null, "2025-12-31");
+    await db.update(companies).set({ booksLockedThrough: "2025-12-31" }).where(eq(companies.id, companyId));
+    const reminder = async () =>
+      (await getTodayCandidates(companyId, () => true, "2026-03-20")).find((c) => c.kind === "refunds");
+
+    expect(await countRefundsToSort(companyId)).toBe(0);
+    expect(await reminder()).toBeUndefined();
+
+    await refund(accountId, 1_850, null, "2026-01-01");
+    expect((await reminder())?.count).toBe(1);
+  });
+
+  it("tells the year-end pack's reader that a locked refund needs the lock date moved", async () => {
+    const { companyId, account } = await seedYearEnd(db, { entityType: "limited_company", period: LTD_YEAR });
+    await refund(account.id, 400, null, LTD_YEAR.from);
+    await refund(account.id, 700, null, LTD_YEAR.to);
+    await db.update(companies).set({ booksLockedThrough: LTD_YEAR.from }).where(eq(companies.id, companyId));
+
+    const pack = await prepareYearEndPack({ companyId, period: LTD_YEAR, includeVat: true });
+    const items = pack.checks.find((c) => c.key === "refunds-to-sort")!.items;
+    expect(items.map((i) => [i.pence, i.text.includes("locked period")])).toEqual([
+      [400, true],
+      [700, false],
+    ]);
   });
 });

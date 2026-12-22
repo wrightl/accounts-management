@@ -56,7 +56,13 @@ export async function listRefundsToSort(
   return rows.map((r) => ({ ...r, locked: Boolean(r.locked) }));
 }
 
-/** How many of this company's refunds are still to sort. */
+/** Outside the period whose books are locked, so it can still be changed. Needs `companies` joined. */
+const notLocked: SQL = sql`(${companies.booksLockedThrough} is null or ${bankTransactions.bookedAt} > ${companies.booksLockedThrough})`;
+
+/**
+ * How many refunds someone can sort now. Leaves out any in a locked period,
+ * which {@link sortRefunds} refuses, so a reminder built on this can be cleared.
+ */
 export async function countRefundsToSort(
   companyId: string,
   range?: { from: string; to: string },
@@ -66,7 +72,8 @@ export async function countRefundsToSort(
     .from(reconciliationMatches)
     .innerJoin(bankTransactions, eq(reconciliationMatches.bankTransactionId, bankTransactions.id))
     .innerJoin(bankAccounts, eq(bankTransactions.bankAccountId, bankAccounts.id))
-    .where(and(eq(bankAccounts.companyId, companyId), stillToSort, ...inRange(range)));
+    .innerJoin(companies, eq(companies.id, bankAccounts.companyId))
+    .where(and(eq(bankAccounts.companyId, companyId), stillToSort, notLocked, ...inRange(range)));
   return row?.total ?? 0;
 }
 
@@ -104,7 +111,7 @@ export async function sortRefunds(
           and(
             eq(bankTransactions.id, bankTransactionId),
             eq(bankAccounts.companyId, companyId),
-            sql`(${companies.booksLockedThrough} is null or ${bankTransactions.bookedAt} > ${companies.booksLockedThrough})`,
+            notLocked,
           ),
         );
       const updated = await tx

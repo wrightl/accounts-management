@@ -83,7 +83,7 @@ Where the choice is made:
    - The year-end checks, as a new item.
 3. **Reminder.** One item on the Today list while any are left, which can be snoozed like other items.
 
-Mileage and Use of home can't be picked, because flat-rate claims are worked out, not paid, so nothing refunds them. A refund in a locked period is listed but can't be changed.
+Mileage and Use of home can't be picked, because flat-rate claims are worked out, not paid, so nothing refunds them. A refund in a locked period can't be changed, so it doesn't trigger the Transactions banner or the Today reminder. The filter, the quarterly update page and the year-end checks still show it, and the year-end check says to move the lock date first.
 
 Nothing blocks a quarterly update: the page warns, shows the refunds counted as other income, and lets the person sort them first or send anyway. The save is an `UPDATE` that only sets `refund_category` where it is still empty and the match belongs to the company, so two people sorting the same refund can't overwrite each other.
 
