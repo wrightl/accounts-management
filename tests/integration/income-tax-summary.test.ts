@@ -40,9 +40,15 @@ describe("the quarterly update figures", () => {
       const { pnl } = deriveFigures(await loadYearEndData(companyId, TAX_YEAR));
 
       expect(result.basis).toBe(basis);
-      expect(result.summary.turnoverPence + result.summary.otherIncomePence).toBe(pnl.totalIncomePence);
+      // The pack counts the bank interest; the update leaves it for the tax return.
+      expect(result.savingsInterestPence).toBe(3_000);
+      expect(result.summary.turnoverPence + result.summary.otherIncomePence + result.savingsInterestPence).toBe(
+        pnl.totalIncomePence,
+      );
       expect(result.summary.totalExpensesPence).toBe(pnl.totalExpensesPence);
-      expect(result.summary.profitPence).toBe(pnl.totalIncomePence - pnl.totalExpensesPence);
+      expect(result.summary.profitPence).toBe(
+        pnl.totalIncomePence - result.savingsInterestPence - pnl.totalExpensesPence,
+      );
     });
   }
 
@@ -57,7 +63,9 @@ describe("the quarterly update figures", () => {
     expect(line("carVanTravelExpenses")).toBe(6_000);
     expect(line("adminCosts")).toBe(3_400);
     expect(result.summary.checks.map((c) => c.category)).toEqual(["Other"]);
-    expect(result.summary.otherIncomePence).toBe(3_000);
+    // Bank interest is savings income, not business income.
+    expect(result.summary.otherIncomePence).toBe(0);
+    expect(result.savingsInterestPence).toBe(3_000);
   });
 
   it("follows the business's own choices once saved", async () => {

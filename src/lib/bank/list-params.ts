@@ -25,7 +25,7 @@ export const BANK_PAGE_SIZE_OPTIONS = LIST_PAGE_SIZE_OPTIONS;
 export type BankPageSize = ListPageSize;
 
 export type BankTxType = "incoming" | "outgoing";
-export type BankReconciliationFilter = "reconciled" | "unreconciled";
+export type BankReconciliationFilter = "reconciled" | "unreconciled" | "refund_to_sort";
 export type BankView = "table" | "cards";
 
 export const BANK_SORT = defineTableSort({
@@ -69,7 +69,9 @@ export function parseBankListParams(
     typeRaw === "incoming" || typeRaw === "outgoing" ? typeRaw : "";
   const reconciliationRaw = first(sp, "reconciliation");
   const reconciliation: BankReconciliationFilter | "" =
-    reconciliationRaw === "reconciled" || reconciliationRaw === "unreconciled"
+    reconciliationRaw === "reconciled" ||
+    reconciliationRaw === "unreconciled" ||
+    reconciliationRaw === "refund_to_sort"
       ? reconciliationRaw
       : "";
   const viewRaw = first(sp, "view");

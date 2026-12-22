@@ -179,6 +179,8 @@ export type PackMatch = {
   reimbursementId: string | null;
   personUserId: string | null;
   incomeCategory: string | null;
+  /** For a Refund: the expense category it reduces. */
+  refundCategory: string | null;
   note: string | null;
 };
 
@@ -581,6 +583,7 @@ export async function loadYearEndData(
       reimbursementId: reconciliationMatches.reimbursementId,
       personUserId: reconciliationMatches.personUserId,
       incomeCategory: reconciliationMatches.incomeCategory,
+      refundCategory: reconciliationMatches.refundCategory,
       note: reconciliationMatches.note,
       invoiceNumber: invoices.number,
     })

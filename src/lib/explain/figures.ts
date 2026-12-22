@@ -143,7 +143,8 @@ const FIGURES: Record<FigureId, FigureDefinition> = {
       const { period, settings } = await resolveOverviewPeriod(companyId, ctx.period);
       const pnl = await getProfitAndLoss(companyId, period.from, period.to);
       const invoicedPence = pnl.incomePence + pnl.creditNotePence;
-      const costsPence = pnl.expensePence - pnl.writeOffPence - pnl.fxDifferencePence;
+      const costsPence =
+        pnl.expensePence - pnl.writeOffPence - pnl.fxDifferencePence + pnl.refundsPence;
       const fx = pnl.fxDifferencePence;
       const notes = [
         "Uses the invoice date, not when you were paid, and leaves VAT out, as your accounts will.",
@@ -179,6 +180,11 @@ const FIGURES: Record<FigureId, FigureDefinition> = {
             label: "Costs, before VAT",
             pence: -costsPence,
             href: between("/expenses", period.from, period.to),
+          },
+          {
+            label: "Refunds of costs",
+            pence: pnl.refundsPence,
+            href: between("/transactions", period.from, period.to),
           },
           { label: "Invoices written off", pence: -pnl.writeOffPence },
           fx >= 0
@@ -531,6 +537,11 @@ const FIGURES: Record<FigureId, FigureDefinition> = {
           href: between("/expenses", range.from, range.to),
         });
       }
+      parts.push({
+        label: "Less refunds of costs",
+        pence: -pnl.refundsPence,
+        href: between("/transactions", range.from, range.to),
+      });
       parts.push({ label: "Invoices written off", pence: pnl.writeOffPence, href: "/invoices" });
       const fx = pnl.fxDifferencePence;
       parts.push(

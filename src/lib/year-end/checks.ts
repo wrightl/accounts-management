@@ -1,5 +1,7 @@
+import { REFUND_INCOME_CATEGORY } from "@/lib/bank/credit-explain";
 import { formatIsoDateUk } from "@/lib/dates";
 import { formatGBP } from "@/lib/money";
+import { isDateLocked } from "@/lib/period-lock";
 import type { PackBankTransaction, YearEndData } from "@/lib/year-end/data";
 import { isPersonal, type Figures } from "@/lib/year-end/figures";
 import { businessWord } from "@/lib/year-end/labels";
@@ -25,6 +27,8 @@ export const YEAR_END_SETTINGS_HREF = "/settings/business#year-end";
 export const BANK_BALANCES_HREF = "/settings/business#bank-balances";
 
 const date = (iso: string | null) => formatIsoDateUk(iso) ?? "no date";
+
+const REFUNDS_TO_SORT_HREF = "/transactions?reconciliation=refund_to_sort";
 
 function bankHref(tx: { bookedAt: string }): string {
   return `/transactions?from=${tx.bookedAt}&to=${tx.bookedAt}`;
@@ -159,6 +163,27 @@ export function runChecks(
       href: bankHref(tx),
       pence: Math.abs(tx.amountPence),
     })),
+  );
+
+  add(
+    "refunds-to-sort",
+    "Refunds that don't say which cost they refund, so they count as income",
+    figures.otherIncome
+      .filter((tx) =>
+        tx.matches.some(
+          (m) =>
+            m.matchType === "other_income" &&
+            m.incomeCategory?.trim().toLowerCase() === REFUND_INCOME_CATEGORY.toLowerCase() &&
+            !m.refundCategory,
+        ),
+      )
+      .map((tx) => ({
+        text: isDateLocked(tx.bookedAt, company.booksLockedThrough)
+          ? `${bankText(tx)} (in the locked period, so move the lock date first if you want to sort it)`
+          : bankText(tx),
+        href: REFUNDS_TO_SORT_HREF,
+        pence: tx.amountPence,
+      })),
   );
 
   if (!isLimited && data.owner) {

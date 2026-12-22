@@ -98,6 +98,7 @@ export function BankFilters({
                     <option value="">All</option>
                     <option value="reconciled">Reconciled</option>
                     <option value="unreconciled">Unreconciled</option>
+                    <option value="refund_to_sort">Refunds to sort</option>
                 </Select>
             </div>
             <div>

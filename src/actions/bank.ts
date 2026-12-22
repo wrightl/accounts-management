@@ -40,6 +40,7 @@ import {
   parseBankPageSize,
   type BankListParams,
 } from "@/lib/bank/list-params";
+import { sortRefunds } from "@/lib/bank/refunds-to-sort";
 import {
   clearBankCreditExplanation,
   confirmMatch,
@@ -677,6 +678,7 @@ export async function explainBankCreditAction(input: {
   transactionId: string;
   matchType: string;
   incomeCategory?: string | null;
+  refundCategory?: string | null;
   note?: string | null;
 }): Promise<ActionResult> {
   if (!isCreditExplainType(input.matchType)) {
@@ -691,6 +693,7 @@ export async function explainBankCreditAction(input: {
         const { matchId } = await explainBankCredit(companyId, input.transactionId, {
           matchType,
           incomeCategory: input.incomeCategory,
+          refundCategory: input.refundCategory,
           note: input.note,
         });
         return { ok: true, id: matchId };
@@ -707,9 +710,41 @@ export async function explainBankCreditAction(input: {
         meta: {
           matchType,
           incomeCategory: input.incomeCategory ?? null,
+          refundCategory: input.refundCategory ?? null,
         },
       },
       paths: ["/transactions", "/reports", "/dashboard"],
+    },
+  );
+}
+
+/** Name the cost each older refund reduces, so it stops counting as income. */
+export async function sortRefundsAction(input: {
+  items: Array<{ bankTransactionId: string; refundCategory: string }>;
+}): Promise<ActionResult & { saved?: number; skipped?: number }> {
+  const items = input.items ?? [];
+  if (items.length === 0) return { ok: false, error: "Choose which cost each refund reduces" };
+  if (items.length > MAX_BULK_ROWS) {
+    return { ok: false, error: `Sort up to ${MAX_BULK_ROWS} refunds at a time` };
+  }
+  if (!items.every((i) => isUuid(i.bankTransactionId))) {
+    return { ok: false, error: "Bank transaction not found" };
+  }
+
+  return mutate(
+    "accounts:write",
+    async ({ companyId }) => {
+      const result = await sortRefunds(companyId, items);
+      if (!result.ok) return result;
+      return { ok: true, saved: result.saved, skipped: result.skipped };
+    },
+    {
+      audit: {
+        action: "bank.sort_refunds",
+        entityType: "bank_transaction",
+        meta: { count: items.length },
+      },
+      paths: ["/transactions", "/reports", "/dashboard", "/income-tax", "/year-end"],
     },
   );
 }
@@ -719,6 +754,7 @@ export async function explainBankCreditsAction(input: {
   transactionIds: string[];
   matchType: string;
   incomeCategory?: string | null;
+  refundCategory?: string | null;
   note?: string | null;
 }): Promise<ActionResult> {
   if (!isCreditExplainType(input.matchType)) {
@@ -739,6 +775,7 @@ export async function explainBankCreditsAction(input: {
         await explainBankCredits(companyId, ids, {
           matchType,
           incomeCategory: input.incomeCategory,
+          refundCategory: input.refundCategory,
           note: input.note,
         });
         return { ok: true };
@@ -755,6 +792,7 @@ export async function explainBankCreditsAction(input: {
           count: ids.length,
           matchType,
           incomeCategory: input.incomeCategory ?? null,
+          refundCategory: input.refundCategory ?? null,
         },
       },
       paths: ["/transactions", "/reports", "/dashboard"],

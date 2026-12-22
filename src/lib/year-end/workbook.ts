@@ -8,7 +8,14 @@ import type {
   PackMatch,
   YearEndData,
 } from "@/lib/year-end/data";
-import { NO_CATEGORY, WRITE_OFF_CATEGORY, type Figures, type Prepayment } from "@/lib/year-end/figures";
+import {
+  NO_CATEGORY,
+  WRITE_OFF_CATEGORY,
+  refundCategoryOf,
+  refundLabel,
+  type Figures,
+  type Prepayment,
+} from "@/lib/year-end/figures";
 import {
   NOTHING_TO_REPORT,
   buildNotes,
@@ -213,7 +220,7 @@ export function buildWorkbook(
 
   const otherIncome = detailTab(
     TAB.otherIncome,
-    "Money received that was not for an invoice, such as interest or grants, on the date it reached the bank.",
+    "Money received that was not for an invoice, such as interest or grants, on the date it reached the bank. A refund of a cost reduces that cost on the profit and loss instead of counting as income.",
     [
       { key: "date", header: "Date" },
       { key: "account", header: "Bank account" },
@@ -224,10 +231,11 @@ export function buildWorkbook(
     ],
     figures.otherIncome.map((tx): Row => {
       const match = tx.matches.find((m) => m.matchType === "other_income")!;
+      const refundOf = refundCategoryOf(tx);
       return {
         date: linkTo(day(tx.bookedAt), toBank(tx.id)),
         account: tx.bankAccountName,
-        category: match.incomeCategory?.trim() || "Other",
+        category: refundOf ? refundLabel(refundOf) : match.incomeCategory?.trim() || "Other",
         from: tx.counterparty,
         note: match.note,
         amount: money(tx.amountPence),
@@ -645,16 +653,25 @@ export function buildWorkbook(
   } else {
     tie("Sales invoices less credit notes", pnl.salesPence - pnl.creditNotesPence, sales.total("net"), TAB.sales);
   }
+  const refundsPence = pnl.refunds.reduce((total, r) => total + r.pence, 0);
   tie(
     "Other income",
-    pnl.otherIncome.reduce((total, r) => total + r.pence, 0),
+    pnl.otherIncome.reduce((total, r) => total + r.pence, 0) + refundsPence,
     otherIncome.total("amount"),
     TAB.otherIncome,
   );
   for (const row of pnl.expenses) {
     tie(row.category, row.pence, expenses.totalWhere("net", "category", row.category), TAB.expenses);
   }
-  tie("Total expenses", pnl.totalExpensesPence, expenses.total("net"), TAB.expenses);
+  for (const row of pnl.refunds) {
+    tie(
+      refundLabel(row.category),
+      row.pence,
+      otherIncome.totalWhere("amount", "category", refundLabel(row.category)),
+      TAB.otherIncome,
+    );
+  }
+  tie("Total expenses", pnl.totalExpensesPence + refundsPence, expenses.total("net"), TAB.expenses);
   tie(
     "Bank movement in the period",
     data.bankAccounts.reduce((total, a) => total + a.movementPence, 0),
@@ -775,6 +792,14 @@ export function buildWorkbook(
         row.category,
         money(row.pence, { formula: sumIf(expenses, "category", `$A${r}`) }),
         `${TAB.expenses} tab`,
+      );
+    }
+    for (const row of pnl.refunds) {
+      const formula = sumIf(otherIncome, "category", null, refundLabel(row.category));
+      layout.add(
+        `Less: refunds of ${row.category}`,
+        money(-row.pence, { formula: formula ? `-${formula}` : undefined }),
+        `${TAB.otherIncome} tab`,
       );
     }
     const expenseLast = layout.rows.length;

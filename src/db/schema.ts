@@ -1561,6 +1561,12 @@ export const reconciliationMatches = pgTable(
     note: text("note"),
     /** Built-in or custom income category label; only for other_income. */
     incomeCategory: text("income_category"),
+    /**
+     * For a Refund: the expense category it refunds, so it reduces that cost
+     * rather than counting as income. Null for other income, and for older
+     * refunds still to sort.
+     */
+    refundCategory: text("refund_category"),
     confirmed: boolean("confirmed").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
