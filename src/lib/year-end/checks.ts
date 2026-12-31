@@ -1,4 +1,5 @@
 import { MILEAGE_CATEGORY } from "@/lib/expenses/categories";
+import { HOME_CATEGORY } from "@/lib/expenses/home";
 import { REFUND_INCOME_CATEGORY } from "@/lib/bank/credit-explain";
 import { formatIsoDateUk } from "@/lib/dates";
 import { formatGBP } from "@/lib/money";
@@ -310,8 +311,8 @@ export function runChecks(
     "expenses-no-receipt",
     "Expenses with no receipt",
     relevantExpenses
-      // A mileage claim has no receipt to attach.
-      .filter((e) => e.receipts.length === 0 && !e.mileageMiles)
+      // A mileage claim or a flat rate for use of home has no receipt to attach.
+      .filter((e) => e.receipts.length === 0 && !e.mileageMiles && !e.homeMonth)
       .map((e) => expenseItem(e)),
   );
   if (!isLimited) {
@@ -322,6 +323,15 @@ export function runChecks(
       "Vehicle and fuel costs alongside mileage claims (HMRC doesn't allow both for the same vehicle)",
       hasMileage
         ? relevantExpenses.filter((e) => e.category === "Vehicle and fuel").map((e) => expenseItem(e))
+        : [],
+    );
+    // The flat rate replaces the actual costs of working from home, apart from phone and internet.
+    const hasHomeFlatRate = relevantExpenses.some((e) => e.homeMonth);
+    add(
+      "home-flat-rate-and-actual-costs",
+      "Use of home claimed at actual cost as well as the flat rate (HMRC doesn't allow both for the same month)",
+      hasHomeFlatRate
+        ? relevantExpenses.filter((e) => e.category === HOME_CATEGORY && !e.homeMonth).map((e) => expenseItem(e))
         : [],
     );
   }

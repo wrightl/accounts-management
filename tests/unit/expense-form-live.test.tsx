@@ -231,3 +231,59 @@ describe("mileage past 10,000 miles", () => {
     expect(screen.getByText("£20.00")).toBeTruthy();
   });
 });
+
+describe("use of home", () => {
+  const people = [
+    { id: "00000000-0000-4000-8000-00000000000a", name: "Fran", email: "fran@example.com" },
+    { id: "00000000-0000-4000-8000-00000000000b", name: "Sam", email: "sam@example.com" },
+  ];
+  function renderNew(soleTrader: boolean, founders = people) {
+    render(
+      <AlertProvider>
+        <ExpenseForm
+          mode="create"
+          founders={founders}
+          clients={[]}
+          canWrite
+          vatRegistered
+          soleTrader={soleTrader}
+          mileagePolicy={{ rateEditable: !soleTrader, lowerRatePence: null }}
+        />
+      </AlertProvider>,
+    );
+    choose(/^Category/, "Use of home");
+  }
+  const value = (label: RegExp) => (screen.getByLabelText(label) as HTMLInputElement).value;
+
+  it("works out a sole trader's flat rate from the month and hours", () => {
+    renderNew(true);
+    expect(value(/^Description/)).toBe("Working from home");
+    expect(screen.queryByLabelText(/^Amount/)).toBeNull();
+    expect(screen.queryByLabelText(/^VAT/)).toBeNull();
+    type(/^Month/, "2026-02");
+    expect(value(/^Date \(optional\)/)).toBe("2026-02-28");
+    type(/^Hours worked at home/, "60");
+    expect(screen.getByTestId("home-amount").textContent).toBe("£18.00");
+    expect(screen.queryByLabelText(/^Who worked from home/)).toBeNull();
+
+    fireEvent.click(screen.getByLabelText("My actual costs"));
+    expect(screen.getByLabelText(/^Amount \(£\)/)).toBeTruthy();
+    expect(screen.queryByLabelText(/^Hours worked at home/)).toBeNull();
+  });
+
+  it("offers a company the month or weeks, and asks whose claim it is when nobody is the payer", () => {
+    renderNew(false);
+    expect(screen.getByTestId("home-amount").textContent).toBe("£26.00");
+    choose(/^Time worked at home/, "3 weeks");
+    expect(screen.getByTestId("home-amount").textContent).toBe("£18.00");
+    expect(screen.getByLabelText(/^Who worked from home/)).toBeTruthy();
+    choose(/^Paid by/, "Sam");
+    expect(screen.queryByLabelText(/^Who worked from home/)).toBeNull();
+  });
+
+  it("keeps an expense saved at actual cost as it was", () => {
+    renderExpensePage({ ...saved, category: "Use of home" });
+    expect((screen.getByLabelText("My actual costs") as HTMLInputElement).checked).toBe(true);
+    expect(value(/^Amount \(£\)/)).toBe("15");
+  });
+});

@@ -1017,6 +1017,19 @@ export const expenses = pgTable(
     lowerRateMiles: integer("lower_rate_miles"),
     lowerRatePence: integer("lower_rate_pence"),
     /**
+     * Use of home at HMRC's flat rate: the first day of the month claimed for.
+     * Null on every other expense, including use of home at actual cost.
+     */
+    homeMonth: date("home_month"),
+    /** Hours worked at home in the month (sole traders). */
+    homeHours: integer("home_hours"),
+    /** Weeks worked at home (limited companies). Null with no hours means the whole month. */
+    homeWeeks: integer("home_weeks"),
+    /** Whose claim it is, so nobody claims a month twice. */
+    homeWorkerId: uuid("home_worker_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    /**
      * Currency the expense was paid in when not sterling (e.g. USD, EUR),
      * detected on the receipt or chosen on the form. Null means GBP.
      * amountPence is always sterling; the foreign amount is originalAmountMinor.
@@ -1065,6 +1078,9 @@ export const expenses = pgTable(
     uniqueIndex("uniq_expenses_client_request")
       .on(t.companyId, t.clientRequestId)
       .where(sql`${t.clientRequestId} is not null`),
+    uniqueIndex("uniq_expenses_home_claim")
+      .on(t.companyId, t.homeWorkerId, t.homeMonth)
+      .where(sql`${t.homeMonth} is not null`),
     index("idx_expenses_inbound_email_job").on(t.inboundEmailJobId),
     index("idx_expenses_status").on(t.status),
     index("idx_expenses_paid_by").on(t.paidByUserId),
@@ -1093,6 +1109,15 @@ export const expenses = pgTable(
       "expenses_lower_rate_miles_within_claim",
       sql`(${t.lowerRateMiles} is null) = (${t.lowerRatePence} is null) and (${t.lowerRateMiles} is null
         or (${t.mileageMiles} is not null and ${t.lowerRateMiles} between 1 and ${t.mileageMiles} and ${t.lowerRatePence} > 0))`,
+    ),
+    check(
+      "expenses_home_claim_valid",
+      sql`case when ${t.homeMonth} is null
+        then ${t.homeHours} is null and ${t.homeWeeks} is null and ${t.homeWorkerId} is null
+        else extract(day from ${t.homeMonth}) = 1 and ${t.mileageMiles} is null
+          and (${t.homeHours} is null or ${t.homeWeeks} is null)
+          and (${t.homeHours} is null or ${t.homeHours} >= 25)
+          and (${t.homeWeeks} is null or ${t.homeWeeks} between 1 and 4) end`,
     ),
     check(
       "expenses_stated_payment_source_via_known",

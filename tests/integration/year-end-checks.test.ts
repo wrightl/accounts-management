@@ -527,3 +527,30 @@ describe("mileage alongside vehicle costs", () => {
     expect(after.texts(key)).toEqual([expect.stringContaining("Petrol · £40.00")]);
   });
 });
+
+describe("use of home at the flat rate", () => {
+  it("lists a sole trader's actual home costs once the flat rate is claimed too, and asks for no receipt for it", async () => {
+    const seeded = await soleTrader();
+    const key = "home-flat-rate-and-actual-costs";
+    const spend = {
+      companyId: seeded.companyId,
+      spentAt: "2025-07-31",
+      status: "company_paid" as const,
+      category: "Use of home" as const,
+    };
+    await db.insert(expenses).values({ ...spend, description: "Share of rent", amountPence: 4_000 });
+    expect((await checksFor(seeded.companyId, TAX_YEAR)).texts(key)).toEqual([]);
+
+    await db.insert(expenses).values({
+      ...spend,
+      description: "Working from home",
+      amountPence: 1_800,
+      homeMonth: "2025-07-01",
+      homeHours: 60,
+    });
+    const { texts } = await checksFor(seeded.companyId, TAX_YEAR);
+    expect(texts(key)).toEqual([expect.stringContaining("Share of rent · £40.00")]);
+    expect(texts("expenses-no-receipt").join()).toContain("Share of rent");
+    expect(texts("expenses-no-receipt").join()).not.toContain("Working from home");
+  });
+});

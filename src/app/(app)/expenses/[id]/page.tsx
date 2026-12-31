@@ -252,6 +252,7 @@ export default async function ExpenseDetailPage({
           suggestedApproveStatus={paymentSource?.suggestedStatus ?? null}
           canWrite={canWrite}
           mileagePolicy={mileagePolicyOf(settings)}
+          soleTrader={settings.entityType === "sole_trader"}
           mileageClaimed={mileageClaimed}
           defaultDriverId={mileageOwner ?? detail.expense.createdByUserId}
           vatRegistered={settings.vatRegistered}

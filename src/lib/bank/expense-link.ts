@@ -130,6 +130,8 @@ export async function listExpenseCandidatesForBankTx(
     inArray(expenses.status, [...EXPENSE_LINK_STATUSES]),
     gt(expenses.amountPence, 0),
     isNull(expenses.mileageMiles),
+    // A sole trader's use of home flat rate is worked out, not paid.
+    isNull(expenses.homeHours),
     sql`NOT ${expenseHasConfirmedMatch}`,
   ];
   const pattern = query ? bankSearchPattern(query) : null;
@@ -242,11 +244,13 @@ export function isExpenseLinkable(expense: {
   status: string;
   amountPence: number;
   mileageMiles: number | null;
+  homeHours: number | null;
 }): boolean {
   return (
     (EXPENSE_LINK_STATUSES as readonly string[]).includes(expense.status) &&
     expense.amountPence > 0 &&
-    expense.mileageMiles == null
+    expense.mileageMiles == null &&
+    expense.homeHours == null
   );
 }
 
@@ -345,6 +349,8 @@ export async function linkExpenseToBankTx(
             ? "This expense was paid personally; link the reimbursement run's payment instead"
             : expense.mileageMiles != null
               ? "Mileage claims aren't paid from the bank, so they can't be linked"
+              : expense.homeHours != null
+                ? "The use of home flat rate isn't paid from the bank, so it can't be linked"
               : "This expense can't be linked to a bank transaction",
       );
     }
