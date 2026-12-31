@@ -89,6 +89,7 @@ export default async function NewExpensePage({
         canWrite={canWrite}
         defaultStatus={status === "reimbursable" ? "reimbursable" : ""}
         mileagePolicy={mileagePolicyOf(settings)}
+        soleTrader={settings.entityType === "sole_trader"}
         mileageClaimed={mileageClaimed}
         defaultDriverId={mileageOwner ?? localUserId}
         receiptOcrProvider={ocr.provider ?? "local"}

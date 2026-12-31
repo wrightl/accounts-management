@@ -127,6 +127,10 @@ export type PackExpense = {
   lowerRateMiles: number | null;
   lowerRatePence: number | null;
   vehicleType: string | null;
+  /** Use of home at HMRC's flat rate: the month, and hours or weeks. */
+  homeMonth: string | null;
+  homeHours: number | null;
+  homeWeeks: number | null;
   coversFrom: string | null;
   coversTo: string | null;
   note: string | null;
@@ -751,6 +755,9 @@ export async function loadYearEndData(
         lowerRateMiles: e.lowerRateMiles,
         lowerRatePence: e.lowerRatePence,
         vehicleType: e.vehicleType,
+        homeMonth: e.homeMonth,
+        homeHours: e.homeHours,
+        homeWeeks: e.homeWeeks,
         coversFrom: e.coversFrom,
         coversTo: e.coversTo,
         note: sharedNote(e),

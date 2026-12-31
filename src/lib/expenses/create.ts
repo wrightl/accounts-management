@@ -25,6 +25,8 @@ import {
   normalizeExpensePaymentFields,
   type ExpenseParsed,
 } from "@/lib/expenses/schema";
+import { homeClaimDate } from "@/lib/expenses/home";
+import { homeClaimTaken, homeColumns } from "@/lib/expenses/home-claim";
 import { periodLockError } from "@/lib/period-lock";
 import { checkPayerInCompany } from "@/lib/expenses/payer";
 import { getOrCreateCompanySettings } from "@/lib/settings/queries";
@@ -62,6 +64,10 @@ export async function createExpenseRecord(
   const company = await getOrCreateCompanySettings(companyId);
   const policy = mileagePolicyOf(company);
   const parsed = converted.data;
+  if (parsed.homeClaim) {
+    if (opts.pending) return { ok: false, error: "Use of home at the flat rate can't be filed for review" };
+    parsed.spentAt ||= homeClaimDate(parsed.homeClaim.month);
+  }
   if (parsed.useMileage) {
     const error = vehicleError(policy, vehicleTypeOf(parsed.vehicleType));
     if (error) return { ok: false, error: FORM_FIELD_ERROR_SUMMARY, fieldErrors: { vehicleType: error } };
@@ -89,6 +95,13 @@ export async function createExpenseRecord(
 
   const payer = await checkPayerInCompany(companyId, normalized.paidByUserId);
   if (!payer.ok) return payer;
+
+  const home = await homeColumns({ companyId, entityType: company.entityType }, parsed.homeClaim, {
+    paidByUserId: normalized.paidByUserId,
+    postedWorkerId: parsed.homeWorkerId,
+    fallbackId: localUserId,
+  });
+  if (!home.ok) return home;
 
   const project = await resolveExpenseProject(companyId, parsed);
   if (!project.ok) return project;
@@ -136,6 +149,7 @@ export async function createExpenseRecord(
         vehicleType,
         lowerRateMiles,
         lowerRatePence,
+        ...home.columns,
         coversFrom: data.coversFrom ?? null,
         coversTo: data.coversTo ?? null,
         detectedCurrency: data.foreignCurrency,
@@ -166,6 +180,8 @@ export async function createExpenseRecord(
       : await insert(getDb(), 0);
   } catch (e) {
     if (e instanceof ExpenseVatError) return { ok: false, error: e.message, fieldErrors: { vatPounds: e.message } };
+    const taken = homeClaimTaken(e);
+    if (taken) return taken;
     throw e;
   }
 

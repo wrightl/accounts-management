@@ -6,15 +6,15 @@ type Company = { vatRegistered?: boolean | null };
 const OUTSIDE_SCOPE: StoredLineTax = { taxCode: "outside_scope", vatRate: 0, taxCodeNeedsReview: false };
 
 /**
- * The tax to store on an expense someone entered. Mileage claims are outside
- * the scope of VAT; anything else resolves like a document line, on the
+ * The tax to store on an expense someone entered. Mileage claims and
+ * the flat rate for use of home are outside the scope of VAT; anything else resolves like a document line, on the
  * purchases side.
  */
 export function expenseTax(
   company: Company,
-  posted: { useMileage?: boolean; taxCode?: string | null; vatRate?: number | null },
+  posted: { useMileage?: boolean; homeClaim?: unknown; taxCode?: string | null; vatRate?: number | null },
 ): StoredLineTax {
-  if (posted.useMileage) return OUTSIDE_SCOPE;
+  if (posted.useMileage || posted.homeClaim) return OUTSIDE_SCOPE;
   return storedLineTax(company, posted, "purchases");
 }
 

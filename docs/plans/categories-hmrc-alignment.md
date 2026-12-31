@@ -117,6 +117,15 @@ Unchanged from what the plan had, and current on GOV.UK:
 - Sole traders, by hours worked at home in the month: 25 to 50 hours £10, 51 to 100 hours £18, 101 hours or more £26 ([source](https://www.gov.uk/simpler-income-tax-simplified-expenses/working-from-home)). Phone and internet aren't included, so they are still claimed as actual costs.
 - Limited companies, paid to a director or employee: £6 a week, or £26 a month for people paid monthly ([source](https://www.gov.uk/expenses-and-benefits-homeworking)).
 
+How it works in the app:
+
+1. **The expense form asks for the month**, then the hours (sole traders), or the weeks or whole month (limited companies), and works the amount out. "My actual costs" keeps a typed amount, and existing expenses stay as they are.
+2. **One flat rate claim per person per month**, enforced by unique indexes. A sole trader's business has one a month whoever is named, because HMRC counts the hours worked at a home once however many people work there.
+3. **Four weeks at most.** A fifth would come to more than the £26 monthly rate, so the whole month is claimed instead.
+4. **The date** is filled in as the last day of the month, or today while the month is still running, so the claim falls in the right quarter.
+5. **No VAT and no receipt.** A sole trader's flat rate can't be linked to a bank payment, as nothing is paid. A company's allowance can.
+6. **A year-end check** lists a sole trader's actual use of home costs when they fall in a month also claimed at the flat rate.
+
 ### Living at business premises
 
 Not in scope. The flat rates (£350, £500 or £650 a month by number of people) are for businesses like guesthouses and care homes that the app doesn't serve.

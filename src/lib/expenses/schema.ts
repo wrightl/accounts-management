@@ -7,6 +7,7 @@ import {
   vehicleTypeOf,
   mileageAmountPence,
 } from "@/lib/expenses/mileage";
+import { HOME_BASES, HOME_CATEGORY, priceHomeClaim, type HomeClaim } from "@/lib/expenses/home";
 import { poundsToPence } from "@/lib/money";
 import {
   FORM_FIELD_ERROR_SUMMARY,
@@ -100,6 +101,23 @@ export const expenseFieldsSchema = z.object({
     .optional()
     .or(z.literal(""))
     .transform((v) => v || null),
+  /** Set to claim use of home at HMRC's flat rate; blank for actual costs. */
+  homeBasis: z
+    .enum(HOME_BASES, { error: "Choose how to claim" })
+    .optional()
+    .or(z.literal(""))
+    .transform((v) => v || null),
+  /** YYYY-MM */
+  homeMonth: z.string().trim().optional().default(""),
+  homeHours: z.string().trim().optional().transform((v) => (v ? Number(v) : null)),
+  homeWeeks: z.string().trim().optional().transform((v) => (v ? Number(v) : null)),
+  /** Who worked from home, when nobody is named as the payer. */
+  homeWorkerId: z
+    .string()
+    .uuid("Choose who worked from home")
+    .optional()
+    .or(z.literal(""))
+    .transform((v) => v || null),
   /** The period the cost pays for, when longer than the day it was spent. Left out by callers that don't set it. */
   coversFrom: optionalIsoDate,
   coversTo: optionalIsoDate,
@@ -146,6 +164,8 @@ export type ExpenseParsed = ExpenseFieldsParsed & {
   originalAmountMinor: number | null;
   resolvedMileageMiles: number | null;
   resolvedMileageRatePence: number | null;
+  /** Use of home at HMRC's flat rate, or null for anything else. */
+  homeClaim: HomeClaim | null;
 };
 
 export function expenseRawFromFormData(formData: FormData): Record<string, unknown> {
@@ -165,6 +185,11 @@ export function expenseRawFromFormData(formData: FormData): Record<string, unkno
     mileageMiles: formData.get("mileageMiles") ?? "",
     mileageRatePence: formData.get("mileageRatePence") ?? "",
     vehicleType: formData.get("vehicleType") ?? "",
+    homeBasis: formData.get("homeBasis") ?? "",
+    homeMonth: formData.get("homeMonth") ?? "",
+    homeHours: formData.get("homeHours") ?? "",
+    homeWeeks: formData.get("homeWeeks") ?? "",
+    homeWorkerId: formData.get("homeWorkerId") ?? "",
     coversFrom: formData.get("coversFrom") ?? undefined,
     coversTo: formData.get("coversTo") ?? undefined,
     taxCode: formData.get("taxCode") ?? "",
@@ -185,6 +210,7 @@ function resolveExpenseAmount(
       originalAmountMinor: number | null;
       mileageMiles: number | null;
       mileageRatePence: number | null;
+      homeClaim?: HomeClaim;
     }
   | { ok: false; fieldErrors: Record<string, string> } {
   if (data.useMileage) {
@@ -223,6 +249,25 @@ function resolveExpenseAmount(
         },
       };
     }
+  }
+
+  if (data.homeBasis && data.category === HOME_CATEGORY) {
+    const home = priceHomeClaim({
+      basis: data.homeBasis,
+      month: data.homeMonth,
+      hours: data.homeHours,
+      weeks: data.homeWeeks,
+    });
+    if (!home.ok) return home;
+    return {
+      ok: true,
+      amountPence: home.amountPence,
+      foreignCurrency: null,
+      originalAmountMinor: null,
+      mileageMiles: null,
+      mileageRatePence: null,
+      homeClaim: home.claim,
+    };
   }
 
   const foreignCurrency = data.currency === "GBP" ? null : data.currency;
@@ -340,6 +385,7 @@ export function parseExpenseInput(
       originalAmountMinor: amountResult.originalAmountMinor,
       resolvedMileageMiles: amountResult.mileageMiles,
       resolvedMileageRatePence: amountResult.mileageRatePence,
+      homeClaim: amountResult.homeClaim ?? null,
     },
   };
 }

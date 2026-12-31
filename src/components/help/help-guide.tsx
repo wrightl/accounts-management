@@ -495,6 +495,16 @@ export function HelpGuide({
             limited company can set a lower rate of its own in Settings.
           </p>
           <p className="mt-2 text-sm text-foreground/90">
+            Working from home: pick Use of home, then HMRC&apos;s flat rate or your
+            actual costs. For the flat rate, choose the month. Sole traders enter
+            the hours worked at home: 25 to 50 hours is £10, 51 to 100 is £18 and
+            101 or more is £26. A limited company can pay a director or employee
+            £6 a week or £26 a month. Each month can be claimed once for each
+            person, or once for a sole trader&apos;s business. The flat rate
+            doesn&apos;t cover a sole trader&apos;s phone and internet, so claim
+            the business share of those separately.
+          </p>
+          <p className="mt-2 text-sm text-foreground/90">
             Spent money on a client project? Pick the client or order on the
             expense so it counts against that project&apos;s margin. Tick{" "}
             <strong>Rebillable</strong> and it is offered as a line on the

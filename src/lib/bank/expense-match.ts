@@ -51,6 +51,8 @@ export type ExpenseMatchCandidate = {
   originalAmountMinor: number | null;
   status: string;
   mileageMiles: number | null;
+  /** Set on a sole trader's use of home flat rate, which is worked out, not paid. */
+  homeHours: number | null;
 };
 
 export type ExpenseMatchResult = {
@@ -115,7 +117,7 @@ function totalFromParts(
 export function isExpenseEligibleForBankMatch(
   expense: Pick<
     ExpenseMatchCandidate,
-    "status" | "amountPence" | "date" | "mileageMiles"
+    "status" | "amountPence" | "date" | "mileageMiles" | "homeHours"
   > & { spentAt?: string | null },
 ): boolean {
   const status = expense.status;
@@ -126,7 +128,7 @@ export function isExpenseEligibleForBankMatch(
   ) {
     return false;
   }
-  if (expense.mileageMiles != null) return false;
+  if (expense.mileageMiles != null || expense.homeHours != null) return false;
   if (expense.amountPence <= 0) return false;
   const date = expense.date || expense.spentAt;
   if (!date) return false;
@@ -242,6 +244,7 @@ async function loadEligibleExpenses(
     sql`${expenses.amountPence} > 0`,
     sql`${expenses.spentAt} is not null`,
     isNull(expenses.mileageMiles),
+    isNull(expenses.homeHours),
   ];
   if (opts?.exactAmountPence != null) {
     conditions.push(eq(expenses.amountPence, opts.exactAmountPence));
@@ -257,6 +260,7 @@ async function loadEligibleExpenses(
       originalAmountMinor: expenses.originalAmountMinor,
       status: expenses.status,
       mileageMiles: expenses.mileageMiles,
+      homeHours: expenses.homeHours,
     })
     .from(expenses)
     .where(and(...conditions));
@@ -271,6 +275,7 @@ async function loadEligibleExpenses(
       ...candidateCurrency(r),
       status: r.status,
       mileageMiles: r.mileageMiles,
+      homeHours: r.homeHours,
     }));
 }
 
@@ -514,6 +519,7 @@ export async function refreshExpenseBankSuggestion(
       originalAmountMinor: expenses.originalAmountMinor,
       status: expenses.status,
       mileageMiles: expenses.mileageMiles,
+      homeHours: expenses.homeHours,
     })
     .from(expenses)
     .where(and(eq(expenses.id, expenseId), eq(expenses.companyId, companyId)))
@@ -528,6 +534,7 @@ export async function refreshExpenseBankSuggestion(
     ...candidateCurrency(expense),
     status: expense.status,
     mileageMiles: expense.mileageMiles,
+    homeHours: expense.homeHours,
   };
 
   if (!isExpenseEligibleForBankMatch(candidate)) return null;

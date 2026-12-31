@@ -60,6 +60,8 @@ import {
   LINKED_EXPENSE_EDIT_ERROR,
   linkExpenseToBankTx,
 } from "@/lib/bank/expense-link";
+import { homeClaimDate } from "@/lib/expenses/home";
+import { homeClaimTaken, homeColumns } from "@/lib/expenses/home-claim";
 import { resolveExpenseProject } from "@/lib/expenses/project";
 import { getExpenseRebill } from "@/lib/profitability/queries";
 import { createExpenseRecord } from "@/lib/expenses/create";
@@ -97,6 +99,12 @@ export async function createExpense(formData: FormData): Promise<CreateExpenseRe
   if (bankTransactionId) {
     if (parsed.data.useMileage) {
       return { ok: false, error: "A mileage claim can't be created from a bank transaction" };
+    }
+    if (parsed.data.homeClaim) {
+      return {
+        ok: false,
+        error: "The use of home flat rate can't be claimed from a bank transaction. Enter the amount paid instead.",
+      };
     }
     if (parsed.data.status === "reimbursable") {
       const message = "A bank payment was made by the company, so it can't be reimbursable";
@@ -182,6 +190,12 @@ export async function updateExpense(
           error: FORM_FIELD_ERROR_SUMMARY,
           fieldErrors: { currency: UNSUPPORTED_CURRENCY_ERROR },
         };
+      }
+      if (input.data.homeClaim) {
+        if (existing.status === "pending") {
+          return { ok: false, error: "Approve this expense before claiming the use of home flat rate on it" };
+        }
+        input.data.spentAt ||= homeClaimDate(input.data.homeClaim.month);
       }
       const sterling = await withSterlingAmount(input.data, {
         required: existing.status !== "pending",
@@ -311,6 +325,18 @@ export async function updateExpense(
       }
       const vatPence = vat.vatPence;
 
+      const home = await homeColumns(
+        { companyId, entityType: company.entityType },
+        parsed.data.homeClaim,
+        {
+          paidByUserId: normalized.ok ? normalized.paidByUserId : null,
+          postedWorkerId: parsed.data.homeWorkerId,
+          fallbackId: existing.createdByUserId,
+        },
+        existing,
+      );
+      if (!home.ok) return home;
+
       const project = await resolveExpenseProject(companyId, parsed.data);
       if (!project.ok) return project;
       const rebill = await getExpenseRebill(companyId, id);
@@ -352,6 +378,7 @@ export async function updateExpense(
           vehicleType: parsed.data.mileageVehicle,
           lowerRateMiles: parsed.data.lowerRateMiles,
           lowerRatePence: parsed.data.lowerRatePence,
+          ...home.columns,
           // Left as they are when the caller didn't send them.
           ...(parsed.data.coversFrom !== undefined ? { coversFrom: parsed.data.coversFrom } : {}),
           ...(parsed.data.coversTo !== undefined ? { coversTo: parsed.data.coversTo } : {}),
@@ -372,7 +399,13 @@ export async function updateExpense(
           return { ok: false, error: "Another mileage claim was saved at the same time. Save this one again." };
         }
       } else {
-        await save(db);
+        try {
+          await save(db);
+        } catch (e) {
+          const taken = homeClaimTaken(e);
+          if (taken) return taken;
+          throw e;
+        }
       }
 
       const matchFieldsChanged =
@@ -464,6 +497,9 @@ export async function approveExpense(
       ok: false,
       error: "Mileage expenses cannot be approved from email submissions",
     };
+  }
+  if (parsed.data.homeClaim) {
+    return { ok: false, error: "Approve this expense before claiming the use of home flat rate on it" };
   }
 
   const targetStatus = parsed.data.status;

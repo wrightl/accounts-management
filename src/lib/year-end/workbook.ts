@@ -1,3 +1,4 @@
+import { homeClaimText, savedHomeClaim } from "@/lib/expenses/home";
 import { VEHICLE_LABELS, vehicleTypeOf } from "@/lib/expenses/mileage";
 import { formatIsoDateLong, formatIsoDateUk } from "@/lib/dates";
 import { formatGBP } from "@/lib/money";
@@ -252,6 +253,10 @@ export function buildWorkbook(
     const names = files.map((f) => f.slice(f.lastIndexOf("/") + 1)).join(", ");
     return { v: names, file: files[0] };
   };
+  const homeText = (e: Parameters<typeof savedHomeClaim>[0]) => {
+    const claim = savedHomeClaim(e);
+    return claim ? homeClaimText(claim) : null;
+  };
   const expenseEntries: Keyed[] = [
     ...figures.periodExpenses.map((e): Keyed => {
       const paidByOwner = figures.paidByOwner(e);
@@ -271,6 +276,7 @@ export function buildWorkbook(
         lowerMiles: number(e.lowerRateMiles),
         lowerRate: number(e.lowerRatePence),
         vehicle: e.mileageMiles ? VEHICLE_LABELS[vehicleTypeOf(e.vehicleType)] : null,
+        home: homeText(e),
         rebill: e.billable ? (e.billableClientName ?? "Yes") : null,
         coversFrom: day(e.coversFrom),
         coversTo: day(e.coversTo),
@@ -316,6 +322,7 @@ export function buildWorkbook(
       { key: "lowerMiles", header: "Of which past 10,000 miles", total: true },
       { key: "lowerRate", header: "Pence per mile past 10,000" },
       { key: "vehicle", header: "Vehicle" },
+      { key: "home", header: "Use of home flat rate" },
       { key: "rebill", header: "Recharged to" },
       { key: "coversFrom", header: "Covers from" },
       { key: "coversTo", header: "Covers to" },

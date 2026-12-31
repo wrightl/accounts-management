@@ -1,3 +1,4 @@
+import { homeClaimText, savedHomeClaim } from "@/lib/expenses/home";
 import { mileageParts, VEHICLE_LABELS, vehicleTypeOf } from "@/lib/expenses/mileage";
 import { BankSettlements } from "@/components/bank/bank-settlements";
 import { DisplayDate } from "@/components/date-format-provider";
@@ -36,6 +37,8 @@ export async function ExpenseReadOnly({
     ["Client", client ? clientDisplayName(client) : "—"],
   ];
   if (expense.vatPence !== 0) fields.splice(4, 0, ["VAT", formatGBP(expense.vatPence)]);
+  const homeClaim = savedHomeClaim(expense);
+  if (homeClaim) fields.push(["Use of home flat rate", homeClaimText(homeClaim)]);
   if (expense.mileageMiles != null) {
     fields.push(["Miles", String(expense.mileageMiles)]);
     fields.push(["Vehicle", VEHICLE_LABELS[vehicleTypeOf(expense.vehicleType)]]);

@@ -18,6 +18,13 @@ import { categoryOptionGroups, findCategory } from "@/lib/categories/catalogue";
 import { categoryOptions } from "@/components/ui/category-options";
 
 import {
+  HOME_CATEGORY,
+  homeClaimDate,
+  MAX_HOME_WEEKS,
+  priceHomeClaim,
+  type HomeBasis,
+} from "@/lib/expenses/home";
+import {
   FULL_RATE_MILES,
   fullRateMilesLeft,
   hmrcMileageRatePence,
@@ -96,6 +103,7 @@ export function ExpenseForm({
   defaultStatus = "",
   mileagePolicy,
   mileageClaimed = NO_MILEAGE_CLAIMED,
+  soleTrader = false,
   defaultDriverId = null,
   receiptOcrProvider = "local",
   receiptOcrModel,
@@ -140,6 +148,10 @@ export function ExpenseForm({
     vehicleType?: string | null;
     lowerRateMiles?: number | null;
     lowerRatePence?: number | null;
+    homeMonth?: string | null;
+    homeHours?: number | null;
+    homeWeeks?: number | null;
+    homeWorkerId?: string | null;
     coversFrom?: string | null;
     coversTo?: string | null;
   };
@@ -157,6 +169,8 @@ export function ExpenseForm({
   defaultStatus?: ExpenseStatusOption;
   /** How this business sets mileage rates: HMRC's by journey date, or its own for a company. */
   mileagePolicy: MileagePolicy;
+  /** Sole traders claim use of home by the hours worked; companies by the week or month. */
+  soleTrader?: boolean;
   /** Full rate car and van miles in the business's other claims, by person and tax year. */
   mileageClaimed?: readonly MileageClaimed[];
   /** Whose miles they are when nobody is picked as the payer. */
@@ -223,6 +237,17 @@ export function ExpenseForm({
   const [mileageMiles, setMileageMiles] = useState(
     expense?.mileageMiles != null ? String(expense.mileageMiles) : "",
   );
+  const savedHomeMonth = expense?.homeMonth ?? null;
+  // Existing use of home expenses with no month were entered at actual cost.
+  const [homeFlatRate, setHomeFlatRate] = useState(expense ? savedHomeMonth != null : true);
+  const [homeMonth, setHomeMonth] = useState((savedHomeMonth ?? spentAt).slice(0, 7));
+  const [homeHours, setHomeHours] = useState(expense?.homeHours != null ? String(expense.homeHours) : "");
+  const [homeWeeks, setHomeWeeks] = useState(expense?.homeWeeks != null ? String(expense.homeWeeks) : "");
+  const [homeWorkerId, setHomeWorkerId] = useState(() => {
+    if (expense?.homeWorkerId) return expense.homeWorkerId;
+    if (founders.length === 1) return founders[0].id;
+    return founders.some((f) => f.id === defaultDriverId) ? defaultDriverId! : "";
+  });
   // A claim already saved keeps its rate until someone changes it. A new
   // claim follows the journey date: HMRC's rate, or the company's own.
   const savedRatePence = expense?.mileageRatePence ?? null;
@@ -354,7 +379,32 @@ export function ExpenseForm({
   })();
   const computedMileagePence = mileagePrice?.amountPence ?? null;
 
-  const foreign = currency !== "GBP" && !useMileage;
+  // The flat rate is worked out, so it can't be a bank payment or an expense still to be reviewed.
+  const canUseHomeFlatRate =
+    category === HOME_CATEGORY &&
+    !isPending &&
+    !fromBankTransaction &&
+    (!linkedToBank || savedHomeMonth != null);
+  const useHome = canUseHomeFlatRate && homeFlatRate;
+  // A saved claim keeps its kind, even if the business has changed type since.
+  const homeByHours = savedHomeMonth ? expense?.homeHours != null : soleTrader;
+  const [homeWholeMonth, setHomeWholeMonth] = useState(expense?.homeWeeks == null);
+  const homeBasis: HomeBasis = homeByHours ? "hours" : homeWholeMonth ? "month" : "weeks";
+  const homePrice = useHome
+    ? priceHomeClaim({
+        basis: homeBasis,
+        month: homeMonth,
+        hours: homeHours ? Number(homeHours) : null,
+        weeks: homeWeeks ? Number(homeWeeks) : null,
+      })
+    : null;
+  const homePence = homePrice?.ok ? homePrice.amountPence : null;
+  const asksHomeWorker =
+    useHome && !homeByHours && founders.length > 1 && (status === "company_paid" || !paidByUserId);
+  /** Mileage and the use of home flat rate are worked out, so there is no amount, currency or VAT to enter. */
+  const workedOut = useMileage || useHome;
+
+  const foreign = currency !== "GBP" && !workedOut;
   const rateKey = `${currency}:${spentAt}`;
   useEffect(() => {
     if (!foreign) return;
@@ -387,7 +437,7 @@ export function ExpenseForm({
       : amountPounds;
 
   // A VAT figure can be read or typed for sterling expenses with a rated code.
-  const vatAmountApplies = vatRegistered && !useMileage && !foreign && vatRate > 0;
+  const vatAmountApplies = vatRegistered && !workedOut && !foreign && vatRate > 0;
   const derivedVatPence = vatFromInclusiveGross(parsePence(sterlingPounds) ?? 0, vatRate);
   const shownVatPence = vatEntry ? parsePence(vatEntry.pounds) : derivedVatPence;
   const receiptDiffers =
@@ -395,7 +445,7 @@ export function ExpenseForm({
 
   useReportExpenseSummary(
     description,
-    useMileage ? computedMileagePence : parsePence(sterlingPounds),
+    useMileage ? computedMileagePence : useHome ? homePence : parsePence(sterlingPounds),
     foreign ? currency : null,
     originalMinor,
   );
@@ -416,6 +466,7 @@ export function ExpenseForm({
     mileageMiles,
     mileageRatePence,
     vehicle,
+    useHome ? [homeBasis, homeMonth, homeHours, homeWeeks, homeWorkerId] : null,
     sterlingPounds,
     vatRate,
     taxCode,
@@ -606,11 +657,16 @@ export function ExpenseForm({
       formData.delete("useMileage");
       formData.set("amountPounds", sterlingPounds);
     }
+    formData.set("homeBasis", useHome ? homeBasis : "");
+    formData.set("homeMonth", homeMonth);
+    formData.set("homeHours", homeHours);
+    formData.set("homeWeeks", homeWeeks);
+    formData.set("homeWorkerId", homeWorkerId);
     formData.set(
       "vatRate",
-      String(useMileage || !vatRegistered ? 0 : vatRate),
+      String(workedOut || !vatRegistered ? 0 : vatRate),
     );
-    if (useMileage || !vatRegistered) formData.delete("taxCode");
+    if (workedOut || !vatRegistered) formData.delete("taxCode");
     else formData.set("taxCode", taxCode);
     if (vatEntry && vatAmountApplies) {
       formData.set("vatPounds", vatEntry.pounds);
@@ -826,6 +882,7 @@ export function ExpenseForm({
                 setUseMileage(true);
               }
               else if (useMileage) setUseMileage(false);
+              if (e.target.value === HOME_CATEGORY && !description.trim()) setDescription("Working from home");
             }}
             disabled={!canWrite || pending}
             aria-invalid={Boolean(fieldErrors.category)}
@@ -1021,8 +1078,162 @@ export function ExpenseForm({
         </div>
       )}
 
+      {canUseHomeFlatRate && (
+        <fieldset className="space-y-3 rounded-xl border border-border p-4">
+          <legend className="sr-only">Use of home</legend>
+          <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+            {[
+              { flat: true, label: "HMRC flat rate" },
+              { flat: false, label: "My actual costs" },
+            ].map((o) => (
+              <label key={o.label} className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="homeMethod"
+                  checked={homeFlatRate === o.flat}
+                  onChange={() => setHomeFlatRate(o.flat)}
+                  disabled={!canWrite || pending || linkedToBank}
+                  className="h-4 w-4"
+                />
+                {o.label}
+              </label>
+            ))}
+          </div>
+          {homeFlatRate ? (
+            <>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <Label htmlFor="homeMonth" required>
+                    Month
+                  </Label>
+                  <Input
+                    id="homeMonth"
+                    type="month"
+                    max={today.slice(0, 7)}
+                    placeholder="YYYY-MM"
+                    value={homeMonth}
+                    onChange={(e) => {
+                      const month = e.target.value;
+                      setHomeMonth(month);
+                      clearField("homeMonth");
+                      // The claim belongs in the month it is for. The date can still be changed.
+                      if (/^\d{4}-\d{2}$/.test(month)) setSpentAt(homeClaimDate(month));
+                    }}
+                    disabled={!canWrite || pending || linkedToBank}
+                    required
+                    aria-invalid={Boolean(fieldErrors.homeMonth)}
+                    aria-describedby={fieldErrors.homeMonth ? "homeMonth-error" : undefined}
+                  />
+                  <FieldError id="homeMonth-error">{fieldErrors.homeMonth}</FieldError>
+                </div>
+                {homeByHours ? (
+                  <div>
+                    <Label htmlFor="homeHours" required>
+                      Hours worked at home
+                    </Label>
+                    <Input
+                      id="homeHours"
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={homeHours}
+                      onChange={(e) => {
+                        setHomeHours(e.target.value);
+                        clearField("homeHours");
+                      }}
+                      disabled={!canWrite || pending}
+                      required
+                      aria-invalid={Boolean(fieldErrors.homeHours)}
+                      aria-describedby="homeHours-hint homeHours-error"
+                    />
+                    <p id="homeHours-hint" className="mt-1 text-xs text-muted">
+                      25 to 50 hours is £10, 51 to 100 is £18, 101 or more is £26.
+                    </p>
+                    <FieldError id="homeHours-error">{fieldErrors.homeHours}</FieldError>
+                  </div>
+                ) : (
+                  <div>
+                    <Label htmlFor="homeWeeks">Time worked at home</Label>
+                    <Select
+                      id="homeWeeks"
+                      value={homeWholeMonth ? "month" : homeWeeks}
+                      onChange={(e) => {
+                        const whole = e.target.value === "month";
+                        setHomeWholeMonth(whole);
+                        setHomeWeeks(whole ? "" : e.target.value);
+                        clearField("homeWeeks");
+                      }}
+                      disabled={!canWrite || pending || linkedToBank}
+                      aria-invalid={Boolean(fieldErrors.homeWeeks)}
+                      aria-describedby="homeWeeks-hint homeWeeks-error"
+                    >
+                      <option value="month">Whole month</option>
+                      {Array.from({ length: MAX_HOME_WEEKS }, (_, i) => i + 1).map((n) => (
+                        <option key={n} value={String(n)}>
+                          {n === 1 ? "1 week" : `${n} weeks`}
+                        </option>
+                      ))}
+                    </Select>
+                    <p id="homeWeeks-hint" className="mt-1 text-xs text-muted">
+                      HMRC&apos;s tax-free allowance is £6 a week, or £26 for the month.
+                    </p>
+                    <FieldError id="homeWeeks-error">{fieldErrors.homeWeeks ?? fieldErrors.homeHours}</FieldError>
+                  </div>
+                )}
+                {asksHomeWorker ? (
+                  <div className="sm:col-span-2">
+                    <Label htmlFor="homeWorkerId" required>
+                      Who worked from home
+                    </Label>
+                    <Select
+                      id="homeWorkerId"
+                      value={homeWorkerId}
+                      onChange={(e) => {
+                        setHomeWorkerId(e.target.value);
+                        clearField("homeWorkerId");
+                      }}
+                      disabled={!canWrite || pending}
+                      aria-invalid={Boolean(fieldErrors.homeWorkerId)}
+                      aria-describedby={fieldErrors.homeWorkerId ? "homeWorkerId-error" : undefined}
+                    >
+                      <option value="">Select person…</option>
+                      {founders.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.name || f.email}
+                        </option>
+                      ))}
+                    </Select>
+                    <FieldError id="homeWorkerId-error">{fieldErrors.homeWorkerId}</FieldError>
+                  </div>
+                ) : (
+                  <FieldError id="homeWorkerId-error">{fieldErrors.homeWorkerId}</FieldError>
+                )}
+              </div>
+              {homePence != null ? (
+                <p className="text-sm text-muted">
+                  Calculated amount:{" "}
+                  <span className="font-medium text-foreground" data-testid="home-amount">
+                    {formatGBP(homePence)}
+                  </span>
+                </p>
+              ) : null}
+              {homeByHours ? (
+                <p className="text-xs text-muted">
+                  This replaces a share of rent, energy and other home costs, so don&apos;t claim those for the same
+                  month as well. It doesn&apos;t cover phone and internet, which you can claim separately.
+                </p>
+              ) : null}
+            </>
+          ) : (
+            <p className="text-xs text-muted">
+              Enter the business share of your home costs, such as rent, energy and council tax.
+            </p>
+          )}
+        </fieldset>
+      )}
+
       <div className="grid gap-4 sm:grid-cols-2">
-        {!useMileage && (
+        {!workedOut && (
           <>
             <div>
               <Label htmlFor="currency">Currency</Label>
@@ -1121,7 +1332,7 @@ export function ExpenseForm({
             </div>
           </>
         )}
-        {vatRegistered && !useMileage ? (
+        {vatRegistered && !workedOut ? (
           <div>
             <TaxCodeField
               id="expense-vat"
@@ -1197,12 +1408,12 @@ export function ExpenseForm({
             </p>
             <FieldError id="vatPounds-error">{fieldErrors.vatPounds}</FieldError>
           </div>
-        ) : vatRegistered && !useMileage && sterlingPounds.trim() ? (
+        ) : vatRegistered && !workedOut && sterlingPounds.trim() ? (
           <p className="text-sm text-muted sm:col-span-2">
             Of which VAT: {formatGBP(shownVatPence ?? derivedVatPence)}
           </p>
         ) : null}
-        <div className={useMileage ? "sm:col-span-2" : ""}>
+        <div className={workedOut ? "sm:col-span-2" : ""}>
           {isPending ? (
             <>
               <Label htmlFor="approve-status" required>
