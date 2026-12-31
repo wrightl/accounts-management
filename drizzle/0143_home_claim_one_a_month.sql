@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "uniq_expenses_home_claim_hours" ON "expenses" USING btree ("company_id","home_month") WHERE "expenses"."home_hours" is not null;

@@ -12,10 +12,15 @@ import { mutate, mutateWide } from "@/lib/mutate";
 import { getStorage } from "@/lib/storage";
 import {
   appendMileageDescription,
-  mileageAmountPence,
+  fullRateMilesLeft,
   mileagePolicyOf,
-  mileageRateToStore,
+  mileageTaxYear,
+  priceMileageClaim,
+  vehicleError,
+  vehicleTypeOf,
   withMileagePolicy,
+  type MileagePrice,
+  type VehicleType,
 } from "@/lib/expenses/mileage";
 import {
   expenseImportHasErrors,
@@ -24,6 +29,7 @@ import {
 } from "@/lib/expenses/import-csv";
 import { getOrCreateCompanySettings } from "@/lib/settings/queries";
 import { MILEAGE_CATEGORY } from "@/lib/expenses/categories";
+import { listMileageClaimed, lockMileageClaims, mileageOwnerId } from "@/lib/expenses/mileage-claimed";
 import { withSterlingAmount } from "@/lib/expenses/convert";
 import {
   isAllowedExpenseCurrency,
@@ -54,6 +60,8 @@ import {
   LINKED_EXPENSE_EDIT_ERROR,
   linkExpenseToBankTx,
 } from "@/lib/bank/expense-link";
+import { homeClaimDate } from "@/lib/expenses/home";
+import { homeClaimTaken, homeColumns } from "@/lib/expenses/home-claim";
 import { resolveExpenseProject } from "@/lib/expenses/project";
 import { getExpenseRebill } from "@/lib/profitability/queries";
 import { createExpenseRecord } from "@/lib/expenses/create";
@@ -91,6 +99,12 @@ export async function createExpense(formData: FormData): Promise<CreateExpenseRe
   if (bankTransactionId) {
     if (parsed.data.useMileage) {
       return { ok: false, error: "A mileage claim can't be created from a bank transaction" };
+    }
+    if (parsed.data.homeClaim) {
+      return {
+        ok: false,
+        error: "The use of home flat rate can't be claimed from a bank transaction. Enter the amount paid instead.",
+      };
     }
     if (parsed.data.status === "reimbursable") {
       const message = "A bank payment was made by the company, so it can't be reimbursable";
@@ -177,19 +191,51 @@ export async function updateExpense(
           fieldErrors: { currency: UNSUPPORTED_CURRENCY_ERROR },
         };
       }
+      if (input.data.homeClaim) {
+        if (existing.status === "pending") {
+          return { ok: false, error: "Approve this expense before claiming the use of home flat rate on it" };
+        }
+        input.data.spentAt ||= homeClaimDate(input.data.homeClaim.month);
+      }
       const sterling = await withSterlingAmount(input.data, {
         required: existing.status !== "pending",
       });
       if (!sterling.ok) return sterling;
       const company = await getOrCreateCompanySettings(companyId);
-      const parsed = {
-        ...sterling,
-        data: withMileagePolicy(sterling.data, mileagePolicyOf(company), {
-          date: existing.spentAt,
-          miles: existing.mileageMiles,
-          ratePence: existing.mileageRatePence,
-        }),
-      };
+      const mileagePolicy = mileagePolicyOf(company);
+      if (sterling.data.useMileage) {
+        const error = vehicleError(mileagePolicy, vehicleTypeOf(sterling.data.vehicleType));
+        if (error) return { ok: false, error: FORM_FIELD_ERROR_SUMMARY, fieldErrors: { vehicleType: error } };
+      }
+      const ownerId = sterling.data.useMileage ? await mileageOwnerId(companyId) : null;
+      const driverOf = (paidByUserId: string | null) =>
+        paidByUserId ?? ownerId ?? existing.createdByUserId;
+      const driverId = driverOf(
+        sterling.data.status === "company_paid" ? null : sterling.data.paidByUserId,
+      );
+      /** The claim priced against everyone else's miles, as they stand when this is called. */
+      const priceMileage = async (reader: Pick<typeof db, "select">) =>
+        withMileagePolicy(
+          sterling.data,
+          mileagePolicy,
+          sterling.data.useMileage
+            ? fullRateMilesLeft(
+                await listMileageClaimed(companyId, ownerId, { excludeExpenseId: id, db: reader }),
+                driverId,
+                sterling.data.spentAt,
+              )
+            : 0,
+          {
+            date: existing.spentAt,
+            miles: existing.mileageMiles,
+            ratePence: existing.mileageRatePence,
+            vehicle: vehicleTypeOf(existing.vehicleType),
+            lowerRateMiles: existing.lowerRateMiles,
+            lowerRatePence: existing.lowerRatePence,
+            sameDriver: driverOf(existing.paidByUserId) === driverId,
+          },
+        );
+      const parsed = { ...sterling, data: await priceMileage(db) };
 
       if (
         existing.status !== "pending" &&
@@ -212,7 +258,11 @@ export async function updateExpense(
 
       let description = parsed.data.description;
       if (mileageMiles != null && mileageRatePence != null) {
-        description = appendMileageDescription(description, mileageMiles, mileageRatePence);
+        description = appendMileageDescription(description, mileageMiles, {
+          ratePence: mileageRatePence,
+          lowerRateMiles: parsed.data.lowerRateMiles,
+          lowerRatePence: parsed.data.lowerRatePence,
+        });
       }
 
       // Pending expenses stay pending until explicitly approved.
@@ -275,6 +325,18 @@ export async function updateExpense(
       }
       const vatPence = vat.vatPence;
 
+      const home = await homeColumns(
+        { companyId, entityType: company.entityType },
+        parsed.data.homeClaim,
+        {
+          paidByUserId: normalized.ok ? normalized.paidByUserId : null,
+          postedWorkerId: parsed.data.homeWorkerId,
+          fallbackId: existing.createdByUserId,
+        },
+        existing,
+      );
+      if (!home.ok) return home;
+
       const project = await resolveExpenseProject(companyId, parsed.data);
       if (!project.ok) return project;
       const rebill = await getExpenseRebill(companyId, id);
@@ -291,7 +353,7 @@ export async function updateExpense(
         };
       }
 
-      await db
+      const save = (writer: Pick<typeof db, "update">) => writer
         .update(expenses)
         .set({
           description,
@@ -313,6 +375,10 @@ export async function updateExpense(
                 : existing.paidByUserId,
           mileageMiles,
           mileageRatePence,
+          vehicleType: parsed.data.mileageVehicle,
+          lowerRateMiles: parsed.data.lowerRateMiles,
+          lowerRatePence: parsed.data.lowerRatePence,
+          ...home.columns,
           // Left as they are when the caller didn't send them.
           ...(parsed.data.coversFrom !== undefined ? { coversFrom: parsed.data.coversFrom } : {}),
           ...(parsed.data.coversTo !== undefined ? { coversTo: parsed.data.coversTo } : {}),
@@ -320,6 +386,27 @@ export async function updateExpense(
           originalAmountMinor: parsed.data.originalAmountMinor,
         })
         .where(and(eq(expenses.id, id), eq(expenses.companyId, companyId)));
+      if (parsed.data.useMileage) {
+        // Another claim may have used the full rate miles since this one was priced.
+        const stillRight = await db.transaction(async (tx) => {
+          await lockMileageClaims(tx, companyId);
+          const now = await priceMileage(tx);
+          if (now.amountPence !== amountPence || now.lowerRateMiles !== parsed.data.lowerRateMiles) return false;
+          await save(tx);
+          return true;
+        });
+        if (!stillRight) {
+          return { ok: false, error: "Another mileage claim was saved at the same time. Save this one again." };
+        }
+      } else {
+        try {
+          await save(db);
+        } catch (e) {
+          const taken = homeClaimTaken(e);
+          if (taken) return taken;
+          throw e;
+        }
+      }
 
       const matchFieldsChanged =
         existing.detectedCurrency !== parsed.data.foreignCurrency ||
@@ -410,6 +497,9 @@ export async function approveExpense(
       ok: false,
       error: "Mileage expenses cannot be approved from email submissions",
     };
+  }
+  if (parsed.data.homeClaim) {
+    return { ok: false, error: "Approve this expense before claiming the use of home flat rate on it" };
   }
 
   const targetStatus = parsed.data.status;
@@ -599,16 +689,19 @@ export async function previewExpenseImport(
     };
   }
 
-  return mutateWide("accounts:write", async ({ companyId }) => {
-    const [founders, settings] = await Promise.all([
+  return mutateWide("accounts:write", async ({ companyId, localUserId }) => {
+    const ownerId = await mileageOwnerId(companyId);
+    const [founders, settings, claimed] = await Promise.all([
       listFounders(companyId),
       getOrCreateCompanySettings(companyId),
+      listMileageClaimed(companyId, ownerId),
     ]);
     const text = await fileParsed.data.file.text();
     const rows = parseExpenseImportCsv(
       text,
       founders,
       mileagePolicyOf(settings),
+      { claimed, defaultDriverId: ownerId ?? localUserId },
     );
     if (rows.length === 0) {
       return {
@@ -664,21 +757,44 @@ export async function commitExpenseImport(
       const insertedIds: string[] = [];
       const company = await getOrCreateCompanySettings(companyId);
       const mileagePolicy = mileagePolicyOf(company);
+      const ownerId = await mileageOwnerId(companyId);
+      for (const row of rows) {
+        if (!row.mileageMiles) continue;
+        const problem = vehicleError(mileagePolicy, vehicleTypeOf(row.vehicleType));
+        if (problem) {
+          const error = `Row ${row.rowNumber}: ${problem}`;
+          return { ok: false, error, fieldErrors: { commit: error } };
+        }
+      }
       await db.transaction(async (tx) => {
+        await lockMileageClaims(tx, companyId);
+        const claimed = await listMileageClaimed(companyId, ownerId, { db: tx });
         for (const row of rows) {
-          // The rows come back from the browser, so the mileage rate and
+          // The rows come back from the browser, so the mileage rates and
           // amount are worked out again here rather than trusted.
-          let mileage: { description: string; amountPence: number; ratePence: number } | null = null;
+          let mileage: (MileagePrice & { description: string; vehicleType: VehicleType }) | null = null;
           if (row.mileageMiles != null && row.mileageMiles > 0) {
-            const ratePence = mileageRateToStore(mileagePolicy, {
+            const vehicle = vehicleTypeOf(row.vehicleType);
+            const driverId =
+              (row.status === "company_paid" ? null : row.paidByUserId) ?? ownerId ?? localUserId;
+            const price = priceMileageClaim(mileagePolicy, {
               date: row.spentAt,
               miles: row.mileageMiles,
               postedRatePence: row.mileageRatePence,
+              vehicle,
+              fullRateMilesLeft: fullRateMilesLeft(claimed, driverId, row.spentAt),
             });
+            if (vehicle === "car_or_van") {
+              claimed.push({
+                driverId,
+                taxYear: mileageTaxYear(row.spentAt),
+                miles: row.mileageMiles - (price.lowerRateMiles ?? 0),
+              });
+            }
             mileage = {
-              ratePence,
-              amountPence: mileageAmountPence(row.mileageMiles, ratePence),
-              description: appendMileageDescription(row.description, row.mileageMiles, ratePence),
+              ...price,
+              vehicleType: vehicle,
+              description: appendMileageDescription(row.description, row.mileageMiles, price),
             };
           }
           const [created] = await tx
@@ -696,6 +812,9 @@ export async function commitExpenseImport(
               paidByUserId: row.status === "company_paid" ? null : row.paidByUserId,
               mileageMiles: mileage ? row.mileageMiles : null,
               mileageRatePence: mileage?.ratePence ?? null,
+              vehicleType: mileage?.vehicleType ?? null,
+              lowerRateMiles: mileage?.lowerRateMiles ?? null,
+              lowerRatePence: mileage?.lowerRatePence ?? null,
               createdByUserId: localUserId,
             })
             .returning({ id: expenses.id });

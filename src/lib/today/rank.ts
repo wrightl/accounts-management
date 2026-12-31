@@ -13,7 +13,8 @@ export type TodayKind =
   | "bank"
   | "receipts"
   | "milestone"
-  | "reimbursement";
+  | "reimbursement"
+  | "refunds";
 
 /**
  * Finishes the item without leaving the Overview, through an action Alfa
@@ -130,6 +131,8 @@ export function whyNow(item: TodayCandidate, all: readonly TodayCandidate[]): st
       return "They don't count as costs until you review them, so your profit and tax look higher than they are.";
     case "milestone":
       return `${formatGBP(item.amountPence)} is ready to bill, and you can't be paid until it's invoiced.`;
+    case "refunds":
+      return "They count as income until you say which cost they refund, so your income and costs both look higher than they are.";
     case "reimbursement":
       return `They paid ${formatGBP(item.amountPence)} with their own money, so it's fair to pay them back soon.`;
   }

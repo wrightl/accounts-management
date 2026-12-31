@@ -83,6 +83,8 @@ Where the choice is made:
    - The year-end checks, as a new item.
 3. **Reminder.** One item on the Today list while any are left, which can be snoozed like other items.
 
+Mileage and Use of home can't be picked, because flat-rate claims are worked out, not paid, so nothing refunds them. A refund in a locked period can't be changed, so it doesn't trigger the Transactions banner or the Today reminder. The filter, the quarterly update page and the year-end checks still show it, and the year-end check says to move the lock date first.
+
 Nothing blocks a quarterly update: the page warns, shows the refunds counted as other income, and lets the person sort them first or send anyway. The save is an `UPDATE` that only sets `refund_category` where it is still empty and the match belongs to the company, so two people sorting the same refund can't overwrite each other.
 
 ## Simplified expenses
@@ -103,9 +105,9 @@ Sources: [Simplified expenses: vehicles](https://www.gov.uk/simpler-income-tax-s
 
 1. **Rates live in code, by date.** A table of rates with the date each one starts, so the rate comes from the journey date. The next change is one new row. No hard-coded 45p anywhere (today `DEFAULT_MILEAGE_RATE_PENCE` is 45 and every company's saved default is 45).
 2. **Vehicle type** (car or van, motorcycle, bicycle) is added to mileage claims. Bicycles only for limited companies, as simplified expenses don't cover them.
-3. **The 10,000 mile tier** is counted per person per tax year across all vehicles, with a claim that crosses the boundary split between the two rates.
+3. **The 10,000 mile tier** is counted per person per tax year, for cars and vans only, as motorcycles and bicycles have one rate however many miles. A claim that crosses the limit stays one expense and stores the miles at each rate. Only miles claimed at the full rate use up the 10,000, so it doesn't matter in what order claims are entered, edited or deleted. A rate a limited company types itself applies to every mile. A claim with nobody named as the payer counts towards the owner (sole trader) or whoever recorded it (limited company).
 4. **The company setting changes.** Sole traders lose the default rate setting, because simplified expenses must use HMRC's rates. Limited companies keep it only as an optional lower rate, as an employer may pay less than HMRC's rates.
-5. **A warning** shows when a sole trader has both Mileage and Vehicle and fuel costs, as HMRC doesn't allow both for the same vehicle.
+5. **A year-end check** lists a sole trader's Vehicle and fuel costs when they also have Mileage, as HMRC doesn't allow both for the same vehicle. The expense form says so too.
 6. **Existing claims aren't changed.** Claims for journeys from 6th April 2026 at less than 55p are listed for review with the shortfall, because some will already have been reimbursed. The preview query lists them ("mileage rate").
 
 ### Use of home
@@ -114,6 +116,15 @@ Unchanged from what the plan had, and current on GOV.UK:
 
 - Sole traders, by hours worked at home in the month: 25 to 50 hours £10, 51 to 100 hours £18, 101 hours or more £26 ([source](https://www.gov.uk/simpler-income-tax-simplified-expenses/working-from-home)). Phone and internet aren't included, so they are still claimed as actual costs.
 - Limited companies, paid to a director or employee: £6 a week, or £26 a month for people paid monthly ([source](https://www.gov.uk/expenses-and-benefits-homeworking)).
+
+How it works in the app:
+
+1. **The expense form asks for the month**, then the hours (sole traders), or the weeks or whole month (limited companies), and works the amount out. "My actual costs" keeps a typed amount, and existing expenses stay as they are.
+2. **One flat rate claim per person per month**, enforced by unique indexes. A sole trader's business has one a month whoever is named, because HMRC counts the hours worked at a home once however many people work there.
+3. **Four weeks at most.** A fifth would come to more than the £26 monthly rate, so the whole month is claimed instead.
+4. **The date** is filled in as the last day of the month, or today while the month is still running, so the claim falls in the right quarter.
+5. **No VAT and no receipt.** A sole trader's flat rate can't be linked to a bank payment, as nothing is paid. A company's allowance can.
+6. **A year-end check** lists a sole trader's actual use of home costs when they fall in a month also claimed at the flat rate.
 
 ### Living at business premises
 
@@ -151,11 +162,12 @@ The `expenses_category_known` check gets the new names in the same migration. Th
 Each is small enough to review alone and leaves the app working.
 
 1. **Shared category list and data migration (one PR).** One catalogue in `src/lib/categories/` with name, default line, default treatment, check note, whether it is offered for expenses or bank payments, and whether it is retired. `EXPENSE_CATEGORIES`, `BANK_SPENDING_CATEGORIES` and `DEFAULT_CATEGORY_MAPPING` all read from it. Schema migration for the check constraint. Category pickers on web, mobile API, receipt reading, CSV import, AI suggestions and the assistant's draft tools use it. Pickers are grouped by HMRC area, and sole traders and limited companies see the same list. The data migration above ships in the same PR, so the app never mixes old and new names, and Meals leaves the check constraint at once. Bank imports map Starling's labels onto the shared list as they arrive. Merged after you have run the preview query.
-2. **Other income.** Sole trader interest left out of HMRC's figure, refund cost category (column, explain form, summary, profit and loss), and the "Refunds to sort" list described below.
-3. **Bank payments with no explanation.** Warning and list on the quarterly update page for money out in the period with no match, each with "Record as expense" that prefills the bank label as the category. Bank label used as the default category whenever an expense is created from a bank payment.
-4. **Simplified expenses.** Mileage rates by date (55p from 6th April 2026), tiers and vehicle type, the company setting change, and the use of home flat rate and allowance.
+2. **Other income.** Sole trader interest left out of HMRC's figure, refund cost category (column `refund_category`, migration `drizzle/0140_refund_category.sql`, explain form, quarterly summary, profit and loss report, year-end pack), and the "Refunds to sort" list described above. In the year-end pack, a sorted refund stays on the Other income tab as "Refund of <category>", and the profit and loss shows it as "Less: refunds of <category>" under expenses, with a formula over that tab.
+3. **Bank payments with no explanation.** A warning on the quarterly update page, which doesn't block sending. Money out in the period with no confirmed match is listed (the first 20, then a link to Transactions), each with "Record as expense", which opens the filled-in expense form and comes back afterwards, or "Not an expense". A payment with a suggested match links to that instead, so a cost isn't recorded twice. Money in with no match shows as a count and total. The bank label is the default category whenever an expense is created from a bank payment. Money out can also be explained as a transfer, or tax or loan, on Transactions one at a time or several together, for sole traders and limited companies.
+4. **Mileage tiers and vehicles.** The 25p rate after 10,000 miles and the vehicle type (migration `drizzle/0141_mileage_vehicle_and_tier.sql`, which only adds empty columns). The passenger rate isn't included.
+5. **Use of home.** Recorded on the expense form: the month and hours (or weeks) for HMRC's flat rate, or a typed amount for actual costs. A second flat rate claim for the same person and month is refused.
 
-The mileage rate fix ships first, on its own: rates by journey date (55p from 6th April 2026), the rate fixed at HMRC's for sole traders, a limited company's setting turned into an optional lower rate (migration `drizzle/0138_mileage_rate_optional.sql`), and the CSV import working the rate out again on save. Existing claims keep their amounts. PR 4 then adds the 25p tier after 10,000 miles, vehicle types and use of home.
+The mileage rate fix ships first, on its own: rates by journey date (55p from 6th April 2026), the rate fixed at HMRC's for sole traders, a limited company's setting turned into an optional lower rate (migration `drizzle/0138_mileage_rate_optional.sql`), and the CSV import working the rate out again on save. Existing claims keep their amounts. PR 4 then adds the 25p tier after 10,000 miles and vehicle types, and PR 5 use of home.
 
 Each PR runs `verify-change`. Rules from `CLAUDE.md` that apply: every query filters on `companyId`; updates carry the old state in their `WHERE`; any cached category data is keyed and tagged by company and expired on change; the refund prompt must reach everyone who could see the old categories, including people without income tax access.
 

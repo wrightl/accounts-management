@@ -1,5 +1,9 @@
+import { MILEAGE_CATEGORY } from "@/lib/expenses/categories";
+import { HOME_CATEGORY } from "@/lib/expenses/home";
+import { REFUND_INCOME_CATEGORY } from "@/lib/bank/credit-explain";
 import { formatIsoDateUk } from "@/lib/dates";
 import { formatGBP } from "@/lib/money";
+import { isDateLocked } from "@/lib/period-lock";
 import type { PackBankTransaction, YearEndData } from "@/lib/year-end/data";
 import { isPersonal, type Figures } from "@/lib/year-end/figures";
 import { businessWord } from "@/lib/year-end/labels";
@@ -25,6 +29,8 @@ export const YEAR_END_SETTINGS_HREF = "/settings/business#year-end";
 export const BANK_BALANCES_HREF = "/settings/business#bank-balances";
 
 const date = (iso: string | null) => formatIsoDateUk(iso) ?? "no date";
+
+const REFUNDS_TO_SORT_HREF = "/transactions?reconciliation=refund_to_sort";
 
 function bankHref(tx: { bookedAt: string }): string {
   return `/transactions?from=${tx.bookedAt}&to=${tx.bookedAt}`;
@@ -161,6 +167,27 @@ export function runChecks(
     })),
   );
 
+  add(
+    "refunds-to-sort",
+    "Refunds that don't say which cost they refund, so they count as income",
+    figures.otherIncome
+      .filter((tx) =>
+        tx.matches.some(
+          (m) =>
+            m.matchType === "other_income" &&
+            m.incomeCategory?.trim().toLowerCase() === REFUND_INCOME_CATEGORY.toLowerCase() &&
+            !m.refundCategory,
+        ),
+      )
+      .map((tx) => ({
+        text: isDateLocked(tx.bookedAt, company.booksLockedThrough)
+          ? `${bankText(tx)} (in the locked period, so move the lock date first if you want to sort it)`
+          : bankText(tx),
+        href: REFUNDS_TO_SORT_HREF,
+        pence: tx.amountPence,
+      })),
+  );
+
   if (!isLimited && data.owner) {
     const ownerName = normalise(data.owner.name);
     const names = ownerName.split(" ").filter((part) => part.length > 1);
@@ -284,10 +311,36 @@ export function runChecks(
     "expenses-no-receipt",
     "Expenses with no receipt",
     relevantExpenses
-      // A mileage claim has no receipt to attach.
-      .filter((e) => e.receipts.length === 0 && !e.mileageMiles)
+      // A mileage claim or a flat rate for use of home has no receipt to attach.
+      .filter((e) => e.receipts.length === 0 && !e.mileageMiles && !e.homeMonth)
       .map((e) => expenseItem(e)),
   );
+  if (!isLimited) {
+    // Simplified expenses replace a vehicle's actual costs, so having both is only right for two vehicles.
+    const hasMileage = relevantExpenses.some((e) => e.category === MILEAGE_CATEGORY);
+    add(
+      "mileage-and-vehicle-costs",
+      "Vehicle and fuel costs alongside mileage claims (HMRC doesn't allow both for the same vehicle)",
+      hasMileage
+        ? relevantExpenses.filter((e) => e.category === "Vehicle and fuel").map((e) => expenseItem(e))
+        : [],
+    );
+    // The flat rate replaces the actual costs of working from home, apart from phone and internet.
+    const flatRateMonths = new Set(relevantExpenses.flatMap((e) => e.homeMonth?.slice(0, 7) ?? []));
+    /** Whether a cost, over the period it covers or else its spend date, falls in a month claimed at the flat rate. */
+    const inFlatRateMonth = (e: (typeof relevantExpenses)[number]) => {
+      const from = (e.coversFrom ?? e.spentAt)?.slice(0, 7);
+      const to = (e.coversTo ?? e.coversFrom ?? e.spentAt)?.slice(0, 7);
+      return from != null && to != null && [...flatRateMonths].some((m) => m >= from && m <= to);
+    };
+    add(
+      "home-flat-rate-and-actual-costs",
+      "Use of home claimed at actual cost as well as the flat rate (HMRC doesn't allow both for the same month)",
+      relevantExpenses
+        .filter((e) => e.category === HOME_CATEGORY && !e.homeMonth && inFlatRateMonth(e))
+        .map((e) => expenseItem(e)),
+    );
+  }
   add(
     "expenses-other-period",
     "Expenses whose description names a different month or year from the spend date",

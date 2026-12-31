@@ -1,7 +1,7 @@
 import "server-only";
 import { hasVatOnDocuments, profitAndLossBasisNote } from "@/lib/reports/vat-display";
 import { invoiceCountsInAccounts } from "@/lib/invoices/accounts-scope";
-import { and, count, desc, eq, gte, inArray, lte, ne, sql, sum } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNull, lte, ne, sql, sum } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   bankAccounts,
@@ -30,15 +30,22 @@ import { invoiceAmountDue, settlementPence } from "@/lib/invoices/balance";
 import { todayIsoDate } from "@/lib/invoices/status";
 import { getCompanySettings } from "@/lib/settings/queries";
 
+/**
+ * Confirmed other income in the period, split into income and refunds that
+ * reduce a cost. A refund with no cost named yet still counts as income.
+ */
 async function sumOtherIncomePence(
   companyId: string,
   from: string,
   to: string,
-): Promise<number> {
+): Promise<{ incomePence: number; refundsPence: number }> {
   const db = getDb();
   const [row] = await db
     .select({
-      total: sql<number>`coalesce(sum(${bankTransactions.amountPence}), 0)`.mapWith(
+      income: sql<number>`coalesce(sum(${bankTransactions.amountPence}) filter (where ${reconciliationMatches.refundCategory} is null), 0)`.mapWith(
+        Number,
+      ),
+      refunds: sql<number>`coalesce(sum(${bankTransactions.amountPence}) filter (where ${reconciliationMatches.refundCategory} is not null), 0)`.mapWith(
         Number,
       ),
     })
@@ -60,7 +67,7 @@ async function sumOtherIncomePence(
         lte(bankTransactions.bookedAt, to),
       ),
     );
-  return row?.total ?? 0;
+  return { incomePence: row?.income ?? 0, refundsPence: row?.refunds ?? 0 };
 }
 
 export async function getProfitAndLoss(
@@ -121,16 +128,21 @@ export async function getProfitAndLoss(
   const credits = await sumCreditNotesInPeriod(companyId, from, to);
   const creditNotePence = credits.netPence;
   const incomePence = (income?.total ?? 0) - creditNotePence;
-  const otherIncomePence = await sumOtherIncomePence(companyId, from, to);
+  const other = await sumOtherIncomePence(companyId, from, to);
+  const otherIncomePence = other.incomePence;
   const writeOffPence = writeOffTotal?.total ?? 0;
   const fxDifferencePence = writeOffTotal?.fx ?? 0;
-  const expensePence = (expenseTotal?.total ?? 0) + writeOffPence + fxDifferencePence;
+  // A refund of a cost reduces expenses rather than counting as income.
+  const expensePence =
+    (expenseTotal?.total ?? 0) + writeOffPence + fxDifferencePence - other.refundsPence;
   const profitPence = incomePence + otherIncomePence - expensePence;
   return {
     incomePence,
     creditNotePence,
     otherIncomePence,
     expensePence,
+    /** Refunds of costs, already taken off expensePence. */
+    refundsPence: other.refundsPence,
     writeOffPence,
     /** Realised exchange differences: positive is a loss, negative a gain. */
     fxDifferencePence,
@@ -175,6 +187,7 @@ export async function getOtherIncomeByMonth(
         eq(bankAccounts.companyId, companyId),
         eq(reconciliationMatches.matchType, "other_income"),
         eq(reconciliationMatches.confirmed, true),
+        isNull(reconciliationMatches.refundCategory),
         gte(bankTransactions.bookedAt, from),
         lte(bankTransactions.bookedAt, to),
       ),
@@ -196,6 +209,8 @@ export type OtherIncomeRow = {
   amountPence: number;
   amountFormatted: string;
   incomeCategory: string | null;
+  /** For a refund of a cost: the expense category it reduces. */
+  refundCategory: string | null;
   note: string | null;
   counterparty: string | null;
 };
@@ -213,6 +228,7 @@ export async function listOtherIncomeInPeriod(
       bookedAt: bankTransactions.bookedAt,
       amountPence: bankTransactions.amountPence,
       incomeCategory: reconciliationMatches.incomeCategory,
+      refundCategory: reconciliationMatches.refundCategory,
       note: reconciliationMatches.note,
       counterparty: bankTransactions.counterparty,
     })
@@ -243,6 +259,7 @@ export async function listOtherIncomeInPeriod(
     amountPence: r.amountPence,
     amountFormatted: formatGBP(r.amountPence),
     incomeCategory: r.incomeCategory,
+    refundCategory: r.refundCategory,
     note: r.note,
     counterparty: r.counterparty,
   }));

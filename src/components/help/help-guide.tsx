@@ -489,8 +489,20 @@ export function HelpGuide({
             Mileage: tick Log as mileage allowance and enter the miles. Alfa files
             it under Mileage and uses
             HMRC&apos;s rate for the date of the journey (55p a mile from 6 April
-            2026, 45p before). A limited company can set a lower rate of its own
-            in Settings.
+            2026, 45p before). After 10,000 car and van miles in a tax year the
+            rate drops to 25p, and Alfa splits a claim that crosses the limit.
+            Motorcycles are 24p. Bicycles are 20p, for limited companies only. A
+            limited company can set a lower rate of its own in Settings.
+          </p>
+          <p className="mt-2 text-sm text-foreground/90">
+            Working from home: pick Use of home, then HMRC&apos;s flat rate or your
+            actual costs. For the flat rate, choose the month. Sole traders enter
+            the hours worked at home: 25 to 50 hours is £10, 51 to 100 is £18 and
+            101 or more is £26. A limited company can pay a director or employee
+            £6 a week or £26 a month. Each month can be claimed once for each
+            person, or once for a sole trader&apos;s business. The flat rate
+            doesn&apos;t cover a sole trader&apos;s phone and internet, so claim
+            the business share of those separately.
           </p>
           <p className="mt-2 text-sm text-foreground/90">
             Spent money on a client project? Pick the client or order on the
@@ -557,6 +569,12 @@ export function HelpGuide({
                 <strong>Explain</strong>: other income (counts in profit), a
                 transfer, or tax or loan. Administrators can add extra income
                 categories in <HelpLink href="/settings/business">Business settings</HelpLink>.
+              </>,
+              <>
+                For money out that isn&rsquo;t a cost, choose{" "}
+                <strong>Not an expense</strong>: a transfer between your own
+                accounts, a tax payment or a loan repayment. You can tick
+                several payments and mark them together.
               </>,
             ]}
           />

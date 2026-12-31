@@ -397,6 +397,17 @@ export function bankListWhere(
     if (filters.reconciliation === 'unreconciled') {
         conditions.push(sql`NOT ${confirmedReconciliationExists}`);
     }
+    if (filters.reconciliation === 'refund_to_sort') {
+        // A Refund with no cost named yet: it still counts as income.
+        conditions.push(sql`EXISTS (
+          SELECT 1 FROM ${reconciliationMatches}
+          WHERE ${reconciliationMatches.bankTransactionId} = ${bankTransactions.id}
+            AND ${reconciliationMatches.confirmed} = true
+            AND ${reconciliationMatches.matchType} = 'other_income'
+            AND lower(${reconciliationMatches.incomeCategory}) = 'refund'
+            AND ${reconciliationMatches.refundCategory} IS NULL
+        )`);
+    }
     if (filters.labels?.length) {
         conditions.push(sql`EXISTS (
           SELECT 1 FROM ${bankTransactionLabels}
@@ -1758,7 +1769,7 @@ const CREDIT_EXPLAIN_TYPES: readonly CreditExplainType[] = [
     'tax_or_loan',
 ];
 
-/** Explain an unmatched incoming credit (other income, transfer, tax/loan). */
+/** Explain one unmatched bank line. See {@link explainBankCredits}. */
 export async function explainBankCredit(
     companyId: string,
     transactionId: string,
@@ -1786,8 +1797,9 @@ function transactionIdsOfCompany(
 }
 
 /**
- * Give several incoming credits the same explanation. All or nothing: if any
- * row can't be explained, none are.
+ * Give several bank lines the same explanation. Other income is only for money
+ * in; a transfer, or tax or loan, can be money in or out. All or nothing: if
+ * any row can't be explained, none are.
  */
 export async function explainBankCredits(
     companyId: string,
@@ -1822,7 +1834,7 @@ export async function explainBankCredits(
         throw new ReconciliationError('Bank transaction not found');
     }
     const outgoing = rows.filter((r) => r.amountPence <= 0).length;
-    if (outgoing > 0) {
+    if (outgoing > 0 && input.matchType === 'other_income') {
         throw new ReconciliationError(
             single
                 ? 'Only incoming credits can be explained this way'
@@ -1844,6 +1856,13 @@ export async function explainBankCredits(
 
     return db.transaction(async (dbTx) => {
         const own = transactionIdsOfCompany(dbTx, companyId, ids);
+        // Lock the lines, in a fixed order, so nobody can explain one or link an expense to it meanwhile.
+        const lockedIds = await transactionIdsOfCompany(dbTx, companyId, ids)
+            .orderBy(asc(bankTransactions.id))
+            .for('update', { of: bankTransactions });
+        if (lockedIds.length !== ids.length) {
+            throw new ReconciliationError('Bank transaction not found');
+        }
         const ownMatches = inArray(reconciliationMatches.bankTransactionId, own);
         const confirmed = await dbTx
             .select({ id: reconciliationMatches.bankTransactionId })
@@ -1866,17 +1885,14 @@ export async function explainBankCredits(
                 and(ownMatches, eq(reconciliationMatches.confirmed, false)),
             );
 
-        const ownIds = await own;
-        if (ownIds.length !== ids.length) {
-            throw new ReconciliationError('Bank transaction not found');
-        }
         const created = await dbTx
             .insert(reconciliationMatches)
             .values(
-                ownIds.map(({ id: bankTransactionId }) => ({
+                lockedIds.map(({ id: bankTransactionId }) => ({
                     bankTransactionId,
                     matchType: parsed.value.matchType,
                     incomeCategory: parsed.value.incomeCategory,
+                    refundCategory: parsed.value.refundCategory,
                     note: parsed.value.note,
                     confirmed: true,
                 })),

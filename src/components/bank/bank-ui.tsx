@@ -32,6 +32,7 @@ import { CategoryRuleOfferPrompt } from "@/components/bank/category-rule-offer";
 import { getCategoryRuleOfferAction } from "@/actions/category-rules";
 import type { CategoryRuleOffer } from "@/lib/bank/category-rules";
 import { AttachExpenseDialog } from "@/components/bank/expense-link-dialog";
+import { MoneyOutDialog } from "@/components/bank/money-out-dialog";
 import { OwnerExplainDialog } from "@/components/bank/owner-explain-dialog";
 import { useNewExpenseFromBankList } from "@/components/bank/bank-list-position";
 import { CompanyCardsDialog } from "@/components/bank/company-cards-dialog";
@@ -42,6 +43,8 @@ import {
   isSelectableBankCategory,
 } from "@/lib/bank/categories";
 import { incomeCategorySelectOptions } from "@/lib/bank/income-categories";
+import { REFUND_INCOME_CATEGORY } from "@/lib/bank/credit-explain";
+import { categoryOptionGroups } from "@/lib/categories/catalogue";
 import type { MatchScoreBreakdown } from "@/lib/bank/match";
 import { explainMatch } from "@/lib/bookkeeper/explain";
 import { cn } from "@/lib/utils";
@@ -734,8 +737,10 @@ export function ExplainCreditDialog({
   const [error, setError] = useState<string | null>(null);
   const [matchType, setMatchType] = useState<string>("other_income");
   const [incomeCategory, setIncomeCategory] = useState("Interest");
+  const [refundCategory, setRefundCategory] = useState("");
   const [note, setNote] = useState("");
-  const categoryOptions = incomeCategorySelectOptions(incomeCategories);
+  const incomeOptions = incomeCategorySelectOptions(incomeCategories);
+  const isRefund = matchType === "other_income" && incomeCategory === REFUND_INCOME_CATEGORY;
 
   const handleClose = () => {
     if (!pending) onClose();
@@ -776,12 +781,29 @@ export function ExplainCreditDialog({
               onChange={(e) => setIncomeCategory(e.target.value)}
               disabled={pending}
             >
-              {categoryOptions.map((c) => (
+              {incomeOptions.map((c) => (
                 <option key={c.value} value={c.value}>
                   {c.label}
                 </option>
               ))}
             </Select>
+          </div>
+        ) : null}
+        {isRefund ? (
+          <div>
+            <Label htmlFor="explain-refund-of">Refund of</Label>
+            <Select
+              id="explain-refund-of"
+              value={refundCategory}
+              onChange={(e) => setRefundCategory(e.target.value)}
+              disabled={pending}
+            >
+              <option value="">Choose the cost it refunds</option>
+              {categoryOptions(categoryOptionGroups("refund"))}
+            </Select>
+            <p className="mt-1 text-xs text-muted">
+              The refund reduces this cost in your accounts and tax figures, instead of counting as income.
+            </p>
           </div>
         ) : null}
         <div>
@@ -808,11 +830,16 @@ export function ExplainCreditDialog({
           disabled={pending}
           onClick={() => {
             setError(null);
+            if (isRefund && !refundCategory) {
+              setError("Choose which cost this refunds");
+              return;
+            }
             startTransition(async () => {
               const explanation = {
                 matchType,
                 incomeCategory:
                   matchType === "other_income" ? incomeCategory : null,
+                refundCategory: isRefund ? refundCategory || null : null,
                 note: note.trim() || null,
               };
               const result =
@@ -845,6 +872,7 @@ export function ExplainCreditDialog({
 type ReconciliationRow = {
   id: string;
   amountPence: number;
+  spendingCategory?: string | null;
   matchId: string | null;
   matchType: string | null;
   matchLabel: string | null;
@@ -1020,6 +1048,7 @@ export function ReconciliationCell({
   const [explainOpen, setExplainOpen] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
   const [ownerOpen, setOwnerOpen] = useState(false);
+  const [moneyOutOpen, setMoneyOutOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { newExpenseHref, rememberPosition } = useNewExpenseFromBankList();
   const state = reconciliationState(row);
@@ -1087,6 +1116,11 @@ export function ReconciliationCell({
                       onSelect: () => setAttachOpen(true),
                     },
                     { ...createExpenseItem, label: "Create expense instead…" },
+                    {
+                      key: "money-out",
+                      label: "Not an expense: transfer, tax or loan…",
+                      onSelect: () => setMoneyOutOpen(true),
+                    },
                   ]
             }
           />
@@ -1102,6 +1136,7 @@ export function ReconciliationCell({
             { key: "attach", label: "Link existing expense…", onSelect: () => setAttachOpen(true) },
             createExpenseItem,
             { key: "owner", label: "Not an expense: pay or drawings…", onSelect: () => setOwnerOpen(true) },
+            { key: "money-out", label: "Not an expense: transfer, tax or loan…", onSelect: () => setMoneyOutOpen(true) },
           ]}
         />
       );
@@ -1221,6 +1256,13 @@ export function ReconciliationCell({
           open={attachOpen}
           onClose={() => setAttachOpen(false)}
           transactionId={row.id}
+        />
+      ) : null}
+      {moneyOutOpen ? (
+        <MoneyOutDialog
+          transactionIds={[row.id]}
+          defaultType={row.spendingCategory === "Tax payments" ? "tax_or_loan" : "transfer"}
+          onClose={() => setMoneyOutOpen(false)}
         />
       ) : null}
       {ownerOpen ? (

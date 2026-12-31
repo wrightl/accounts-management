@@ -123,6 +123,14 @@ export type PackExpense = {
   billableClientName: string | null;
   mileageMiles: number | null;
   mileageRatePence: number | null;
+  /** Miles past 10,000 in the tax year, and their rate. Null when there are none. */
+  lowerRateMiles: number | null;
+  lowerRatePence: number | null;
+  vehicleType: string | null;
+  /** Use of home at HMRC's flat rate: the month, and hours or weeks. */
+  homeMonth: string | null;
+  homeHours: number | null;
+  homeWeeks: number | null;
   coversFrom: string | null;
   coversTo: string | null;
   note: string | null;
@@ -179,6 +187,8 @@ export type PackMatch = {
   reimbursementId: string | null;
   personUserId: string | null;
   incomeCategory: string | null;
+  /** For a Refund: the expense category it reduces. */
+  refundCategory: string | null;
   note: string | null;
 };
 
@@ -581,6 +591,7 @@ export async function loadYearEndData(
       reimbursementId: reconciliationMatches.reimbursementId,
       personUserId: reconciliationMatches.personUserId,
       incomeCategory: reconciliationMatches.incomeCategory,
+      refundCategory: reconciliationMatches.refundCategory,
       note: reconciliationMatches.note,
       invoiceNumber: invoices.number,
     })
@@ -741,6 +752,12 @@ export async function loadYearEndData(
         billableClientName,
         mileageMiles: e.mileageMiles,
         mileageRatePence: e.mileageRatePence,
+        lowerRateMiles: e.lowerRateMiles,
+        lowerRatePence: e.lowerRatePence,
+        vehicleType: e.vehicleType,
+        homeMonth: e.homeMonth,
+        homeHours: e.homeHours,
+        homeWeeks: e.homeWeeks,
         coversFrom: e.coversFrom,
         coversTo: e.coversTo,
         note: sharedNote(e),

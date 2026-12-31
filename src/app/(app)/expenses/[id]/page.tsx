@@ -1,4 +1,5 @@
 import { mileagePolicyOf } from "@/lib/expenses/mileage";
+import { listMileageClaimed, mileageOwnerId } from "@/lib/expenses/mileage-claimed";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
@@ -62,7 +63,8 @@ export default async function ExpenseDetailPage({
     return <ExpenseReadOnly companyId={companyId} allows={allows} detail={detail} />;
   }
 
-  const [founders, clients, orders, rebill, linkedRun, settings, settlements] = await Promise.all([
+  const mileageOwner = await mileageOwnerId(companyId);
+  const [founders, clients, orders, rebill, linkedRun, settings, settlements, mileageClaimed] = await Promise.all([
     listFounders(companyId),
     listClients(companyId),
     listOrderOptions(companyId),
@@ -70,6 +72,7 @@ export default async function ExpenseDetailPage({
     getReimbursementForExpense(companyId, id),
     getOrCreateCompanySettings(companyId),
     listBankSettlements(companyId, { expenseId: id }),
+    listMileageClaimed(companyId, mileageOwner, { excludeExpenseId: id }),
   ]);
 
   const isPending = detail.expense.status === "pending";
@@ -249,6 +252,9 @@ export default async function ExpenseDetailPage({
           suggestedApproveStatus={paymentSource?.suggestedStatus ?? null}
           canWrite={canWrite}
           mileagePolicy={mileagePolicyOf(settings)}
+          soleTrader={settings.entityType === "sole_trader"}
+          mileageClaimed={mileageClaimed}
+          defaultDriverId={mileageOwner ?? detail.expense.createdByUserId}
           vatRegistered={settings.vatRegistered}
           defaultVatRate={settings.vatRegistered ? settings.defaultVatRate : 0}
         />

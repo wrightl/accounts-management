@@ -5,6 +5,37 @@ import {
 } from "@/lib/bank/credit-explain";
 
 describe("parseCreditExplainInput", () => {
+  it("requires the cost a refund is for", () => {
+    const result = parseCreditExplainInput({ matchType: "other_income", incomeCategory: "Refund" }, "Refund");
+    expect(result).toEqual({ ok: false, error: "Choose which cost this refunds" });
+  });
+
+  it("keeps a refund's cost in the catalogue spelling", () => {
+    const result = parseCreditExplainInput(
+      { matchType: "other_income", incomeCategory: "Refund", refundCategory: "travel" },
+      "Refund",
+    );
+    expect(result.ok && result.value.refundCategory).toBe("Travel");
+  });
+
+  it("refuses a refund of a flat-rate claim or a bank-only category", () => {
+    for (const refundCategory of ["Mileage", "Use of home", "Tax payments", "Lunch"]) {
+      const result = parseCreditExplainInput(
+        { matchType: "other_income", incomeCategory: "Refund", refundCategory },
+        "Refund",
+      );
+      expect(result.ok).toBe(false);
+    }
+  });
+
+  it("ignores a cost given with other income that isn't a refund", () => {
+    const result = parseCreditExplainInput(
+      { matchType: "other_income", incomeCategory: "Grant", refundCategory: "Travel" },
+      "Grant",
+    );
+    expect(result.ok && result.value.refundCategory).toBeNull();
+  });
+
   it("accepts other income with a built-in category", () => {
     const result = parseCreditExplainInput(
       { matchType: "other_income", incomeCategory: "Interest" },
@@ -15,6 +46,7 @@ describe("parseCreditExplainInput", () => {
       value: {
         matchType: "other_income",
         incomeCategory: "Interest",
+        refundCategory: null,
         note: null,
       },
     });
@@ -67,6 +99,7 @@ describe("parseCreditExplainInput", () => {
       value: {
         matchType: "other_income",
         incomeCategory: "Affiliate",
+        refundCategory: null,
         note: null,
       },
     });
@@ -80,6 +113,7 @@ describe("parseCreditExplainInput", () => {
       value: {
         matchType: "transfer",
         incomeCategory: null,
+        refundCategory: null,
         note: "from personal",
       },
     });
@@ -88,6 +122,7 @@ describe("parseCreditExplainInput", () => {
       value: {
         matchType: "tax_or_loan",
         incomeCategory: null,
+        refundCategory: null,
         note: null,
       },
     });
@@ -95,6 +130,12 @@ describe("parseCreditExplainInput", () => {
 });
 
 describe("creditExplainLabel", () => {
+  it("names the cost a sorted refund reduces", () => {
+    expect(
+      creditExplainLabel({ matchType: "other_income", incomeCategory: "Refund", refundCategory: "Travel" }),
+    ).toBe("Refund of Travel");
+  });
+
   it("labels other income with category and optional note", () => {
     expect(
       creditExplainLabel({

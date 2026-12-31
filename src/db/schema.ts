@@ -1009,7 +1009,26 @@ export const expenses = pgTable(
       onDelete: "set null",
     }),
     mileageMiles: integer("mileage_miles"),
+    /** The rate for the claim's miles, other than any in lowerRateMiles. */
     mileageRatePence: integer("mileage_rate_pence"),
+    /** What was driven. Null on a mileage claim means a car or van (claims from before this was asked). */
+    vehicleType: text("vehicle_type"),
+    /** How many of mileageMiles are past 10,000 in the tax year, paid at lowerRatePence. Null for none. */
+    lowerRateMiles: integer("lower_rate_miles"),
+    lowerRatePence: integer("lower_rate_pence"),
+    /**
+     * Use of home at HMRC's flat rate: the first day of the month claimed for.
+     * Null on every other expense, including use of home at actual cost.
+     */
+    homeMonth: date("home_month"),
+    /** Hours worked at home in the month (sole traders). */
+    homeHours: integer("home_hours"),
+    /** Weeks worked at home (limited companies). Null with no hours means the whole month. */
+    homeWeeks: integer("home_weeks"),
+    /** Whose claim it is, so nobody claims a month twice. */
+    homeWorkerId: uuid("home_worker_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
     /**
      * Currency the expense was paid in when not sterling (e.g. USD, EUR),
      * detected on the receipt or chosen on the form. Null means GBP.
@@ -1059,6 +1078,13 @@ export const expenses = pgTable(
     uniqueIndex("uniq_expenses_client_request")
       .on(t.companyId, t.clientRequestId)
       .where(sql`${t.clientRequestId} is not null`),
+    uniqueIndex("uniq_expenses_home_claim")
+      .on(t.companyId, t.homeWorkerId, t.homeMonth)
+      .where(sql`${t.homeMonth} is not null`),
+    // A sole trader's is one a month for the business, even after a change of owner.
+    uniqueIndex("uniq_expenses_home_claim_hours")
+      .on(t.companyId, t.homeMonth)
+      .where(sql`${t.homeHours} is not null`),
     index("idx_expenses_inbound_email_job").on(t.inboundEmailJobId),
     index("idx_expenses_status").on(t.status),
     index("idx_expenses_paid_by").on(t.paidByUserId),
@@ -1078,6 +1104,25 @@ export const expenses = pgTable(
       )`,
     ),
     check("expenses_ref_number_assigned", sql`${t.refNumber} > 0`),
+    // VEHICLE_TYPES in src/lib/expenses/mileage.ts.
+    check(
+      "expenses_vehicle_type_known",
+      sql`${t.vehicleType} is null or ${t.vehicleType} in ('car_or_van', 'motorcycle', 'bicycle')`,
+    ),
+    check(
+      "expenses_lower_rate_miles_within_claim",
+      sql`(${t.lowerRateMiles} is null) = (${t.lowerRatePence} is null) and (${t.lowerRateMiles} is null
+        or (${t.mileageMiles} is not null and ${t.lowerRateMiles} between 1 and ${t.mileageMiles} and ${t.lowerRatePence} > 0))`,
+    ),
+    check(
+      "expenses_home_claim_valid",
+      sql`case when ${t.homeMonth} is null
+        then ${t.homeHours} is null and ${t.homeWeeks} is null and ${t.homeWorkerId} is null
+        else extract(day from ${t.homeMonth}) = 1 and ${t.mileageMiles} is null
+          and (${t.homeHours} is null or ${t.homeWeeks} is null)
+          and (${t.homeHours} is null or ${t.homeHours} >= 25)
+          and (${t.homeWeeks} is null or ${t.homeWeeks} between 1 and 4) end`,
+    ),
     check(
       "expenses_stated_payment_source_via_known",
       sql`${t.statedPaymentSourceVia} is null or ${t.statedPaymentSourceVia} in ('email', 'reply', 'assistant')`,
@@ -1561,6 +1606,12 @@ export const reconciliationMatches = pgTable(
     note: text("note"),
     /** Built-in or custom income category label; only for other_income. */
     incomeCategory: text("income_category"),
+    /**
+     * For a Refund: the expense category it refunds, so it reduces that cost
+     * rather than counting as income. Null for other income, and for older
+     * refunds still to sort.
+     */
+    refundCategory: text("refund_category"),
     confirmed: boolean("confirmed").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },

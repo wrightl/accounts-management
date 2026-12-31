@@ -16,8 +16,15 @@ import { Callout } from "@/components/ui/callout";
 import { PageHeader } from "@/components/ui/page-header";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { SubmitUpdatePanel } from "@/components/income-tax/submit-update-panel";
+import { RefundsToSort } from "@/components/bank/refunds-to-sort";
+import { listRefundsToSort } from "@/lib/bank/refunds-to-sort";
+import { UnexplainedBankLines } from "@/components/income-tax/unexplained-bank-lines";
+import { getUnexplainedBankLines } from "@/lib/bank/unexplained";
 
 export const metadata: Metadata = { title: "Quarterly update" };
+
+/** Payments listed before the rest are left to Transactions. */
+const UNEXPLAINED_SHOWN = 20;
 
 const STATUS_LABEL = { filed: "Sent to HMRC", open: "To send", in_progress: "Quarter not ended" } as const;
 
@@ -31,6 +38,7 @@ function hrefFor(c: Contribution): string | null {
   if (c.kind === "invoice") return `/invoices/${c.id}`;
   if (c.kind === "credit_note") return `/credit-notes/${c.id}`;
   if (c.kind === "expense") return `/expenses/${c.id}`;
+  if (c.kind === "refund" && c.date) return `/transactions?from=${c.date}&to=${c.date}`;
   return null;
 }
 
@@ -103,9 +111,16 @@ export default async function ItsaPeriodPage({ params }: { params: Promise<{ per
       </div>
     );
   }
-  const { summary, basis } = result;
+  const { summary, basis, savingsInterestPence } = result;
   const blockers = quarterlyUpdateBlockers(summary).filter((b) => !b.startsWith("Confirm where"));
-  const [canSubmit, stored] = await Promise.all([hasPermission("tax:submit"), getStoredItsa(companyId)]);
+  const range = { from: period.periodStart, to: period.periodEnd };
+  const [canSubmit, stored, canWrite, refundsToSort, unexplained] = await Promise.all([
+    hasPermission("tax:submit"),
+    getStoredItsa(companyId),
+    hasPermission("accounts:write"),
+    listRefundsToSort(companyId, range),
+    getUnexplainedBankLines(companyId, range, UNEXPLAINED_SHOWN),
+  ]);
   const linkedBusiness = stored?.businesses.find((b) => b.linked) ?? null;
   const linked = linkedBusiness !== null;
   // Only this business's attempts for this period, not another self-employment's.
@@ -165,6 +180,22 @@ export default async function ItsaPeriodPage({ params }: { params: Promise<{ per
         </Callout>
       ) : null}
 
+      <UnexplainedBankLines
+        className="mt-6"
+        lines={unexplained}
+        range={range}
+        returnTo={`/income-tax/${period.slug}`}
+        canWrite={canWrite}
+      />
+
+      <RefundsToSort
+        className="mt-6"
+        rows={refundsToSort}
+        canWrite={canWrite}
+        intro="You can still send this update, but check these first."
+        showAllHref="/transactions?reconciliation=refund_to_sort"
+      />
+
       <section className="mt-8 space-y-2">
         <h2 className="font-display text-lg font-semibold">Income</h2>
         <Table>
@@ -177,6 +208,12 @@ export default async function ItsaPeriodPage({ params }: { params: Promise<{ per
             ))}
           </TBody>
         </Table>
+        {savingsInterestPence > 0 ? (
+          <p className="text-sm text-muted">
+            Bank interest {formatGBP(savingsInterestPence)} isn&apos;t business income. Report it on your tax return as
+            savings income.
+          </p>
+        ) : null}
       </section>
 
       <section className="mt-8 space-y-2">

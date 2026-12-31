@@ -15,6 +15,14 @@ import {
 } from "@/lib/expenses/currency";
 import { FORM_FIELD_ERROR_SUMMARY } from "@/lib/validation/field-errors";
 import { safeFilename } from "@/lib/files";
+import {
+  appendMileageDescription,
+  fullRateMilesLeft,
+  mileagePolicyOf,
+  priceMileageClaim,
+  vehicleTypeOf,
+} from "@/lib/expenses/mileage";
+import { listMileageClaimed, lockMileageClaims, mileageOwnerId } from "@/lib/expenses/mileage-claimed";
 import { parseReceiptFileAsync } from "@/lib/expenses/receipt-file";
 import { receiptSha256 } from "@/lib/expenses/receipt-hash";
 import { normalizeExpensePaymentFields } from "@/lib/expenses/schema";
@@ -158,7 +166,13 @@ export async function approvePendingExpense(
     throw e;
   }
 
-  await db
+  const save = (
+    writer: Pick<typeof db, "update">,
+    mileage?: Pick<
+      typeof expenses.$inferInsert,
+      "amountPence" | "description" | "mileageRatePence" | "lowerRateMiles" | "lowerRatePence"
+    >,
+  ) => writer
     .update(expenses)
     .set({
       ...(input.fields
@@ -171,6 +185,9 @@ export async function approvePendingExpense(
             orderId: input.fields.orderId,
             mileageMiles: null,
             mileageRatePence: null,
+            vehicleType: null,
+            lowerRateMiles: null,
+            lowerRatePence: null,
             detectedCurrency: input.fields.foreignCurrency,
             originalAmountMinor: input.fields.originalAmountMinor,
           }
@@ -181,8 +198,37 @@ export async function approvePendingExpense(
       ...(vat.vatPenceSource === "receipt" ? { receiptVatPence: vat.vatPence } : {}),
       status: normalized.status,
       paidByUserId: normalized.paidByUserId,
+      ...mileage,
     })
     .where(and(eq(expenses.id, id), eq(expenses.companyId, companyId)));
+
+  const miles = existing.mileageMiles;
+  if (!input.fields && miles != null) {
+    // A pending claim doesn't count towards anyone's 10,000 miles until now,
+    // and approving can change whose it is, so it is priced again here.
+    const ownerId = await mileageOwnerId(companyId);
+    const driverId = normalized.paidByUserId ?? ownerId ?? existing.createdByUserId;
+    await db.transaction(async (tx) => {
+      await lockMileageClaims(tx, companyId);
+      const claimed = await listMileageClaimed(companyId, ownerId, { excludeExpenseId: id, db: tx });
+      const price = priceMileageClaim(mileagePolicyOf(company), {
+        date: spentAt,
+        miles,
+        postedRatePence: existing.mileageRatePence,
+        vehicle: vehicleTypeOf(existing.vehicleType),
+        fullRateMilesLeft: fullRateMilesLeft(claimed, driverId, spentAt),
+      });
+      await save(tx, {
+        amountPence: price.amountPence,
+        description: appendMileageDescription(existing.description, miles, price),
+        mileageRatePence: price.ratePence,
+        lowerRateMiles: price.lowerRateMiles,
+        lowerRatePence: price.lowerRatePence,
+      });
+    });
+  } else {
+    await save(db);
+  }
 
   await writeAudit({
     companyId,

@@ -104,6 +104,8 @@ function expenseRawFromJson(body: Record<string, unknown>): Record<string, unkno
     vatSource: optionalString(body.vatSource) || undefined,
     useMileage: body.useMileage === true ? "true" : "",
     mileageMiles: typeof body.mileageMiles === "number" ? String(body.mileageMiles) : "",
+    // Left out by app versions that don't ask, which means a car or van.
+    vehicleType: optionalString(body.vehicleType),
     mileageRatePence:
       typeof body.mileageRatePence === "number" ? String(body.mileageRatePence) : "",
   };

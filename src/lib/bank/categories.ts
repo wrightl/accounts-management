@@ -91,3 +91,13 @@ export function bankCategoryOptionGroups(customCategories: readonly string[]): C
     customCategories.filter((c) => builtinBankCategory(c) === undefined),
   );
 }
+
+/**
+ * The expense category to start from when a bank payment is recorded as an
+ * expense: its label, or null for a custom label or one that is never an
+ * expense, such as Tax payments.
+ */
+export function expenseCategoryForBankLabel(label: string | null | undefined): string | null {
+  const found = findCategory(builtinBankCategory(label ?? "") ?? label);
+  return found?.forExpenses ? found.name : null;
+}

@@ -1,9 +1,13 @@
 import { EXPENSE_CATEGORIES, MILEAGE_CATEGORY, isExpenseCategory, type ExpenseStatus } from "@/lib/expenses/categories";
 import {
   appendMileageDescription,
-  mileageAmountPence,
-  mileageRateToStore,
+  fullRateMilesLeft,
+  mileageTaxYear,
+  priceMileageClaim,
+  vehicleError,
+  type MileageClaimed,
   type MileagePolicy,
+  type VehicleType,
 } from "@/lib/expenses/mileage";
 
 /** HMRC's rates, for callers that don't pass the company's policy. */
@@ -28,6 +32,8 @@ export interface ParsedExpenseImportRow {
   status: ExpenseStatus;
   mileageMiles: number | null;
   mileageRatePence: number | null;
+  /** Set on mileage rows. */
+  vehicleType?: VehicleType | null;
   errors: string[];
 }
 
@@ -81,6 +87,8 @@ const HEADER_ALIASES: Record<string, string> = {
   mileage: "miles",
   mileage_rate_pence: "mileage_rate_pence",
   rate_pence: "mileage_rate_pence",
+  vehicle: "vehicle",
+  vehicle_type: "vehicle",
 };
 
 function mapHeader(raw: string): string | null {
@@ -125,10 +133,26 @@ function parseStatus(value: string): ExpenseStatus | null {
   return null;
 }
 
+const VEHICLE_WORDS: Record<string, VehicleType> = {
+  "": "car_or_van",
+  car: "car_or_van",
+  van: "car_or_van",
+  "car or van": "car_or_van",
+  motorcycle: "motorcycle",
+  motorbike: "motorcycle",
+  bicycle: "bicycle",
+  bike: "bicycle",
+};
+
 export function parseExpenseImportCsv(
   csvText: string,
   founders: ExpenseImportFounder[],
   mileagePolicy: MileagePolicy = HMRC_RATES_ONLY,
+  /** Miles already claimed, and whose a row with no payer counts towards. */
+  mileage: { claimed: readonly MileageClaimed[]; defaultDriverId: string | null } = {
+    claimed: [],
+    defaultDriverId: null,
+  },
 ): ParsedExpenseImportRow[] {
   const lines = csvText
     .replace(/^\uFEFF/, "")
@@ -145,6 +169,8 @@ export function parseExpenseImportCsv(
   }
 
   const rows: ParsedExpenseImportRow[] = [];
+  // Each row uses up full rate miles for the rows after it.
+  const claimed = [...mileage.claimed];
   for (let lineIdx = 1; lineIdx < lines.length; lineIdx++) {
     const cols = parseCsvLine(lines[lineIdx]);
     const get = (key: string) => {
@@ -186,17 +212,6 @@ export function parseExpenseImportCsv(
     const milesRaw = get("miles");
     const miles = milesRaw ? Number(milesRaw) : null;
     const rateRaw = get("mileage_rate_pence");
-    // A sole trader's rate is always HMRC's for the journey date; a company's
-    // can come from the file, or else its own rate or HMRC's for that date.
-    const mileageRatePence =
-      miles != null && Number.isFinite(miles) && miles > 0
-        ? mileageRateToStore(mileagePolicy, {
-            date: spentAt,
-            miles,
-            postedRatePence: rateRaw ? Number(rateRaw) : null,
-          })
-        : 0;
-
     if (category === MILEAGE_CATEGORY && !(miles != null && Number.isFinite(miles) && miles > 0)) {
       errors.push("Mileage is for mileage claims: add the miles, or use another category");
     }
@@ -204,17 +219,42 @@ export function parseExpenseImportCsv(
     let amountPence = 0;
     let mileageMiles: number | null = null;
     let mileageRate: number | null = null;
+    let vehicleType: VehicleType | null = null;
     let finalDescription = description;
 
     if (miles != null && Number.isFinite(miles) && miles > 0) {
-      if (!Number.isFinite(mileageRatePence) || mileageRatePence <= 0) {
+      const vehicleRaw = get("vehicle");
+      const vehicle = VEHICLE_WORDS[vehicleRaw.toLowerCase()];
+      const vehicleProblem = vehicle ? vehicleError(mileagePolicy, vehicle) : `Unknown vehicle: ${vehicleRaw}`;
+      const postedRatePence = rateRaw ? Number(rateRaw) : null;
+      if (vehicleProblem || !vehicle) {
+        errors.push(vehicleProblem ?? "Unknown vehicle");
+      } else if (postedRatePence != null && !(Number.isFinite(postedRatePence) && postedRatePence > 0)) {
         errors.push("Invalid mileage rate");
       } else {
         try {
-          amountPence = mileageAmountPence(miles, mileageRatePence);
+          const driverId = (status === "company_paid" ? null : paidByUserId) ?? mileage.defaultDriverId;
+          // A sole trader's rate is always HMRC's for the journey date; a company's
+          // can come from the file, or else its own rate or HMRC's for that date.
+          const price = priceMileageClaim(mileagePolicy, {
+            date: spentAt,
+            miles,
+            postedRatePence,
+            vehicle,
+            fullRateMilesLeft: fullRateMilesLeft(claimed, driverId, spentAt),
+          });
+          amountPence = price.amountPence;
           mileageMiles = Math.round(miles);
-          mileageRate = Math.round(mileageRatePence);
-          finalDescription = appendMileageDescription(description, mileageMiles, mileageRate);
+          mileageRate = Math.round(price.ratePence);
+          vehicleType = vehicle;
+          finalDescription = appendMileageDescription(description, mileageMiles, price);
+          if (vehicle === "car_or_van") {
+            claimed.push({
+              driverId,
+              taxYear: mileageTaxYear(spentAt),
+              miles: mileageMiles - (price.lowerRateMiles ?? 0),
+            });
+          }
         } catch (e) {
           errors.push(e instanceof Error ? e.message : "Invalid mileage");
         }
@@ -249,6 +289,7 @@ export function parseExpenseImportCsv(
       status: effectiveStatus,
       mileageMiles,
       mileageRatePence: mileageRate,
+      vehicleType,
       errors,
     });
   }

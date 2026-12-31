@@ -2,6 +2,7 @@ import { mileagePolicyOf } from "@/lib/expenses/mileage";
 import { cookies } from "next/headers";
 import { guardTenantPage, hasPermission } from "@/lib/auth";
 import { listClients } from "@/lib/clients/queries";
+import { listMileageClaimed, mileageOwnerId } from "@/lib/expenses/mileage-claimed";
 import { listFounders } from "@/lib/expenses/queries";
 import { ExpenseForm } from "@/components/expenses/expense-form";
 import { PageHeader } from "@/components/ui/page-header";
@@ -11,6 +12,7 @@ import { getReceiptOcrSettings } from "@/lib/platform-settings";
 import { listOrderOptions } from "@/lib/profitability/queries";
 import { getBankTransactionById } from "@/lib/bank/queries";
 import { bankDebitLinkError } from "@/lib/bank/expense-link";
+import { expenseCategoryForBankLabel } from "@/lib/bank/categories";
 import { bankReturnHref } from "@/lib/bank/list-position";
 import { formatGBP } from "@/lib/money";
 import { Callout } from "@/components/ui/callout";
@@ -21,15 +23,17 @@ export default async function NewExpensePage({
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
   const { status, clientId, orderId, bankTransactionId, returnTo } = await searchParams;
-  const { companyId } = await guardTenantPage("accounts:write");
+  const { companyId, localUserId } = await guardTenantPage("accounts:write");
+  const mileageOwner = await mileageOwnerId(companyId);
   const canWrite = await hasPermission("accounts:write");
 
-  const [founders, clients, orders, settings, ocr] = await Promise.all([
+  const [founders, clients, orders, settings, ocr, mileageClaimed] = await Promise.all([
     listFounders(companyId),
     listClients(companyId),
     listOrderOptions(companyId),
     getOrCreateCompanySettings(companyId),
     getReceiptOcrSettings(),
+    listMileageClaimed(companyId, mileageOwner),
   ]);
 
   const [bankTx, bankLinkError] = bankTransactionId
@@ -46,6 +50,7 @@ export default async function NewExpensePage({
           description: payee ?? "",
           bookedAt: bankTx.bookedAt,
           amountPence: Math.abs(bankTx.amountPence),
+          category: expenseCategoryForBankLabel(bankTx.spendingCategory),
           summary: [bankTx.bookedAt, formatGBP(Math.abs(bankTx.amountPence)), payee]
             .filter(Boolean)
             .join(" · "),
@@ -59,7 +64,7 @@ export default async function NewExpensePage({
     <div>
       <PageHeader
         backHref={returnHref ?? listHref}
-        backLabel={returnHref ? "Transactions" : "Expenses"}
+        backLabel={!returnHref ? "Expenses" : returnHref.startsWith("/income-tax/") ? "Quarterly update" : "Transactions"}
         backScroll={!returnHref}
         title="Create expense"
         className="mb-6"
@@ -84,6 +89,9 @@ export default async function NewExpensePage({
         canWrite={canWrite}
         defaultStatus={status === "reimbursable" ? "reimbursable" : ""}
         mileagePolicy={mileagePolicyOf(settings)}
+        soleTrader={settings.entityType === "sole_trader"}
+        mileageClaimed={mileageClaimed}
+        defaultDriverId={mileageOwner ?? localUserId}
         receiptOcrProvider={ocr.provider ?? "local"}
         receiptOcrModel={ocr.model}
         vatRegistered={settings.vatRegistered}

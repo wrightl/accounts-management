@@ -143,14 +143,19 @@ describe("explainBankCredit", () => {
       confirmed: false,
     });
 
+    await expect(
+      explainBankCredit(companyId, tx.id, { matchType: "other_income", incomeCategory: "Refund" }),
+    ).rejects.toThrow("Choose which cost this refunds");
     await explainBankCredit(companyId, tx.id, {
       matchType: "other_income",
       incomeCategory: "Refund",
+      refundCategory: "Travel",
     });
 
     const matches = await db.select().from(reconciliationMatches);
     expect(matches).toHaveLength(1);
     expect(matches[0]?.matchType).toBe("other_income");
+    expect(matches[0]?.refundCategory).toBe("Travel");
     expect(matches[0]?.confirmed).toBe(true);
   });
 });
@@ -241,7 +246,10 @@ describe("explainBankCredits", () => {
       explainBankCredits(companyId, [open.id, done.id], { matchType: "transfer" }),
     ).rejects.toThrow("1 of the selected transactions are already reconciled");
     await expect(
-      explainBankCredits(companyId, [open.id, outgoing.id], { matchType: "transfer" }),
+      explainBankCredits(companyId, [open.id, outgoing.id], {
+        matchType: "other_income",
+        incomeCategory: "Interest",
+      }),
     ).rejects.toThrow("not incoming credits");
 
     const matches = await db
