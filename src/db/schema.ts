@@ -1081,6 +1081,10 @@ export const expenses = pgTable(
     uniqueIndex("uniq_expenses_home_claim")
       .on(t.companyId, t.homeWorkerId, t.homeMonth)
       .where(sql`${t.homeMonth} is not null`),
+    // A sole trader's is one a month for the business, even after a change of owner.
+    uniqueIndex("uniq_expenses_home_claim_hours")
+      .on(t.companyId, t.homeMonth)
+      .where(sql`${t.homeHours} is not null`),
     index("idx_expenses_inbound_email_job").on(t.inboundEmailJobId),
     index("idx_expenses_status").on(t.status),
     index("idx_expenses_paid_by").on(t.paidByUserId),

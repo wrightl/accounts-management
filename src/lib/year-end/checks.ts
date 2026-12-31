@@ -326,13 +326,19 @@ export function runChecks(
         : [],
     );
     // The flat rate replaces the actual costs of working from home, apart from phone and internet.
-    const hasHomeFlatRate = relevantExpenses.some((e) => e.homeMonth);
+    const flatRateMonths = new Set(relevantExpenses.flatMap((e) => e.homeMonth?.slice(0, 7) ?? []));
+    /** Whether a cost, over the period it covers or else its spend date, falls in a month claimed at the flat rate. */
+    const inFlatRateMonth = (e: (typeof relevantExpenses)[number]) => {
+      const from = (e.coversFrom ?? e.spentAt)?.slice(0, 7);
+      const to = (e.coversTo ?? e.coversFrom ?? e.spentAt)?.slice(0, 7);
+      return from != null && to != null && [...flatRateMonths].some((m) => m >= from && m <= to);
+    };
     add(
       "home-flat-rate-and-actual-costs",
       "Use of home claimed at actual cost as well as the flat rate (HMRC doesn't allow both for the same month)",
-      hasHomeFlatRate
-        ? relevantExpenses.filter((e) => e.category === HOME_CATEGORY && !e.homeMonth).map((e) => expenseItem(e))
-        : [],
+      relevantExpenses
+        .filter((e) => e.category === HOME_CATEGORY && !e.homeMonth && inFlatRateMonth(e))
+        .map((e) => expenseItem(e)),
     );
   }
   add(

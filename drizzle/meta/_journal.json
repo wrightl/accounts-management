@@ -1002,6 +1002,13 @@
       "when": 1798731059299,
       "tag": "0142_use_of_home_flat_rate",
       "breakpoints": true
+    },
+    {
+      "idx": 143,
+      "version": "7",
+      "when": 1798731850352,
+      "tag": "0143_home_claim_one_a_month",
+      "breakpoints": true
     }
   ]
 }

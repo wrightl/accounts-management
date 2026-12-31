@@ -16,8 +16,9 @@ type HomeColumns = {
 /**
  * The columns to save for a flat rate use of home claim, with whose it is.
  * uniq_expenses_home_claim allows one per person and month. A sole trader's is
- * always the owner's, because HMRC counts the hours worked at a home once
- * however many people work there.
+ * the owner's, and uniq_expenses_home_claim_hours allows one a month for the
+ * business, because HMRC counts the hours worked at a home once however many
+ * people work there.
  */
 export async function homeColumns(
   company: { companyId: string; entityType: HomeEntity },
@@ -49,13 +50,13 @@ export async function homeColumns(
   };
 }
 
-/** The refusal when a save breaks uniq_expenses_home_claim, or null for any other error. */
+/** The refusal when a save breaks either index, or null for any other error. */
 export function homeClaimTaken(
   err: unknown,
 ): { ok: false; error: string; fieldErrors: Record<string, string> } | null {
   for (let e = err; e instanceof Error; e = e.cause) {
     const constraint = (e as { constraint?: string }).constraint;
-    if (constraint === "uniq_expenses_home_claim" || e.message.includes("uniq_expenses_home_claim")) {
+    if (constraint?.startsWith("uniq_expenses_home_claim") || e.message.includes("uniq_expenses_home_claim")) {
       const error = "The flat rate has already been claimed for this month. Change that expense instead.";
       return { ok: false, error, fieldErrors: { homeMonth: error } };
     }

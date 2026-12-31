@@ -117,6 +117,15 @@ describe("a sole trader's use of home", () => {
     expect((await createExpense(hours("60", { homeMonth: "2026-05" }))).ok).toBe(true);
   });
 
+  it("is still one a month after the business changes owner, or the owner's account is deleted", async () => {
+    await createExpense(hours("60"));
+    await db.update(companies).set({ ownerUserId: sam }).where(eq(companies.id, companyId));
+    expect(await createExpense(hours("60"))).toMatchObject(ALREADY);
+    await db.update(expenses).set({ homeWorkerId: null }).where(eq(expenses.companyId, companyId));
+    expect(await createExpense(hours("60"))).toMatchObject(ALREADY);
+    expect(await rows()).toHaveLength(1);
+  });
+
   it("can be changed, but not onto a month already claimed", async () => {
     await createExpense(hours("60"));
     await createExpense(hours("30", { homeMonth: "2026-05" }));

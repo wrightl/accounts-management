@@ -538,7 +538,18 @@ describe("use of home at the flat rate", () => {
       status: "company_paid" as const,
       category: "Use of home" as const,
     };
-    await db.insert(expenses).values({ ...spend, description: "Share of rent", amountPence: 4_000 });
+    await db.insert(expenses).values([
+      { ...spend, description: "Share of rent", amountPence: 4_000 },
+      { ...spend, description: "Rent in another month", amountPence: 4_000, spentAt: "2025-09-30" },
+      {
+        ...spend,
+        description: "Energy for the summer",
+        amountPence: 3_000,
+        spentAt: "2025-09-30",
+        coversFrom: "2025-06-01",
+        coversTo: "2025-08-31",
+      },
+    ]);
     expect((await checksFor(seeded.companyId, TAX_YEAR)).texts(key)).toEqual([]);
 
     await db.insert(expenses).values({
@@ -549,7 +560,9 @@ describe("use of home at the flat rate", () => {
       homeHours: 60,
     });
     const { texts } = await checksFor(seeded.companyId, TAX_YEAR);
-    expect(texts(key)).toEqual([expect.stringContaining("Share of rent · £40.00")]);
+    expect(texts(key)).toHaveLength(2);
+    expect(texts(key).join()).toContain("Share of rent · £40.00");
+    expect(texts(key).join()).toContain("Energy for the summer · £30.00");
     expect(texts("expenses-no-receipt").join()).toContain("Share of rent");
     expect(texts("expenses-no-receipt").join()).not.toContain("Working from home");
   });
