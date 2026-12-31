@@ -102,26 +102,36 @@ export async function changeCompanyMemberRole(params: {
 }
 
 /**
- * Whether someone's row must outlive their account. Reimbursements need their
- * payee, and a use of home claim needs its worker: invited again as a new row,
- * they could claim the same month twice.
+ * Delete someone's row once they belong to no company, unless something still
+ * needs it. Reimbursements need their payee, and a use of home claim needs its
+ * worker: invited again as a new row, they could claim the same month twice.
+ * A kept row loses its Clerk id, so a new invitation or sign-in can claim it.
+ *
+ * The lock comes first, in a statement of its own. A claim being saved holds a
+ * share lock on its worker's row, so this waits for it and then sees it, and a
+ * later one waits for this.
  */
-async function hasClaimsToKeep(companyId: string, userId: string): Promise<boolean> {
-  const db = getDb();
-  const [paid] = await db
-    .select({ id: reimbursements.id })
-    .from(reimbursements)
-    .where(eq(reimbursements.payeeUserId, userId))
-    .limit(1);
-  if (paid) return true;
-  const [home] = await db
-    .select({ id: expenses.id })
-    .from(expenses)
-    .where(
-      and(eq(expenses.companyId, companyId), eq(expenses.homeWorkerId, userId), isNotNull(expenses.homeMonth)),
-    )
-    .limit(1);
-  return home != null;
+async function deleteUserUnlessNeeded(userId: string): Promise<void> {
+  await getDb().transaction(async (tx) => {
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
+    // Neither is limited to one company: the row is shared by every company
+    // they have belonged to, and deleting it would change all their records.
+    const [paid] = await tx
+      .select({ id: reimbursements.id })
+      .from(reimbursements)
+      .where(eq(reimbursements.payeeUserId, userId))
+      .limit(1);
+    const [home] = await tx
+      .select({ id: expenses.id })
+      .from(expenses)
+      .where(and(eq(expenses.homeWorkerId, userId), isNotNull(expenses.homeMonth)))
+      .limit(1);
+    if (paid || home) {
+      await tx.update(users).set({ clerkUserId: null }).where(eq(users.id, userId));
+    } else {
+      await tx.delete(users).where(eq(users.id, userId));
+    }
+  });
 }
 
 /** Withdraw an invite for someone who has not signed in yet. */
@@ -147,9 +157,7 @@ export async function revokeCompanyInvite(params: {
   if (remaining === 0) {
     const clerkResult = await revokeClerkInvitations(target.email);
     if (!clerkResult.ok) return clerkResult;
-    if (!(await hasClaimsToKeep(companyId, userId))) {
-      await db.delete(users).where(eq(users.id, userId));
-    }
+    await deleteUserUnlessNeeded(userId);
   }
 
   return { ok: true, id: userId };
@@ -203,16 +211,8 @@ export async function removeCompanyMember(params: {
     return { ok: true, id: userId };
   }
 
-  const keepRow = await hasClaimsToKeep(companyId, userId);
-
   await removeMembership(userId, companyId);
-
-  if (keepRow) {
-    // Keep the row for its history; null clerk so re-invite/sign-in can claim.
-    await db.update(users).set({ clerkUserId: null }).where(eq(users.id, userId));
-  } else {
-    await db.delete(users).where(eq(users.id, userId));
-  }
+  await deleteUserUnlessNeeded(userId);
 
   return { ok: true, id: userId };
 }
