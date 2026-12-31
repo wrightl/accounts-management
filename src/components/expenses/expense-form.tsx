@@ -151,13 +151,15 @@ export function ExpenseForm({
     description: string;
     bookedAt: string;
     amountPence: number;
+    /** The payment's bank label, where it is also an expense category. */
+    category?: string | null;
     summary: string;
   } | null;
   /** Settled by a confirmed bank match: amount, date and status are fixed. */
   linkedToBank?: boolean;
   /** The remembered (filtered) expenses list to return to after delete or reject. */
   listHref?: string;
-  /** New expense started from the transactions list: where to go back to on save. */
+  /** New expense started from a bank payment on another page: where to go back to on save. */
   returnHref?: string | null;
   /** Receipts on the expense; approving one with none asks for confirmation. */
   receiptCount?: number;
@@ -196,7 +198,7 @@ export function ExpenseForm({
   const orderChoices = projectClientId
     ? orders.filter((o) => o.clientId === projectClientId)
     : orders;
-  const [category, setCategory] = useState(expense?.category ?? "");
+  const [category, setCategory] = useState(expense?.category ?? fromBankTransaction?.category ?? "");
   const [useMileage, setUseMileage] = useState(Boolean(expense?.mileageMiles));
   const [mileageMiles, setMileageMiles] = useState(
     expense?.mileageMiles != null ? String(expense.mileageMiles) : "",

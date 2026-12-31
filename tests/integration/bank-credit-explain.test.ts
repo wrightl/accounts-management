@@ -246,7 +246,10 @@ describe("explainBankCredits", () => {
       explainBankCredits(companyId, [open.id, done.id], { matchType: "transfer" }),
     ).rejects.toThrow("1 of the selected transactions are already reconciled");
     await expect(
-      explainBankCredits(companyId, [open.id, outgoing.id], { matchType: "transfer" }),
+      explainBankCredits(companyId, [open.id, outgoing.id], {
+        matchType: "other_income",
+        incomeCategory: "Interest",
+      }),
     ).rejects.toThrow("not incoming credits");
 
     const matches = await db

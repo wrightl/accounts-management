@@ -558,6 +558,12 @@ export function HelpGuide({
                 transfer, or tax or loan. Administrators can add extra income
                 categories in <HelpLink href="/settings/business">Business settings</HelpLink>.
               </>,
+              <>
+                For money out that isn&rsquo;t a cost, choose{" "}
+                <strong>Not an expense</strong>: a transfer between your own
+                accounts, a tax payment or a loan repayment. You can tick
+                several payments and mark them together.
+              </>,
             ]}
           />
           <p className="mt-4 text-sm text-foreground/90">

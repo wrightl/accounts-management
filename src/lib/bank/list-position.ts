@@ -9,10 +9,11 @@ export interface BankListPosition {
   cardsPage: number;
 }
 
-/** Only ever return to the transactions list, whatever the query string says. */
+/** Only ever return to the transactions list or a quarterly update, whatever the query string says. */
 export function bankReturnHref(raw: string | null | undefined): string | null {
   if (!raw) return null;
-  return raw === "/transactions" || raw.startsWith("/transactions?") ? raw : null;
+  if (raw === "/transactions" || raw.startsWith("/transactions?")) return raw;
+  return /^\/income-tax\/\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : null;
 }
 
 export function bankListUrl(pathname: string, search: string): string {

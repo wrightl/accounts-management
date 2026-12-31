@@ -11,6 +11,7 @@ import { getReceiptOcrSettings } from "@/lib/platform-settings";
 import { listOrderOptions } from "@/lib/profitability/queries";
 import { getBankTransactionById } from "@/lib/bank/queries";
 import { bankDebitLinkError } from "@/lib/bank/expense-link";
+import { expenseCategoryForBankLabel } from "@/lib/bank/categories";
 import { bankReturnHref } from "@/lib/bank/list-position";
 import { formatGBP } from "@/lib/money";
 import { Callout } from "@/components/ui/callout";
@@ -46,6 +47,7 @@ export default async function NewExpensePage({
           description: payee ?? "",
           bookedAt: bankTx.bookedAt,
           amountPence: Math.abs(bankTx.amountPence),
+          category: expenseCategoryForBankLabel(bankTx.spendingCategory),
           summary: [bankTx.bookedAt, formatGBP(Math.abs(bankTx.amountPence)), payee]
             .filter(Boolean)
             .join(" · "),
@@ -59,7 +61,7 @@ export default async function NewExpensePage({
     <div>
       <PageHeader
         backHref={returnHref ?? listHref}
-        backLabel={returnHref ? "Transactions" : "Expenses"}
+        backLabel={!returnHref ? "Expenses" : returnHref.startsWith("/income-tax/") ? "Quarterly update" : "Transactions"}
         backScroll={!returnHref}
         title="Create expense"
         className="mb-6"

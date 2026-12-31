@@ -12,14 +12,17 @@ import {
 } from "react";
 import { addBankLabelsAction } from "@/actions/labels";
 import { ExplainCreditDialog } from "@/components/bank/bank-ui";
+import { MoneyOutDialog } from "@/components/bank/money-out-dialog";
 import { LabelPickerDialog } from "@/components/labels/row-labels";
 import { Button } from "@/components/ui/button";
 import type { RowLabel } from "@/lib/labels/queries";
 
 export type SelectableBankRow = {
   id: string;
-  /** Incoming and not yet reconciled, so it can be explained. */
+  /** Not yet reconciled, so it can be explained. */
   needsExplanation: boolean;
+  /** Money in, rather than out. */
+  incoming: boolean;
 };
 
 type Selection = {
@@ -120,9 +123,11 @@ export function BankBulkActions({
 
   if (!selection || selection.selected.size < 2) return null;
   const ids = [...selection.selected];
-  const canExplain = selection.rows
-    .filter((r) => selection.selected.has(r.id))
-    .every((r) => r.needsExplanation);
+  const picked = selection.rows.filter((r) => selection.selected.has(r.id));
+  const canExplain = picked.every((r) => r.needsExplanation);
+  // Money in and money out have different explanations, so a mixed selection has neither.
+  const allIn = canExplain && picked.every((r) => r.incoming);
+  const allOut = canExplain && picked.every((r) => !r.incoming);
 
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
@@ -131,10 +136,10 @@ export function BankBulkActions({
         <Tags className="h-4 w-4" />
         Add labels
       </Button>
-      {canExplain ? (
+      {allIn || allOut ? (
         <Button type="button" variant="secondary" onClick={() => setDialog("explain")}>
           <MessageSquareText className="h-4 w-4" />
-          Explain
+          {allOut ? "Not expenses" : "Explain"}
         </Button>
       ) : null}
       <Button type="button" variant="ghost" onClick={selection.clear}>
@@ -157,7 +162,10 @@ export function BankBulkActions({
           onClose={() => setDialog(null)}
         />
       ) : null}
-      {dialog === "explain" ? (
+      {dialog === "explain" && allOut ? (
+        <MoneyOutDialog onClose={() => setDialog(null)} onSaved={selection.clear} transactionIds={ids} />
+      ) : null}
+      {dialog === "explain" && allIn ? (
         <ExplainCreditDialog
           open
           onClose={() => setDialog(null)}

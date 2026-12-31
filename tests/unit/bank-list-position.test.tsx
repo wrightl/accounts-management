@@ -99,6 +99,9 @@ describe("bankReturnHref", () => {
     expect(bankReturnHref("//evil.example/transactions")).toBeNull();
     expect(bankReturnHref("/transactions.evil")).toBeNull();
     expect(bankReturnHref("/expenses")).toBeNull();
+    expect(bankReturnHref("/income-tax/2026-07-05")).toBe("/income-tax/2026-07-05");
+    expect(bankReturnHref("/income-tax/../settings")).toBeNull();
+    expect(bankReturnHref("//evil.example/income-tax/2026-07-05")).toBeNull();
     expect(bankReturnHref(undefined)).toBeNull();
   });
 });
