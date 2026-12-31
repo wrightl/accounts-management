@@ -1,15 +1,15 @@
 # Correcting past claims and director's loans in the app
 
-Planned 31st December 2026. For limited companies. Sole traders are out of scope.
+Planned 31st December 2026, and brought up to date the same day with the shared categories, refunds, mileage and use of home changes on main (up to PR #183). For limited companies. Sole traders are out of scope.
 
 ## Why
 
 A company reimbursed directors for costs its accountant later said weren't allowable. The money really left the bank, so the directors owe it back. Today Alfa can't record this:
 
 1. A reimbursed expense can't be changed or deleted, and a paid reimbursement can't be reopened.
-2. A repayment from a director needs two unconnected records: a loan entry, and a "Tax or loan" explanation on the bank payment.
+2. Money between a director and the company needs two unconnected records, in or out: a loan entry, and a "Tax or loan" explanation on the bank payment.
 3. Claims from before the opening balances still show as owed, although the opening loan balances already include them. They also lower "safe to pay". The only way to close them is a pretend reimbursement.
-4. An outgoing corporation tax payment can't be explained, so it stays unreconciled. Setting opening balances also stops Alfa setting aside the tax still owed for that year.
+4. A corporation tax payment can now be explained as "Tax or loan" (PR #180), so it no longer stays unreconciled. But Alfa doesn't know which tax or which year it paid, so it can't stop setting that tax aside. Setting opening balances also stops Alfa setting aside the tax still owed for that year.
 
 ## Decisions
 
@@ -43,7 +43,7 @@ A status is safer than a flag beside the old status. Loan balances, amounts owed
 
 Loan balances need no new calculation. The balance is expenses paid personally less reimbursements, so when the expense drops out and the reimbursement stays, the director owes the difference.
 
-Costs are different. Thirteen queries include everything that isn't `pending`, so each would still count a disallowed claim:
+Costs are different. Fourteen queries include everything that isn't `pending`, so each would still count a disallowed claim:
 
 | Area | File |
 |---|---|
@@ -53,11 +53,26 @@ Costs are different. Thirteen queries include everything that isn't `pending`, s
 | Forecast | `src/lib/forecast/queries.ts` |
 | VAT return | `src/lib/vat-return/queries.ts` |
 | Earliest record date | `src/lib/ledger/queries.ts` |
+| Miles already claimed at the full rate | `src/lib/expenses/mileage-claimed.ts` |
 | Accountant pack scope | `src/lib/accountant/record-scope.ts` |
 
-The first six use one shared condition, `expenseCountsAsCost` (not pending, not disallowed). A test fails if a query compares the status with `pending` directly again.
+All but the last use one shared condition, `expenseCountsAsCost` (not pending, not disallowed). A test fails if a query compares the status with `pending` directly again.
 
-The accountant pack is the exception. It must still load disallowed claims, for two reasons: `src/lib/year-end/checks.ts` looks up every expense on a run and would fail on a missing one, and the accountant should see what was removed. They go in their own "Claims not allowed" section and are left out of every total. The assistant's expense tools share this scope, so they need the cost condition as well.
+The accountant pack is the exception. It must still load disallowed claims, for two reasons: `src/lib/year-end/checks.ts` looks up every expense on a run and would fail on a missing one, and the accountant should see what was removed. They go in their own "Claims not allowed" section and are left out of every total and every year-end check on expenses, such as missing receipts.
+
+The assistant's tools (`src/lib/assistant/tools/records.ts`) share the pack scope:
+
+- `search_expenses` leaves disallowed claims out unless asked for by status, as it does pending ones, so its total stays a total of real costs.
+- `get_expense` gives the reason and date.
+- `get_reimbursement` says how much of the run wasn't allowed. Today it can only say that an amount isn't explained.
+- No tool can disallow, restore or delete a claim.
+
+### Mileage and use of home
+
+These are new on main, and both limit what can be claimed later:
+
+- **Mileage.** A disallowed claim no longer uses up the 10,000 miles at the full rate. Disallow and restore take the same lock as saving a claim (`lockMileageClaims`). Other claims keep the amounts they were given. Restoring is refused if the full rate miles have since been used by another claim, because the amount already paid can't be priced again.
+- **Use of home.** One flat rate claim is allowed per person per month, enforced by `uniq_expenses_home_claim`. A disallowed claim would block the correct one for that month, so the index gains `and disallowed_at is null`. Restoring is refused with the existing "already been claimed for this month" message if another claim has taken the month.
 
 ### Rules
 
@@ -86,9 +101,10 @@ The accountant pack is the exception. It must still load disallowed claims, for 
 
 ## 4. Link bank payments to a director's loan
 
-- On Transactions, money in gets **Director paid money in**, and money out gets **Paid to a director**. Pick the director and add an optional note.
+- On Transactions, the Explain dialog for money in gets **Director paid money in**, and the "Not an expense" dialog for money out (`money-out-dialog.tsx`) gets **Paid to a director**. Both are for one payment at a time and limited companies only. Pick the director and add an optional note.
 - This makes the loan entry and reconciles the bank payment together, using the bank's date and amount.
 - If an unlinked entry already exists for the same amount and direction, Alfa offers to link that instead, so nobody adds it twice.
+- A payment already explained as "Tax or loan" can be changed to this in one step.
 - Unlinking removes an entry that the link created, and keeps one a person typed. Deleting a linked entry unlinks the bank payment. Both respect the period lock.
 - The Director's loans page shows which entries are linked to the bank.
 - Payments dated on or before the opening balances are refused with an explanation, as the loan form does today.
@@ -97,22 +113,36 @@ The accountant pack is the exception. It must still load disallowed claims, for 
 
 ## 5. Record corporation tax payments
 
-- On Transactions, money out gets **Corporation tax payment**, with a choice of year end. It suggests the year whose payment is due nearest. Payments with the bank label "Tax payments" are offered it first.
+- The "Not an expense" dialog gets **Corporation tax payment**, with a choice of year end. It suggests the year whose payment is due nearest. It is chosen first for payments in the shared "Tax payments" category.
+- "Tax or loan" stays for VAT, PAYE and company loans. A corporation tax payment already explained that way can be changed in one step, and Alfa lists any it finds in "Tax payments" so past payments aren't missed.
 - It is never a cost, so profit and retained earnings don't change.
 - Opening balances get a new optional field, **Corporation tax still owed**. Safe to pay and the forecast set that amount aside until payments cover it.
 - For a year with a recorded payment or an opening amount, Alfa sets aside what is left to pay. Other years work as they do now: the estimate is set aside until the due date. This avoids holding tax back forever for companies that paid it before this feature existed.
+- The "where does this come from" explanations for safe to pay and the forecast (`src/lib/explain/figures.ts`) show the tax owed and what has been paid.
 - Data: new match type `corporation_tax`, `reconciliation_matches.tax_year_end` and `companies.opening_corporation_tax_pence`.
-- VAT and PAYE payments aren't included.
+- VAT and PAYE payments keep the "Tax or loan" explanation.
 
 ## Migrations
 
-Drizzle runs all pending migrations in one transaction, and Postgres can't use a new enum value in the transaction that adds it. So each migration only adds its enum values and columns, with no check, index or data change using a new value. No existing data is changed.
+Drizzle runs all pending migrations in one transaction, and Postgres can't use a new enum value in the transaction that adds it. So each migration only adds its enum values and columns, with no check, index or data change using a new value. The use of home index tests the `disallowed_at` column, not the new status, so it can change in the same migration. No existing data is changed. The next migration number is 0144.
+
+## Assistant tools: done first
+
+Built ahead of the pull requests below, because they only read what Alfa already holds and let the correction be checked before and after:
+
+- **Reimbursements:** `search_reimbursements` and `get_reimbursement`, with the expenses on each run and its bank payment.
+- **Expenses:** `search_expenses` now filters by status and payer, needs no search text, and pages. `get_expense` opens one.
+- **Director's loans:** `directors_loans` shows what makes up each balance, `directors_loan_entries` lists the entries, and `reserves_and_corporation_tax` gives the opening balances.
+- **Bank:** `search_bank_payments` lists each payment and what it's matched to, and can show only unmatched ones.
+- **Sales:** quotes, orders, credit notes and recurring invoices.
+
+Each uses the permission of the page showing the same records, and an accountant sees only what the accountant pack contains.
 
 ## Pull requests
 
 Each leaves the app working.
 
-1. **Disallow and restore a claim.** Status, permission, shared cost condition, expense and reimbursement screens, bulk action, accountant pack section, and the status label on web and mobile.
+1. **Disallow and restore a claim.** Status, permission, shared cost condition, expense and reimbursement screens, bulk action, mileage and use of home rules, accountant pack section, assistant tools, and the status label on web and mobile.
 2. **Settle claims from before the opening balances.**
 3. **Link bank payments to a director's loan.**
 4. **Corporation tax payments** and the opening tax field.
@@ -125,6 +155,7 @@ PRs 1 and 2 are enough to correct a company's books without workarounds. PRs 3 a
 - **Figures:** one company with a mixed paid reimbursement. Disallow part of it, then check profit and loss, tax, loan balances, safe to pay, forecast, VAT, profitability and the accountant pack. Restore it and check every figure returns to where it started.
 - **Opening balances:** disallowing a claim from before them leaves today's loan balance unchanged.
 - **Timing:** disallow while the reimbursement is being paid, edited or bank-linked, and while the books are being locked. Settle a claim while it is being added to a reimbursement. Link one bank payment twice at once.
+- **Limits on claims:** disallowing a mileage claim frees its full rate miles, and a use of home claim frees its month. Restoring either is refused once another claim has used them, including when both arrive together.
 - **Access:** co-founders, accountants and people from another company are refused each action.
 - **Pack:** builds with disallowed claims on a run, and with deleted ones, without a false mismatch.
 - **Mobile:** an installed app that doesn't know the new statuses still shows the expense list.
