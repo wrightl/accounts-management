@@ -1,8 +1,8 @@
 import "server-only";
-import { eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { clerkClient } from "@clerk/nextjs/server";
 import { getDb } from "@/db";
-import { reimbursements, users } from "@/db/schema";
+import { expenses, reimbursements, users } from "@/db/schema";
 import { cancelPendingReimbursementRunsForPayee } from "@/lib/reimbursements/cancel";
 import { clerkErrorMessage, sendClerkInvitation } from "@/lib/clerk-invite";
 import type { InviteContext } from "@/lib/invite-email";
@@ -101,6 +101,29 @@ export async function changeCompanyMemberRole(params: {
   return { ok: true, id: userId };
 }
 
+/**
+ * Whether someone's row must outlive their account. Reimbursements need their
+ * payee, and a use of home claim needs its worker: invited again as a new row,
+ * they could claim the same month twice.
+ */
+async function hasClaimsToKeep(companyId: string, userId: string): Promise<boolean> {
+  const db = getDb();
+  const [paid] = await db
+    .select({ id: reimbursements.id })
+    .from(reimbursements)
+    .where(eq(reimbursements.payeeUserId, userId))
+    .limit(1);
+  if (paid) return true;
+  const [home] = await db
+    .select({ id: expenses.id })
+    .from(expenses)
+    .where(
+      and(eq(expenses.companyId, companyId), eq(expenses.homeWorkerId, userId), isNotNull(expenses.homeMonth)),
+    )
+    .limit(1);
+  return home != null;
+}
+
 /** Withdraw an invite for someone who has not signed in yet. */
 export async function revokeCompanyInvite(params: {
   companyId: string;
@@ -124,7 +147,9 @@ export async function revokeCompanyInvite(params: {
   if (remaining === 0) {
     const clerkResult = await revokeClerkInvitations(target.email);
     if (!clerkResult.ok) return clerkResult;
-    await db.delete(users).where(eq(users.id, userId));
+    if (!(await hasClaimsToKeep(companyId, userId))) {
+      await db.delete(users).where(eq(users.id, userId));
+    }
   }
 
   return { ok: true, id: userId };
@@ -178,16 +203,12 @@ export async function removeCompanyMember(params: {
     return { ok: true, id: userId };
   }
 
-  const [remainingReimbursement] = await db
-    .select({ id: reimbursements.id })
-    .from(reimbursements)
-    .where(eq(reimbursements.payeeUserId, userId))
-    .limit(1);
+  const keepRow = await hasClaimsToKeep(companyId, userId);
 
   await removeMembership(userId, companyId);
 
-  if (remainingReimbursement) {
-    // Keep the row for payee history; null clerk so re-invite/sign-in can claim.
+  if (keepRow) {
+    // Keep the row for its history; null clerk so re-invite/sign-in can claim.
     await db.update(users).set({ clerkUserId: null }).where(eq(users.id, userId));
   } else {
     await db.delete(users).where(eq(users.id, userId));

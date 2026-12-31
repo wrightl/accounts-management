@@ -725,6 +725,37 @@ describe("deleteUser", () => {
     expect(local?.companyId).toBeNull();
   });
 
+  it("keeps the row of someone with a use of home claim, so invited again they can't claim the month twice", async () => {
+    await seedAdmin();
+    const member = await insertMember({
+      companyId,
+      clerkUserId: "user_clerk_home",
+      email: "home@example.com",
+      name: "Home",
+      role: "user",
+    });
+    const claim = {
+      companyId,
+      description: "Working from home",
+      category: "Use of home" as const,
+      amountPence: 2_600,
+      homeMonth: "2026-06-01",
+    };
+    await db.insert(expenses).values({ ...claim, homeWorkerId: member.id });
+
+    expect((await deleteUser(member.id)).ok).toBe(true);
+    const kept = await findUserByEmail("home@example.com");
+    expect(kept).toMatchObject({ id: member.id, clerkUserId: null, companyId: null });
+
+    const form = new FormData();
+    form.set("email", "home@example.com");
+    form.set("role", "user");
+    expect((await inviteUser(form)).ok).toBe(true);
+    const invited = await findUserByEmail("home@example.com");
+    expect(invited).toMatchObject({ id: member.id, companyId });
+    await expect(db.insert(expenses).values({ ...claim, homeWorkerId: invited!.id })).rejects.toThrow();
+  });
+
   it("reuses a retained user row when re-inviting the same email", async () => {
     await seedAdmin();
     const founder = await insertMember({

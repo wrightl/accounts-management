@@ -85,6 +85,24 @@ const rows = () =>
     .where(eq(expenses.companyId, companyId))
     .orderBy(expenses.refNumber);
 
+/** A payment out of the company's bank account on 30 June 2026. */
+async function paymentOut(pence: number) {
+  const [account] = await db
+    .insert(bankAccounts)
+    .values({ companyId, name: "Main", provider: "manual" } as typeof bankAccounts.$inferInsert)
+    .returning();
+  const [payment] = await db
+    .insert(bankTransactions)
+    .values({
+      bankAccountId: account!.id,
+      externalId: "p1",
+      bookedAt: "2026-06-30",
+      amountPence: -pence,
+    } as typeof bankTransactions.$inferInsert)
+    .returning();
+  return payment!;
+}
+
 const ALREADY = { ok: false, fieldErrors: { homeMonth: expect.stringContaining("already been claimed") } };
 
 describe("a sole trader's use of home", () => {
@@ -161,21 +179,9 @@ describe("a sole trader's use of home", () => {
       error: expect.stringContaining("bank transaction"),
     });
     await createExpense(hours("60"));
-    const [account] = await db
-      .insert(bankAccounts)
-      .values({ companyId, name: "Main", provider: "manual" } as typeof bankAccounts.$inferInsert)
-      .returning();
-    const [payment] = await db
-      .insert(bankTransactions)
-      .values({
-        bankAccountId: account!.id,
-        externalId: "p1",
-        bookedAt: "2026-06-30",
-        amountPence: -1_800,
-      } as typeof bankTransactions.$inferInsert)
-      .returning();
+    const payment = await paymentOut(1_800);
     await expect(
-      linkExpenseToBankTx(companyId, { expenseId: (await rows())[0]!.id, bankTransactionId: payment!.id }),
+      linkExpenseToBankTx(companyId, { expenseId: (await rows())[0]!.id, bankTransactionId: payment.id }),
     ).rejects.toThrow("isn't paid from the bank");
   });
 
@@ -208,6 +214,15 @@ describe("a limited company's homeworking allowance", () => {
       { amountPence: 2_600, homeWorkerId: fran, homeWeeks: null, homeHours: null },
       { amountPence: 1_800, homeWorkerId: sam, homeWeeks: 3 },
     ]);
+  });
+
+  it("can be linked to the payment that settled it", async () => {
+    await createExpense(homeForm({ homeBasis: "month", status: "company_paid", homeWorkerId: fran }));
+    const payment = await paymentOut(2_600);
+    const expenseId = (await rows())[0]!.id;
+    const linked = await linkExpenseToBankTx(companyId, { expenseId, bankTransactionId: payment.id });
+    expect(linked.matchId).toBeTruthy();
+    expect((await rows())[0]).toMatchObject({ amountPence: 2_600, homeMonth: "2026-06-01" });
   });
 
   it("needs to say who worked from home, from this company", async () => {
