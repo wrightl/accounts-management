@@ -1,3 +1,4 @@
+import { mileageParts, VEHICLE_LABELS, vehicleTypeOf } from "@/lib/expenses/mileage";
 import { BankSettlements } from "@/components/bank/bank-settlements";
 import { DisplayDate } from "@/components/date-format-provider";
 import { ReceiptPanel } from "@/components/expenses/receipt-panel";
@@ -37,7 +38,20 @@ export async function ExpenseReadOnly({
   if (expense.vatPence !== 0) fields.splice(4, 0, ["VAT", formatGBP(expense.vatPence)]);
   if (expense.mileageMiles != null) {
     fields.push(["Miles", String(expense.mileageMiles)]);
-    fields.push(["Mileage rate (pence)", String(expense.mileageRatePence ?? "—")]);
+    fields.push(["Vehicle", VEHICLE_LABELS[vehicleTypeOf(expense.vehicleType)]]);
+    fields.push([
+      "Mileage rate",
+      expense.mileageRatePence == null
+        ? "—"
+        : mileageParts({
+            miles: expense.mileageMiles,
+            ratePence: expense.mileageRatePence,
+            lowerRateMiles: expense.lowerRateMiles,
+            lowerRatePence: expense.lowerRatePence,
+          })
+            .map((p) => `${p.miles} miles at ${p.ratePence}p`)
+            .join(", "),
+    ]);
   }
 
   return (

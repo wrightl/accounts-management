@@ -3,6 +3,8 @@ import { lineTaxCodeSchema } from "@/lib/documents/schema";
 import { EXPENSE_CATEGORIES, MILEAGE_CATEGORY } from "@/lib/expenses/categories";
 import {
   hmrcMileageRatePence,
+  VEHICLE_TYPES,
+  vehicleTypeOf,
   mileageAmountPence,
 } from "@/lib/expenses/mileage";
 import { poundsToPence } from "@/lib/money";
@@ -92,6 +94,12 @@ export const expenseFieldsSchema = z.object({
     .optional()
     .or(z.literal(""))
     .transform((v) => (v === "" || !v ? null : Number(v))),
+  /** Blank for apps that don't ask: a car or van. */
+  vehicleType: z
+    .enum(VEHICLE_TYPES, { error: "Choose the vehicle" })
+    .optional()
+    .or(z.literal(""))
+    .transform((v) => v || null),
   /** The period the cost pays for, when longer than the day it was spent. Left out by callers that don't set it. */
   coversFrom: optionalIsoDate,
   coversTo: optionalIsoDate,
@@ -156,6 +164,7 @@ export function expenseRawFromFormData(formData: FormData): Record<string, unkno
     useMileage: formData.get("useMileage") ?? "",
     mileageMiles: formData.get("mileageMiles") ?? "",
     mileageRatePence: formData.get("mileageRatePence") ?? "",
+    vehicleType: formData.get("vehicleType") ?? "",
     coversFrom: formData.get("coversFrom") ?? undefined,
     coversTo: formData.get("coversTo") ?? undefined,
     taxCode: formData.get("taxCode") ?? "",
@@ -189,8 +198,8 @@ function resolveExpenseAmount(
         fieldErrors: { mileageMiles: "Enter a positive number of miles" },
       };
     }
-    // Provisional: the save applies the business's mileage policy (see mileageRateToStore).
-    const rate = data.mileageRatePence ?? hmrcMileageRatePence(data.spentAt);
+    // Provisional: the save applies the business's mileage policy (see priceMileageClaim).
+    const rate = data.mileageRatePence ?? hmrcMileageRatePence(data.spentAt, vehicleTypeOf(data.vehicleType));
     if (!Number.isFinite(rate) || rate <= 0) {
       return {
         ok: false,

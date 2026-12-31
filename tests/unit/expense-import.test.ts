@@ -86,3 +86,22 @@ describe("parseExpenseImportCsv", () => {
     expect(rows[0].errors.some((e) => e.startsWith("Mileage is for mileage claims"))).toBe(true);
   });
 });
+
+describe("mileage rows past 10,000 miles", () => {
+  it("previews the split with miles already claimed, and reads the vehicle", () => {
+    const csv = [
+      "date,description,miles,paid_by,vehicle",
+      "2026-06-01,Trip,100,lee@example.com,car",
+      "2026-06-01,Trip,100,lee@example.com,",
+      "2026-06-01,Ride,100,lee@example.com,Motorbike",
+      "2026-06-01,Flight,100,lee@example.com,plane",
+    ].join("\n");
+    const rows = parseExpenseImportCsv(csv, founders, undefined, {
+      claimed: [{ driverId: "f1", taxYear: 2026, miles: 9_940 }],
+      defaultDriverId: null,
+    });
+    expect(rows.map((r) => r.amountPence)).toEqual([60 * 55 + 40 * 25, 2_500, 2_400, 0]);
+    expect(rows[2]!.vehicleType).toBe("motorcycle");
+    expect(rows[3]!.errors).toEqual(["Unknown vehicle: plane"]);
+  });
+});

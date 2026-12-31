@@ -1,3 +1,4 @@
+import { VEHICLE_LABELS, vehicleTypeOf } from "@/lib/expenses/mileage";
 import { formatIsoDateLong, formatIsoDateUk } from "@/lib/dates";
 import { formatGBP } from "@/lib/money";
 import { formatReimbursementRef } from "@/lib/references";
@@ -267,6 +268,9 @@ export function buildWorkbook(
         net: money(figures.expenseNetPence(e)),
         miles: number(e.mileageMiles),
         rate: number(e.mileageMiles ? e.mileageRatePence : null),
+        lowerMiles: number(e.lowerRateMiles),
+        lowerRate: number(e.lowerRatePence),
+        vehicle: e.mileageMiles ? VEHICLE_LABELS[vehicleTypeOf(e.vehicleType)] : null,
         rebill: e.billable ? (e.billableClientName ?? "Yes") : null,
         coversFrom: day(e.coversFrom),
         coversTo: day(e.coversTo),
@@ -309,6 +313,9 @@ export function buildWorkbook(
       { key: "net", header: vat ? "Net (£)" : "Amount (£)", total: true, keep: true },
       { key: "miles", header: "Miles", total: true },
       { key: "rate", header: "Pence per mile" },
+      { key: "lowerMiles", header: "Of which past 10,000 miles", total: true },
+      { key: "lowerRate", header: "Pence per mile past 10,000" },
+      { key: "vehicle", header: "Vehicle" },
       { key: "rebill", header: "Recharged to" },
       { key: "coversFrom", header: "Covers from" },
       { key: "coversTo", header: "Covers to" },
