@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { createTestDb, type TestDatabase } from "@/db/pglite";
 import { setTestDb, type Database } from "@/db";
 import { companyMemberships, expenses, reimbursementItems, reimbursements, users } from "@/db/schema";
@@ -723,6 +723,84 @@ describe("deleteUser", () => {
     expect(local).not.toBeNull();
     expect(local?.clerkUserId).toBeNull();
     expect(local?.companyId).toBeNull();
+  });
+
+  it("keeps the row of someone with a use of home claim, so invited again they can't claim the month twice", async () => {
+    await seedAdmin();
+    const member = await insertMember({
+      companyId,
+      clerkUserId: "user_clerk_home",
+      email: "home@example.com",
+      name: "Home",
+      role: "user",
+    });
+    const claim = {
+      companyId,
+      description: "Working from home",
+      category: "Use of home" as const,
+      amountPence: 2_600,
+      homeMonth: "2026-06-01",
+    };
+    await db.insert(expenses).values({ ...claim, homeWorkerId: member.id });
+
+    expect((await deleteUser(member.id)).ok).toBe(true);
+    const kept = await findUserByEmail("home@example.com");
+    expect(kept).toMatchObject({ id: member.id, clerkUserId: null, companyId: null });
+
+    const form = new FormData();
+    form.set("email", "home@example.com");
+    form.set("role", "user");
+    expect((await inviteUser(form)).ok).toBe(true);
+    const invited = await findUserByEmail("home@example.com");
+    expect(invited).toMatchObject({ id: member.id, companyId });
+    await expect(db.insert(expenses).values({ ...claim, homeWorkerId: invited!.id })).rejects.toThrow();
+  });
+
+  it("keeps the row when a use of home claim is saved while they are being removed", async () => {
+    await seedAdmin();
+    const member = await insertMember({
+      companyId,
+      clerkUserId: "user_clerk_race",
+      email: "race@example.com",
+      name: "Race",
+      role: "user",
+    });
+    // Saves the claim as their membership goes, after any earlier check.
+    await db.execute(sql.raw(`
+      create function claim_on_removal() returns trigger language plpgsql as $$ begin
+        insert into expenses (company_id, description, category, amount_pence, home_month, home_worker_id)
+        values (old.company_id, 'Working from home', 'Use of home', 2600, '2026-06-01', old.user_id);
+        return old;
+      end $$`));
+    await db.execute(sql.raw(`
+      create trigger claim_on_removal after delete on company_memberships
+      for each row execute function claim_on_removal()`));
+
+    const removed = await deleteUser(member.id);
+    // Tests can share a database, so the trigger must not outlive this one.
+    await db.execute(sql.raw("drop function claim_on_removal cascade"));
+    expect(removed.ok).toBe(true);
+    expect(await findUserByEmail("race@example.com")).toMatchObject({ id: member.id, clerkUserId: null });
+    const [claim] = await db.select().from(expenses).where(eq(expenses.companyId, companyId));
+    expect(claim?.homeWorkerId).toBe(member.id);
+  });
+
+  it("keeps the row of someone whose invite is withdrawn when any company has a use of home claim for them", async () => {
+    await seedAdmin();
+    const invited = await insertMember({ companyId, email: "withdrawn@example.com", name: "Withdrawn", role: "user" });
+    const other = await seedCompany(db, { name: "Other Ltd" });
+    await db.insert(expenses).values({
+      companyId: other.id,
+      description: "Working from home",
+      category: "Use of home",
+      amountPence: 2_600,
+      homeMonth: "2026-06-01",
+      homeWorkerId: invited.id,
+    });
+
+    expect((await revokeUserInvite(invited.id)).ok).toBe(true);
+    expect(await getMembership(invited.id, companyId)).toBeNull();
+    expect(await findUserByEmail("withdrawn@example.com")).toMatchObject({ id: invited.id, companyId: null });
   });
 
   it("reuses a retained user row when re-inviting the same email", async () => {
