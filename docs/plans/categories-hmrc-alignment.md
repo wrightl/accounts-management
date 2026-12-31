@@ -83,6 +83,8 @@ Where the choice is made:
    - The year-end checks, as a new item.
 3. **Reminder.** One item on the Today list while any are left, which can be snoozed like other items.
 
+Mileage and Use of home can't be picked, because flat-rate claims are worked out, not paid, so nothing refunds them. A refund in a locked period can't be changed, so it doesn't trigger the Transactions banner or the Today reminder. The filter, the quarterly update page and the year-end checks still show it, and the year-end check says to move the lock date first.
+
 Nothing blocks a quarterly update: the page warns, shows the refunds counted as other income, and lets the person sort them first or send anyway. The save is an `UPDATE` that only sets `refund_category` where it is still empty and the match belongs to the company, so two people sorting the same refund can't overwrite each other.
 
 ## Simplified expenses
@@ -151,7 +153,7 @@ The `expenses_category_known` check gets the new names in the same migration. Th
 Each is small enough to review alone and leaves the app working.
 
 1. **Shared category list and data migration (one PR).** One catalogue in `src/lib/categories/` with name, default line, default treatment, check note, whether it is offered for expenses or bank payments, and whether it is retired. `EXPENSE_CATEGORIES`, `BANK_SPENDING_CATEGORIES` and `DEFAULT_CATEGORY_MAPPING` all read from it. Schema migration for the check constraint. Category pickers on web, mobile API, receipt reading, CSV import, AI suggestions and the assistant's draft tools use it. Pickers are grouped by HMRC area, and sole traders and limited companies see the same list. The data migration above ships in the same PR, so the app never mixes old and new names, and Meals leaves the check constraint at once. Bank imports map Starling's labels onto the shared list as they arrive. Merged after you have run the preview query.
-2. **Other income.** Sole trader interest left out of HMRC's figure, refund cost category (column, explain form, summary, profit and loss), and the "Refunds to sort" list described below.
+2. **Other income.** Sole trader interest left out of HMRC's figure, refund cost category (column `refund_category`, migration `drizzle/0140_refund_category.sql`, explain form, quarterly summary, profit and loss report, year-end pack), and the "Refunds to sort" list described above. In the year-end pack, a sorted refund stays on the Other income tab as "Refund of <category>", and the profit and loss shows it as "Less: refunds of <category>" under expenses, with a formula over that tab.
 3. **Bank payments with no explanation.** Warning and list on the quarterly update page for money out in the period with no match, each with "Record as expense" that prefills the bank label as the category. Bank label used as the default category whenever an expense is created from a bank payment.
 4. **Simplified expenses.** Mileage rates by date (55p from 6th April 2026), tiers and vehicle type, the company setting change, and the use of home flat rate and allowance.
 

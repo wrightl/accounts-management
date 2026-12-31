@@ -323,6 +323,24 @@ export function findCategory(value: string | null | undefined): Category | undef
   return BY_LOWER_NAME.get(value.trim().toLowerCase());
 }
 
+/** Flat-rate claims are worked out, never paid, so nothing can refund them. */
+const NOT_REFUNDABLE = new Set(["Mileage", "Use of home"]);
+
+/** Expense categories a refund can reduce, in catalogue order. */
+export const REFUND_CATEGORIES: readonly string[] = CATEGORY_CATALOGUE.filter(
+  (c) => c.forExpenses && !NOT_REFUNDABLE.has(c.name),
+).map((c) => c.name);
+
+/** The catalogue spelling of a category a refund can reduce, or null. */
+export function refundCategoryName(value: string | null | undefined): string | null {
+  const found = findCategory(value);
+  return found && found.forExpenses && !NOT_REFUNDABLE.has(found.name) ? found.name : null;
+}
+
+function isRefundCategory(name: string): boolean {
+  return refundCategoryName(name) !== null;
+}
+
 export interface CategoryOption {
   value: string;
   label: string;
@@ -339,13 +357,15 @@ export interface CategoryOptionGroup {
  * Custom labels (bank only) come last under "Your own categories".
  */
 export function categoryOptionGroups(
-  kind: "expense" | "bank",
+  kind: "expense" | "bank" | "refund",
   customCategories: readonly string[] = [],
 ): CategoryOptionGroup[] {
   const groups: CategoryOptionGroup[] = [];
   for (const group of CATEGORY_GROUPS) {
     const options = CATEGORY_CATALOGUE.filter(
-      (c) => c.group === group && (kind === "expense" ? c.forExpenses : c.forBank),
+      (c) =>
+        c.group === group &&
+        (kind === "bank" ? c.forBank : kind === "refund" ? isRefundCategory(c.name) : c.forExpenses),
     ).map((c) => ({ value: c.name, label: c.name, hint: c.hint }));
     if (options.length) groups.push({ group, options });
   }

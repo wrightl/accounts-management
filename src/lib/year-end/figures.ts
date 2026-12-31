@@ -51,6 +51,16 @@ export type OwedSplit = {
   totalPence: number;
 };
 
+/** The expense category a refund reduces, or null when it is income (or a refund still to sort). */
+export function refundCategoryOf(tx: PackBankTransaction): string | null {
+  return tx.matches.find((m) => m.matchType === "other_income")?.refundCategory?.trim() || null;
+}
+
+/** How the other income tab names a refund that reduces a cost, so the P&L can find it. */
+export function refundLabel(category: string): string {
+  return `Refund of ${category}`;
+}
+
 /** The income category the bank screen offers for a grant. */
 export const GRANT_CATEGORY = "Grant";
 
@@ -91,9 +101,13 @@ export type Figures = {
     salesPence: number;
     creditNotesPence: number;
     cashReceivedPence: number;
+    /** Other income, leaving out refunds that reduce a cost. */
     otherIncome: { category: string; pence: number }[];
     expenses: { category: string; pence: number }[];
+    /** Refunds that reduce a cost, by the expense category they reduce (positive). */
+    refunds: { category: string; pence: number }[];
     totalIncomePence: number;
+    /** Expenses less refunds of them. */
     totalExpensesPence: number;
     profitPence: number;
   };
@@ -225,10 +239,15 @@ export function deriveFigures(data: YearEndData): Figures {
   const creditNotesPence = sum(data.creditNotes, (c) => c.netPence);
   const cashReceivedPence = sum(data.cashReceipts, (r) => r.netPence);
   const otherIncomeRows = byCategory(
-    otherIncome,
+    otherIncome.filter((t) => refundCategoryOf(t) === null),
     (t) => t.matches.find((m) => m.matchType === "other_income")?.incomeCategory?.trim() || "Other",
     (t) => t.amountPence,
   );
+  const refundRows = byCategory(
+    otherIncome.filter((t) => refundCategoryOf(t) !== null),
+    (t) => refundCategoryOf(t)!,
+    (t) => t.amountPence,
+  ).sort((a, b) => a.category.localeCompare(b.category));
   const expenseRows = [
     ...byCategory(periodExpenses, (e) => e.category ?? NO_CATEGORY, expenseNetPence),
     // On cash basis an amount that was never received is not an expense.
@@ -236,7 +255,7 @@ export function deriveFigures(data: YearEndData): Figures {
   ].sort((a, b) => a.category.localeCompare(b.category));
   const totalIncomePence =
     (cash ? cashReceivedPence : salesPence - creditNotesPence) + sum(otherIncomeRows, (r) => r.pence);
-  const totalExpensesPence = sum(expenseRows, (r) => r.pence);
+  const totalExpensesPence = sum(expenseRows, (r) => r.pence) - sum(refundRows, (r) => r.pence);
 
   // --- Year-end position -----------------------------------------------------
 
@@ -385,6 +404,7 @@ export function deriveFigures(data: YearEndData): Figures {
       cashReceivedPence,
       otherIncome: otherIncomeRows.sort((a, b) => a.category.localeCompare(b.category)),
       expenses: expenseRows,
+      refunds: refundRows,
       totalIncomePence,
       totalExpensesPence,
       profitPence: totalIncomePence - totalExpensesPence,

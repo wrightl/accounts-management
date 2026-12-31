@@ -23,6 +23,8 @@ export interface SummaryInput {
   /** Signed: credit notes and refunds are negative. Net of VAT. */
   turnover: Array<{ kind: TurnoverSource; id: string; ref: string; date: string; label: string; pence: number }>;
   otherIncome: Array<{ id: string; date: string; label: string; category: string; pence: number }>;
+  /** Refunds of costs received in the period, positive, each under the expense category it reduces. */
+  refunds?: Array<{ id: string; date: string; label: string; category: string; pence: number }>;
   /** Expenses counted in the period on the basis, net of VAT where it is reclaimed. */
   expenses: Array<{ id: string; ref: string; date: string | null; label: string; category: string | null; pence: number }>;
   /** Accruals only: amounts written off invoices. FX is signed (a gain is negative). */
@@ -35,7 +37,7 @@ export type SummarySection = "turnover" | "other" | HmrcExpenseLine;
 
 export interface Contribution {
   section: SummarySection;
-  kind: TurnoverSource | "other_income" | "expense" | "write_off";
+  kind: TurnoverSource | "other_income" | "expense" | "refund" | "write_off";
   id: string;
   ref: string;
   date: string | null;
@@ -133,6 +135,22 @@ export function buildPeriodSummary(input: SummaryInput): PeriodSummary {
       pence: e.pence,
       disallowable: capital || mapping.disallowable,
       reason: capital ? CAPITAL_REASON : null,
+    });
+  }
+  for (const r of input.refunds ?? []) {
+    usedCategories.set(r.category, (usedCategories.get(r.category) ?? 0) - r.pence);
+    const mapping = resolveMapping(r.category, input.mappings);
+    contributions.push({
+      section: mapping.line,
+      kind: "refund",
+      id: r.id,
+      ref: "",
+      date: r.date,
+      label: `Refund: ${r.label}`,
+      category: r.category,
+      pence: -r.pence,
+      disallowable: mapping.disallowable,
+      reason: null,
     });
   }
   for (const w of input.writeOffs) {
