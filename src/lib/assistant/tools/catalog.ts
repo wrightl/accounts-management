@@ -1,11 +1,9 @@
 import "server-only";
 import { z } from "zod";
-import { and, desc, eq, gte, ilike, lte, max, or, sql, sum } from "drizzle-orm";
+import { eq, max } from "drizzle-orm";
 import { getDb } from "@/db";
-import { bankAccounts, bankTransactions, companies, expenses } from "@/db/schema";
-import { formatExpenseRef } from "@/lib/references";
+import { bankAccounts, bankTransactions, companies } from "@/db/schema";
 import { bankFeedsStatusLine } from "@/lib/bank/feeds/connect";
-import { expenseInPack } from "@/lib/accountant/record-scope";
 import { listClients } from "@/lib/clients/queries";
 import { getTopClientsByRevenue } from "@/lib/dashboard/queries";
 import { financialYearEndDate, financialYearStartDate, todayIsoDate } from "@/lib/dates";
@@ -13,7 +11,7 @@ import { getDeadlines } from "@/lib/deadlines/queries";
 import { buildForecast } from "@/lib/forecast/engine";
 import { getForecastInputs } from "@/lib/forecast/queries";
 import { getInvoiceDetail, listInvoices } from "@/lib/invoices/queries";
-import { getDirectorLoanAccounts, getReservesPosition } from "@/lib/ledger/queries";
+import { getLedgerSettings, getReservesPosition } from "@/lib/ledger/queries";
 import { formatGBP, formatMoney } from "@/lib/money";
 import {
   getAgedReceivables,
@@ -38,6 +36,8 @@ import { getTopSpending } from "@/lib/spending/queries";
 import { PROPOSAL_LIMIT, proposeBankCategories } from "@/lib/bookkeeper/propose";
 import { can, type Role } from "@/lib/roles";
 import { defineTool, isoDate, period, periodLabel, type AssistantTool } from "./define";
+import { BANK_TOOLS, DIRECTOR_LOAN_TOOLS, EXPENSE_TOOLS } from "./records";
+import { SALES_TOOLS } from "./sales";
 
 /** One figure's explanation, in the shape the assistant tools return. */
 async function explainForAssistant(
@@ -115,88 +115,8 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
       return rows.map((r) => ({ label: r.label, total: r.totalFormatted, share: `${r.sharePercent}%` }));
     },
   }),
-  defineTool({
-    name: "search_expenses",
-    description:
-      "Find recorded expenses in a period whose description or category contains some text, with the total.",
-    permission: "records:read",
-    href: "/expenses",
-    inputSchema: period.extend({ text: z.string().min(2).max(80) }),
-    execute: async ({ companyId, sources }, { from, to, text }) => {
-      sources.push(`Expenses matching "${text}", ${periodLabel(from, to)}`);
-      const where = and(
-        eq(expenses.companyId, companyId),
-        expenseInPack,
-        gte(expenses.spentAt, from),
-        lte(expenses.spentAt, to),
-        or(ilike(expenses.description, `%${text}%`), ilike(expenses.category, `%${text}%`)),
-      );
-      const db = getDb();
-      const [total] = await db
-        .select({ gross: sum(expenses.amountPence).mapWith(Number), count: sql<number>`count(*)`.mapWith(Number) })
-        .from(expenses)
-        .where(where);
-      const rows = await db
-        .select({
-          refNumber: expenses.refNumber,
-          date: expenses.spentAt,
-          description: expenses.description,
-          category: expenses.category,
-          amountPence: expenses.amountPence,
-        })
-        .from(expenses)
-        .where(where)
-        .orderBy(desc(expenses.amountPence))
-        .limit(20);
-      return {
-        count: total?.count ?? 0,
-        totalIncludingVat: formatGBP(total?.gross ?? 0),
-        largest: rows.map((r) => ({
-          reference: formatExpenseRef(r.refNumber),
-          date: r.date,
-          description: r.description,
-          category: r.category,
-          amount: formatGBP(r.amountPence),
-        })),
-      };
-    },
-  }),
-  defineTool({
-    name: "search_bank_payments",
-    description:
-      "Find bank transactions in a period whose payee or reference contains some text. Returns money out and money in separately.",
-    permission: "records:read",
-    href: "/transactions",
-    inputSchema: period.extend({ text: z.string().min(2).max(80) }),
-    execute: async ({ companyId, sources }, { from, to, text }) => {
-      sources.push(`Bank transactions matching "${text}", ${periodLabel(from, to)}`);
-      const [row] = await getDb()
-        .select({
-          out: sql<number>`coalesce(sum(case when ${bankTransactions.amountPence} < 0 then -${bankTransactions.amountPence} else 0 end), 0)`.mapWith(Number),
-          in: sql<number>`coalesce(sum(case when ${bankTransactions.amountPence} > 0 then ${bankTransactions.amountPence} else 0 end), 0)`.mapWith(Number),
-          count: sql<number>`count(*)`.mapWith(Number),
-        })
-        .from(bankTransactions)
-        .innerJoin(bankAccounts, eq(bankTransactions.bankAccountId, bankAccounts.id))
-        .where(
-          and(
-            eq(bankAccounts.companyId, companyId),
-            gte(bankTransactions.bookedAt, from),
-            lte(bankTransactions.bookedAt, to),
-            or(
-              ilike(bankTransactions.counterparty, `%${text}%`),
-              ilike(bankTransactions.reference, `%${text}%`),
-              ilike(bankTransactions.description, `%${text}%`),
-            ),
-          ),
-        );
-      return {
-        count: row?.count ?? 0,
-        moneyOut: formatGBP(row?.out ?? 0),
-        moneyIn: formatGBP(row?.in ?? 0),
-      };
-    },
-  }),
+  ...EXPENSE_TOOLS,
+  ...BANK_TOOLS,
   defineTool({
     name: "suggest_bank_categories",
     description:
@@ -316,16 +236,25 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
   defineTool({
     name: "reserves_and_corporation_tax",
     description:
-      "Retained earnings by year, profit available to distribute as dividends, and the corporation tax estimate.",
+      "Retained earnings by year, profit available to distribute as dividends, the corporation tax estimate, and the opening balances the figures start from.",
     permission: "filing:read",
     href: "/reserves",
     ltdOnly: true,
     inputSchema: z.object({}),
     execute: async ({ companyId, sources }) => {
       sources.push("Tax & reserves");
-      const r = await getReservesPosition(companyId);
+      const [r, settings] = await Promise.all([
+        getReservesPosition(companyId),
+        getLedgerSettings(companyId),
+      ]);
       return {
         availableToDistribute: formatGBP(r.availablePence),
+        openingBalances: settings.openingBalancesAsAt
+          ? {
+              asAt: settings.openingBalancesAsAt,
+              retainedEarnings: formatGBP(settings.openingReservesPence ?? 0),
+            }
+          : null,
         years: r.years.map((y) => ({
           yearEnd: y.end,
           soFar: y.current,
@@ -418,23 +347,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
       };
     },
   }),
-  defineTool({
-    name: "directors_loans",
-    description: "Each director's loan account balance (positive: company owes them).",
-    permission: "filing:read",
-    href: "/directors-loans",
-    ltdOnly: true,
-    inputSchema: z.object({}),
-    execute: async ({ companyId, sources }) => {
-      sources.push("Director's loans");
-      const d = await getDirectorLoanAccounts(companyId);
-      return d.directors.map((x) => ({
-        director: x.name,
-        balance: formatGBP(x.balancePence),
-        warnings: x.warnings.map((w) => w.kind),
-      }));
-    },
-  }),
+  ...DIRECTOR_LOAN_TOOLS,
   defineTool({
     name: "company_overview",
     description:
@@ -580,6 +493,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
       };
     },
   }),
+  ...SALES_TOOLS,
   defineTool({
     name: "list_clients",
     description: "The company's clients, with contact email.",

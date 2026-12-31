@@ -152,6 +152,7 @@ export async function listReimbursementPage(
           reference: reimbursements.reference,
           reimbursementDate: reimbursements.reimbursementDate,
           createdAt: reimbursements.createdAt,
+          paidAt: reimbursements.paidAt,
           payeeName: users.name,
           payeeEmail: users.email,
         })

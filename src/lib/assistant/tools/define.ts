@@ -44,6 +44,22 @@ export function periodLabel(from: string, to: string): string {
   return `${formatIsoDateUk(from)} to ${formatIsoDateUk(to)}`;
 }
 
+/** For tools whose dates can be left out: "3 Nov 2026 to 9 Nov 2026", "from 3 Nov 2026" or "all dates". */
+export function openPeriodLabel(from?: string, to?: string): string {
+  if (from && to) return periodLabel(from, to);
+  if (from) return `from ${formatIsoDateUk(from)}`;
+  if (to) return `up to ${formatIsoDateUk(to)}`;
+  return "all dates";
+}
+
+/** Which page of a long list to read; `pageInfo` says how many there are. */
+export const pageNumber = z.number().int().min(1).max(10_000).default(1).describe("Page of results, 25 to a page");
+
+/** The count and page of a list, so an assistant knows when it hasn't seen every match. */
+export function pageInfo(p: { total: number; page: number; pageCount: number }) {
+  return { count: p.total, page: p.page, pages: p.pageCount };
+}
+
 /** What a draft tool runs against: one company, on behalf of one person. */
 export type DraftToolContext = {
   companyId: string;

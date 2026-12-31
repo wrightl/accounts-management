@@ -25,6 +25,8 @@ export const metadata: Metadata = { title: "AI assistant" };
 const SCREEN_LABELS = new Map<string, string>([
   ...[...NAV_GROUPS.flatMap((g) => g.items), ...SETTINGS_PAGES].map((i) => [i.href, i.label] as const),
   ["/settings", "Company details"],
+  // Reached from Invoices, so not in the menu.
+  ["/credit-notes", "Credit notes"],
 ]);
 
 /** The address assistants connect to, on whichever host this page was opened. */
