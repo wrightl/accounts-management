@@ -33,7 +33,8 @@ export async function mileageOwnerId(companyId: string): Promise<string | null> 
 /**
  * Car and van miles claimed at the full rate, by person and tax year. Miles
  * already at the lower rate are left out, so the order claims are entered,
- * changed or deleted in never uses the 10,000 miles up twice.
+ * changed or deleted in never uses the 10,000 miles up twice. Pending claims
+ * are left out too: approving one prices it again (approvePendingExpense).
  */
 export async function listMileageClaimed(
   companyId: string,

@@ -36,6 +36,7 @@ vi.mock("@/lib/expenses/mileage-claimed", async (importOriginal) => {
 });
 
 const { createExpense, updateExpense, commitExpenseImport } = await import("@/actions/expenses");
+const { approvePendingExpense } = await import("@/lib/expenses/review");
 
 let ctx: Awaited<ReturnType<typeof createTestDb>>;
 let db: TestDatabase;
@@ -278,6 +279,69 @@ describe("the 10,000 mile limit", () => {
     const after = await rows();
     expect(after[1]).toMatchObject({ miles: 200, lowerRateMiles: 100, amountPence: 100 * 55 + 100 * 25 });
     expect(after.reduce((n, r) => n + r.miles! - (r.lowerRateMiles ?? 0), 0)).toBe(10_000);
+  });
+
+  describe("pending claims", () => {
+    /** An expense waiting for review, edited into a mileage claim. */
+    async function pendingClaim(miles: number) {
+      const [me] = await db.select({ id: users.id }).from(users).where(eq(users.companyId, companyId));
+      const [row] = await db
+        .insert(expenses)
+        .values({
+          companyId,
+          description: "Trip",
+          amountPence: 1_000,
+          status: "pending",
+          taxCode: "outside_scope",
+          submittedByUserId: me!.id,
+          createdByUserId: me!.id,
+        })
+        .returning({ id: expenses.id });
+      const edit = await updateExpense(
+        row!.id,
+        mileageForm({ spentAt: "2026-06-02", mileageMiles: String(miles), mileageRatePence: "55" }),
+      );
+      expect(edit.ok).toBe(true);
+      return { id: row!.id, ctx: { companyId, localUserId: me!.id } };
+    }
+
+    it("are priced again when approved, so two don't both get the full rate", async () => {
+      await setup("limited_company");
+      const a = await pendingClaim(6_000);
+      const b = await pendingClaim(6_000);
+      expect((await rows()).map((r) => r.lowerRateMiles)).toEqual([null, null]);
+
+      const approve = (c: typeof a) => approvePendingExpense(c.ctx, c.id, { status: "reimbursable" });
+      const results = await Promise.all([approve(a), approve(b)]);
+      expect(results.every((r) => r.ok)).toBe(true);
+      const after = await rows();
+      expect(after.map((r) => r.lowerRateMiles).sort()).toEqual([2_000, null]);
+      expect(after.reduce((n, r) => n + r.amountPence, 0)).toBe(10_000 * 55 + 2_000 * 25);
+    });
+
+    it("can be approved as an ordinary expense, which drops the miles at both rates", async () => {
+      await setup("limited_company");
+      await claim(9_950, { status: "reimbursable" });
+      const c = await pendingClaim(100);
+      expect((await rows())[1]).toMatchObject({ lowerRateMiles: 50 });
+      const result = await approvePendingExpense(c.ctx, c.id, {
+        status: "recorded",
+        fields: {
+          description: "Train",
+          category: "Travel",
+          spentAt: "2026-06-02",
+          amountPence: 1_000,
+          foreignCurrency: null,
+          originalAmountMinor: null,
+          vatRate: 0,
+          billable: false,
+          clientId: null,
+          orderId: null,
+        },
+      });
+      expect(result.ok).toBe(true);
+      expect((await rows())[1]).toMatchObject({ miles: null, lowerRateMiles: null, vehicleType: null });
+    });
   });
 
   it("carries from row to row in an import", async () => {
