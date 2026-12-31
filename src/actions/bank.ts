@@ -713,7 +713,7 @@ export async function explainBankCreditAction(input: {
           refundCategory: input.refundCategory ?? null,
         },
       },
-      paths: ["/transactions", "/reports", "/dashboard"],
+      paths: ["/transactions", "/reports", "/dashboard", "/income-tax", "/year-end"],
     },
   );
 }
@@ -749,7 +749,7 @@ export async function sortRefundsAction(input: {
   );
 }
 
-/** Give several incoming credits the same explanation, all or nothing. */
+/** Give several bank lines the same explanation, all or nothing. Money out can be a transfer, or tax or loan. */
 export async function explainBankCreditsAction(input: {
   transactionIds: string[];
   matchType: string;
@@ -758,7 +758,7 @@ export async function explainBankCreditsAction(input: {
   note?: string | null;
 }): Promise<ActionResult> {
   if (!isCreditExplainType(input.matchType)) {
-    return { ok: false, error: "Choose how to explain these credits" };
+    return { ok: false, error: "Choose what these transactions were" };
   }
   const matchType: CreditExplainType = input.matchType;
   const ids = [...new Set(input.transactionIds)];
@@ -795,7 +795,7 @@ export async function explainBankCreditsAction(input: {
           refundCategory: input.refundCategory ?? null,
         },
       },
-      paths: ["/transactions", "/reports", "/dashboard"],
+      paths: ["/transactions", "/reports", "/dashboard", "/income-tax", "/year-end"],
     },
   );
 }

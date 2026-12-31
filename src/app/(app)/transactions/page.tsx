@@ -136,7 +136,8 @@ export default async function TransactionsPage({
   const selectable = canWrite && !inPack && params.view === "table";
   const selectableRows = rows.map((r) => ({
     id: r.id,
-    needsExplanation: r.amountPence > 0 && !r.reconciled,
+    needsExplanation: r.amountPence !== 0 && !r.reconciled,
+    incoming: r.amountPence > 0,
   }));
   const showAccount = bankAccountCount > 1;
 

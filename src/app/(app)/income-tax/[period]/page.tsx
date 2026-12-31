@@ -18,8 +18,13 @@ import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { SubmitUpdatePanel } from "@/components/income-tax/submit-update-panel";
 import { RefundsToSort } from "@/components/bank/refunds-to-sort";
 import { listRefundsToSort } from "@/lib/bank/refunds-to-sort";
+import { UnexplainedBankLines } from "@/components/income-tax/unexplained-bank-lines";
+import { getUnexplainedBankLines } from "@/lib/bank/unexplained";
 
 export const metadata: Metadata = { title: "Quarterly update" };
+
+/** Payments listed before the rest are left to Transactions. */
+const UNEXPLAINED_SHOWN = 20;
 
 const STATUS_LABEL = { filed: "Sent to HMRC", open: "To send", in_progress: "Quarter not ended" } as const;
 
@@ -108,11 +113,13 @@ export default async function ItsaPeriodPage({ params }: { params: Promise<{ per
   }
   const { summary, basis, savingsInterestPence } = result;
   const blockers = quarterlyUpdateBlockers(summary).filter((b) => !b.startsWith("Confirm where"));
-  const [canSubmit, stored, canWrite, refundsToSort] = await Promise.all([
+  const range = { from: period.periodStart, to: period.periodEnd };
+  const [canSubmit, stored, canWrite, refundsToSort, unexplained] = await Promise.all([
     hasPermission("tax:submit"),
     getStoredItsa(companyId),
     hasPermission("accounts:write"),
-    listRefundsToSort(companyId, { from: period.periodStart, to: period.periodEnd }),
+    listRefundsToSort(companyId, range),
+    getUnexplainedBankLines(companyId, range, UNEXPLAINED_SHOWN),
   ]);
   const linkedBusiness = stored?.businesses.find((b) => b.linked) ?? null;
   const linked = linkedBusiness !== null;
@@ -172,6 +179,14 @@ export default async function ItsaPeriodPage({ params }: { params: Promise<{ per
           </p>
         </Callout>
       ) : null}
+
+      <UnexplainedBankLines
+        className="mt-6"
+        lines={unexplained}
+        range={range}
+        returnTo={`/income-tax/${period.slug}`}
+        canWrite={canWrite}
+      />
 
       <RefundsToSort
         className="mt-6"

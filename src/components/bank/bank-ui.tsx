@@ -32,6 +32,7 @@ import { CategoryRuleOfferPrompt } from "@/components/bank/category-rule-offer";
 import { getCategoryRuleOfferAction } from "@/actions/category-rules";
 import type { CategoryRuleOffer } from "@/lib/bank/category-rules";
 import { AttachExpenseDialog } from "@/components/bank/expense-link-dialog";
+import { MoneyOutDialog } from "@/components/bank/money-out-dialog";
 import { OwnerExplainDialog } from "@/components/bank/owner-explain-dialog";
 import { useNewExpenseFromBankList } from "@/components/bank/bank-list-position";
 import { CompanyCardsDialog } from "@/components/bank/company-cards-dialog";
@@ -871,6 +872,7 @@ export function ExplainCreditDialog({
 type ReconciliationRow = {
   id: string;
   amountPence: number;
+  spendingCategory?: string | null;
   matchId: string | null;
   matchType: string | null;
   matchLabel: string | null;
@@ -1046,6 +1048,7 @@ export function ReconciliationCell({
   const [explainOpen, setExplainOpen] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
   const [ownerOpen, setOwnerOpen] = useState(false);
+  const [moneyOutOpen, setMoneyOutOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { newExpenseHref, rememberPosition } = useNewExpenseFromBankList();
   const state = reconciliationState(row);
@@ -1113,6 +1116,11 @@ export function ReconciliationCell({
                       onSelect: () => setAttachOpen(true),
                     },
                     { ...createExpenseItem, label: "Create expense instead…" },
+                    {
+                      key: "money-out",
+                      label: "Not an expense: transfer, tax or loan…",
+                      onSelect: () => setMoneyOutOpen(true),
+                    },
                   ]
             }
           />
@@ -1128,6 +1136,7 @@ export function ReconciliationCell({
             { key: "attach", label: "Link existing expense…", onSelect: () => setAttachOpen(true) },
             createExpenseItem,
             { key: "owner", label: "Not an expense: pay or drawings…", onSelect: () => setOwnerOpen(true) },
+            { key: "money-out", label: "Not an expense: transfer, tax or loan…", onSelect: () => setMoneyOutOpen(true) },
           ]}
         />
       );
@@ -1247,6 +1256,13 @@ export function ReconciliationCell({
           open={attachOpen}
           onClose={() => setAttachOpen(false)}
           transactionId={row.id}
+        />
+      ) : null}
+      {moneyOutOpen ? (
+        <MoneyOutDialog
+          transactionIds={[row.id]}
+          defaultType={row.spendingCategory === "Tax payments" ? "tax_or_loan" : "transfer"}
+          onClose={() => setMoneyOutOpen(false)}
         />
       ) : null}
       {ownerOpen ? (
