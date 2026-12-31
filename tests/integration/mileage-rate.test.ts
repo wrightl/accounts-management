@@ -19,6 +19,22 @@ vi.mock("@clerk/nextjs/server", () => ({
   })),
 }));
 
+type Claimed = typeof import("@/lib/expenses/mileage-claimed");
+/** Runs once, just before the next claim takes the lock: what someone else saved in the meantime. */
+let beforeLock: ((tx: Parameters<Claimed["lockMileageClaims"]>[0]) => Promise<unknown>) | null = null;
+vi.mock("@/lib/expenses/mileage-claimed", async (importOriginal) => {
+  const actual = await importOriginal<Claimed>();
+  return {
+    ...actual,
+    lockMileageClaims: async (...args: Parameters<Claimed["lockMileageClaims"]>) => {
+      const run = beforeLock;
+      beforeLock = null;
+      await run?.(args[0]);
+      return actual.lockMileageClaims(...args);
+    },
+  };
+});
+
 const { createExpense, updateExpense, commitExpenseImport } = await import("@/actions/expenses");
 
 let ctx: Awaited<ReturnType<typeof createTestDb>>;
@@ -229,6 +245,39 @@ describe("the 10,000 mile limit", () => {
     const results = await Promise.all([claim(100), claim(100)]);
     expect(results.every((r) => r.ok)).toBe(true);
     expect((await rows()).slice(1).map((r) => r.lowerRateMiles).sort()).toEqual([100, null]);
+  });
+
+  it("refuses an edit when another claim takes the last full rate miles before it saves", async () => {
+    await setup("sole_trader");
+    await claim(9_800);
+    await claim(100);
+    const second = (await rows())[1]!;
+    const edit = () =>
+      updateExpense(
+        second.id,
+        mileageForm({ spentAt: "2026-06-02", mileageMiles: "200", mileageRatePence: "55" }),
+      );
+
+    // 200 miles fit when the edit is priced, but 100 of them are gone by the time it saves.
+    beforeLock = (tx) =>
+      tx.insert(expenses).values({
+        companyId,
+        description: "Someone else's trip",
+        category: "Mileage",
+        spentAt: "2026-06-02",
+        amountPence: 5_500,
+        taxCode: "outside_scope",
+        mileageMiles: 100,
+        mileageRatePence: 55,
+      });
+    expect(await edit()).toEqual({ ok: false, error: expect.stringContaining("Save this one again") });
+    expect((await rows())[1]).toEqual(second);
+
+    // Saving again prices it with what is left, so the full rate miles stop at 10,000.
+    expect((await edit()).ok).toBe(true);
+    const after = await rows();
+    expect(after[1]).toMatchObject({ miles: 200, lowerRateMiles: 100, amountPence: 100 * 55 + 100 * 25 });
+    expect(after.reduce((n, r) => n + r.miles! - (r.lowerRateMiles ?? 0), 0)).toBe(10_000);
   });
 
   it("carries from row to row in an import", async () => {
