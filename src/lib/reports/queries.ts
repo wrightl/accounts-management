@@ -15,6 +15,7 @@ import {
   reconciliationMatches,
   invoiceWriteOffs,
 } from "@/db/schema";
+import { expenseCountsAsCost } from "@/lib/expenses/accounts-scope";
 import { rowOfCompany } from "@/lib/tenant-scope";
 import { clientDisplayNameSql } from "@/lib/clients/sql";
 import { defaultReportPeriod as fyDefaultReportPeriod } from "@/lib/dates";
@@ -100,7 +101,7 @@ export async function getProfitAndLoss(
     .where(
       and(
         eq(expenses.companyId, companyId),
-        ne(expenses.status, "pending"),
+        expenseCountsAsCost,
         gte(expenses.spentAt, from),
         lte(expenses.spentAt, to),
       ),
@@ -395,7 +396,7 @@ export async function getExpenseByMonth(
     .where(
       and(
         eq(expenses.companyId, companyId),
-        ne(expenses.status, "pending"),
+        expenseCountsAsCost,
         gte(expenses.spentAt, from),
         lte(expenses.spentAt, to),
       ),
@@ -427,7 +428,7 @@ export async function getExpenseByCategory(
     .where(
       and(
         eq(expenses.companyId, companyId),
-        ne(expenses.status, "pending"),
+        expenseCountsAsCost,
         gte(expenses.spentAt, from),
         lte(expenses.spentAt, to),
       ),
@@ -470,7 +471,7 @@ export async function getVatSummary(
     .where(
       and(
         eq(expenses.companyId, companyId),
-        ne(expenses.status, "pending"),
+        expenseCountsAsCost,
         gte(expenses.spentAt, from),
         lte(expenses.spentAt, to),
       ),

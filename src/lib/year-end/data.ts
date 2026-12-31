@@ -23,6 +23,7 @@ import {
   yearEndRuns,
   type Company,
 } from "@/db/schema";
+import { expenseCountsAsCost } from "@/lib/expenses/accounts-scope";
 import {
   creditNoteInPack,
   expenseInPack,
@@ -117,7 +118,7 @@ export type PackExpense = {
   spentAt: string | null;
   amountPence: number;
   vatPence: number;
-  status: "recorded" | "reimbursable" | "reimbursed" | "company_paid" | "pending";
+  status: "recorded" | "reimbursable" | "reimbursed" | "company_paid" | "pending" | "disallowed";
   paidByUserId: string | null;
   billable: boolean;
   billableClientName: string | null;
@@ -138,6 +139,9 @@ export type PackExpense = {
   /** The reimbursement run it was paid back in, if any, and when that was paid. */
   reimbursementId: string | null;
   reimbursementPaidOn: string | null;
+  /** The UK date the claim was marked as not allowed, and why. Null while it is allowed. */
+  disallowedOn: string | null;
+  disallowedReason: string | null;
   bank: PackBankMatch | null;
   receipts: PackReceipt[];
 };
@@ -320,7 +324,7 @@ export async function earliestRecordDate(companyId: string): Promise<string | nu
     db
       .select({ d: sql<string | null>`min(${expenses.spentAt})` })
       .from(expenses)
-      .where(and(eq(expenses.companyId, companyId), expenseInPack)),
+      .where(and(eq(expenses.companyId, companyId), expenseCountsAsCost)),
     db
       .select({ d: sql<string | null>`min(${bankTransactions.bookedAt})` })
       .from(bankTransactions)
@@ -664,7 +668,7 @@ export async function loadYearEndData(
   // end (it may still have been owed then), and anything whose bank payment fell
   // in the period (cash basis counts it then; the bank tab names it either way),
   // and anything spent earlier whose covered period runs into this one (a
-  // prepayment brought forward).
+  // prepayment brought forward), and any claim marked as not allowed in it.
 
   const inPaidRun = sql`${expenses.id} in (
     select ri.expense_id from reimbursement_items ri
@@ -708,6 +712,7 @@ export async function loadYearEndData(
             sql`${expenses.spentAt} <= ${period.to}`,
           ),
           paidFromBankInPeriod,
+          dateIn(londonDate(expenses.disallowedAt), period),
           and(
             sql`${expenses.spentAt} < ${period.from}`,
             sql`${expenses.coversTo} >= ${period.from}`,
@@ -764,6 +769,8 @@ export async function loadYearEndData(
         createdAt: e.createdAt,
         reimbursementId,
         reimbursementPaidOn: paidOn,
+        disallowedOn: e.disallowedAt ? todayIsoDate(e.disallowedAt) : null,
+        disallowedReason: e.disallowedReason,
         bank: expenseBank.get(e.id) ?? null,
         receipts: (receiptsByExpense.get(e.id) ?? []).map(({ expenseId: _e, ...r }) => r),
       },
@@ -815,7 +822,7 @@ export async function loadYearEndData(
     .where(
       and(
         eq(expenses.companyId, companyId),
-        expenseInPack,
+        expenseCountsAsCost,
         sql`${expenses.spentAt} < ${period.from}`,
         firstExport
           ? or(enteredInOrAfterPeriod, gt(expenses.createdAt, firstExport))

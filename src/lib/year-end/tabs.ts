@@ -10,6 +10,7 @@ export const TAB = {
   otherIncome: "Other income",
   expenses: "Expenses",
   reimbursements: "Reimbursements",
+  notAllowed: "Claims not allowed",
   bank: "Bank transactions",
   shares: "Shareholders and dividends",
   outside: "Outside the period",

@@ -43,6 +43,13 @@ import { getOrCreateCompanySettings } from "@/lib/settings/queries";
 import { getPaymentSourceSuggestions } from "@/lib/expenses/payment-source-queries";
 import { paymentSourceListLabel } from "@/lib/expenses/payment-source";
 import { DisplayDate } from "@/components/date-format-provider";
+import {
+  ClaimBulkActions,
+  ClaimSelectionProvider,
+  SelectAllClaims,
+  SelectClaim,
+} from "@/components/expenses/disallow";
+import { canDisallow } from "@/lib/expenses/disallow-rules";
 import { ManageLabelsButton } from "@/components/labels/manage-labels";
 import { RowLabels } from "@/components/labels/row-labels";
 import { RowNote } from "@/components/labels/row-note";
@@ -111,6 +118,9 @@ export default async function ExpensesPage({
     scope === "pack"
       ? listed.map((r) => ({ ...forAccountant(r), createdByName: null }))
       : listed;
+
+  const canMarkNotAllowed = allows("claims:correct") && entityType === "limited_company";
+  const claims = canMarkNotAllowed ? listed.filter((r) => canDisallow(r.status)) : [];
 
   const queries = await recordQueriesFor(role, companyId, "expense", rows.map((r) => r.id));
 
@@ -243,10 +253,25 @@ export default async function ExpensesPage({
             />
           )
         ) : (
-          <>
+          <ClaimSelectionProvider
+            key={expenseListSearchParams(params).toString()}
+            claims={claims.map((c) => ({
+              id: c.id,
+              status: c.status,
+              spentAt: c.spentAt,
+              amountPence: c.amountPence,
+              paidByName: c.paidByName,
+            }))}
+          >
+          <ClaimBulkActions openingBalancesAsAt={settings.openingBalancesAsAt} />
           <Table>
             <THead>
               <TR>
+                {canMarkNotAllowed ? (
+                  <TH className="w-8 pr-0">
+                    <SelectAllClaims />
+                  </TH>
+                ) : null}
                 <TH className="w-8 pr-0">
                   <span className="sr-only">Notes and queries</span>
                 </TH>
@@ -265,8 +290,19 @@ export default async function ExpensesPage({
               {rows.map((e) => (
                 <TR
                   key={e.id}
-                  className={e.status === "pending" ? "bg-warning/10 hover:bg-warning/15" : undefined}
+                  className={
+                    e.status === "pending"
+                      ? "bg-warning/10 hover:bg-warning/15"
+                      : e.status === "disallowed"
+                        ? "text-muted"
+                        : undefined
+                  }
                 >
+                  {canMarkNotAllowed ? (
+                    <TD className="w-8 pr-0">
+                      <SelectClaim id={e.id} label={`${formatExpenseRef(e.refNumber)} ${e.description}`} />
+                    </TD>
+                  ) : null}
                   <TD
                     className={
                       e.status === "pending"
@@ -342,12 +378,14 @@ export default async function ExpensesPage({
                       </span>
                     )}
                   </TD>
-                  <TD className="text-right font-medium">{e.amountFormatted}</TD>
+                  <TD className={e.status === "disallowed" ? "text-right line-through" : "text-right font-medium"}>
+                    {e.amountFormatted}
+                  </TD>
                 </TR>
               ))}
             </TBody>
           </Table>
-          </>
+          </ClaimSelectionProvider>
         )}
         <ListPagination
           {...paging}

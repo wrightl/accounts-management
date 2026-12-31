@@ -17,6 +17,7 @@ import { matchOfCompany } from "@/lib/bank/match-scope";
 import { bankListWhere, listBankTransactions } from "@/lib/bank/queries";
 import { formatIsoDateUk, todayIsoDate } from "@/lib/dates";
 import { EXPENSE_STATUS_FILTER_OPTIONS } from "@/lib/expenses/list-params";
+import { expenseCountsAsCost } from "@/lib/expenses/accounts-scope";
 import { expenseStatusLabel, type ExpenseStatus } from "@/lib/expenses/categories";
 import { getExpenseDetail } from "@/lib/expenses/queries";
 import { getDirectorLoanAccounts, listDirectorLoanEntryPage } from "@/lib/ledger/queries";
@@ -86,7 +87,7 @@ export const EXPENSE_TOOLS: readonly AssistantTool[] = [
   defineTool({
     name: "search_expenses",
     description:
-      "List expenses, with the total of all matches. Every filter is optional: dates, text (description, category or EXP reference), status, and who paid. Each shows its status, who paid and any reimbursement it's on. Statuses: reimbursable (someone paid personally and is still owed), reimbursed, company_paid, recorded, and pending (waiting for review, so not counted in the books and left out unless asked for).",
+      "List expenses, with the total of all matches. Every filter is optional: dates, text (description, category or EXP reference), status, and who paid. Each shows its status, who paid and any reimbursement it's on. Statuses: reimbursable (someone paid personally and is still owed), reimbursed, company_paid, recorded, pending (waiting for review) and disallowed (a claim marked as not allowed). The last two aren't counted in the books, so they are left out unless asked for by status.",
     permission: "records:read",
     href: "/expenses",
     inputSchema: z.object({
@@ -106,8 +107,8 @@ export const EXPENSE_TOOLS: readonly AssistantTool[] = [
       const where = and(
         eq(expenses.companyId, companyId),
         // Pending expenses are the team's unfinished work, so never an accountant's to see.
-        recordScope === "pack" || status !== "pending" ? expenseInPack : undefined,
-        status ? eq(expenses.status, status) : undefined,
+        recordScope === "pack" ? expenseInPack : undefined,
+        status ? eq(expenses.status, status) : expenseCountsAsCost,
         from ? gte(expenses.spentAt, from) : undefined,
         to ? lte(expenses.spentAt, to) : undefined,
         pattern
@@ -183,7 +184,7 @@ export const EXPENSE_TOOLS: readonly AssistantTool[] = [
   defineTool({
     name: "get_expense",
     description:
-      "One expense in full by its EXP reference: amount, VAT, status, who paid, client, receipts, the reimbursement it's on and the bank payment it's matched to.",
+      "One expense in full by its EXP reference: amount, VAT, status, who paid, client, receipts, why a claim isn't allowed, the reimbursement it's on and the bank payment it's matched to.",
     permission: "records:read",
     href: "/expenses",
     inputSchema: z.object({ reference: z.string().min(1).max(20).describe("Such as EXP-0156") }),
@@ -212,7 +213,7 @@ export const EXPENSE_TOOLS: readonly AssistantTool[] = [
         .limit(1);
       const detail = row ? await getExpenseDetail(companyId, row.id, recordScope) : null;
       if (!row || !detail) return missing;
-      const { expense, paidBy, client, receipts } = detail;
+      const { expense, paidBy, client, receipts, disallowedByName } = detail;
       sources.push(`Expense ${formatExpenseRef(expense.refNumber)}`);
       return {
         reference: formatExpenseRef(expense.refNumber),
@@ -222,6 +223,16 @@ export const EXPENSE_TOOLS: readonly AssistantTool[] = [
         amount: expense.amountFormatted,
         vat: formatGBP(expense.vatPence),
         status: expenseStatusLabel(expense.status),
+        ...(expense.disallowedAt
+          ? {
+              notAllowed: {
+                reason: expense.disallowedReason,
+                markedOn: todayIsoDate(expense.disallowedAt),
+                markedBy: disallowedByName,
+                effect: "Left out of costs, tax and director's loans",
+              },
+            }
+          : {}),
         paidBy: paidBy ? paidBy.name || paidBy.email : null,
         client: client ? client.companyName || client.name : null,
         rechargeToClient: expense.billable,
@@ -319,6 +330,11 @@ export const EXPENSE_TOOLS: readonly AssistantTool[] = [
           status: expenseStatusLabel(e.status),
         })),
         expensesTotal: formatGBP(itemsPence),
+        ...(detail.disallowedPence > 0
+          ? {
+              notAllowed: `${formatGBP(detail.disallowedPence)} of this paid claims since marked as not allowed, so it became money they owe the company. directors_loans has what is left to pay back`,
+            }
+          : {}),
         ...(itemsPence === run.totalPence
           ? {}
           : { difference: `${formatGBP(run.totalPence - itemsPence)} isn't explained by the expenses listed` }),

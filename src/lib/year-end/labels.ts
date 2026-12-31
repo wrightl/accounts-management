@@ -19,6 +19,8 @@ export function expenseStatusText(
       return "Reimbursed";
     case "company_paid":
       return `Paid by ${businessWord(options.isLimited)}`;
+    case "disallowed":
+      return "Not allowed";
     default:
       return humanise(status);
   }

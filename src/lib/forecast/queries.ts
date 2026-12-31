@@ -1,7 +1,7 @@
 import "server-only";
 import { latestStoredRates } from "@/lib/document-rate";
 import { toSterlingPence } from "@/lib/currency";
-import { and, eq, gt, gte, inArray, isNotNull, lte, ne, sum } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, isNotNull, lte, sum } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   bankAccounts,
@@ -14,6 +14,7 @@ import {
   payments,
   recurringInvoices,
 } from "@/db/schema";
+import { expenseCountsAsCost } from "@/lib/expenses/accounts-scope";
 import { rowOfCompany } from "@/lib/tenant-scope";
 import { listMilestonesReadyToBill } from "@/lib/close/checklist";
 import { clientDisplayNameSql } from "@/lib/clients/sql";
@@ -213,7 +214,7 @@ async function weeklySpend(companyId: string, today: string) {
     .where(
       and(
         eq(expenses.companyId, companyId),
-        ne(expenses.status, "pending"),
+        expenseCountsAsCost,
         gt(expenses.spentAt, from),
         lte(expenses.spentAt, today),
       ),

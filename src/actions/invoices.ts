@@ -34,7 +34,11 @@ import { periodLockError } from "@/lib/period-lock";
 import { checkPeriodOpen } from "@/lib/period-lock-queries";
 import { getCompanySettings, getOrCreateCompanySettings } from "@/lib/settings/queries";
 import { onlinePaymentsStatus } from "@/lib/payments/online-status";
-import { checkRebillExpenses } from "@/lib/profitability/queries";
+import {
+  checkRebillExpenses,
+  holdRebilledExpenses,
+  RebillChangedError,
+} from "@/lib/profitability/queries";
 import type { ActionResult } from "@/actions/result";
 
 export async function createInvoice(formData: FormData): Promise<ActionResult> {
@@ -108,7 +112,8 @@ export async function updateInvoice(
       const priced = await invoiceCurrencyFields(parsed.data, issueDate, lineValues);
       if (!priced.ok) return priced;
 
-      await db.transaction(async (tx) => {
+      const save = () => db.transaction(async (tx) => {
+        await holdRebilledExpenses(tx, companyId, rebilledExpenseIds(lineValues));
         await tx
           .update(invoices)
           .set({
@@ -131,6 +136,12 @@ export async function updateInvoice(
           lineValues.map((l) => ({ ...l, invoiceId: id })),
         );
       });
+      try {
+        await save();
+      } catch (e) {
+        if (e instanceof RebillChangedError) return { ok: false, error: e.message };
+        throw e;
+      }
 
       return { ok: true, id };
     },

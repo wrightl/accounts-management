@@ -111,7 +111,9 @@ export function buildWorkbook(
     return row == null ? undefined : { sheet, row };
   };
   const toInvoice = (number: string | null | undefined) => at(TAB.sales, invoiceRow, number);
-  const toExpense = (id: string | null | undefined) => at(TAB.expenses, expenseRow, id);
+  const notAllowedRow = new Map<string, number>();
+  const toExpense = (id: string | null | undefined) =>
+    at(TAB.expenses, expenseRow, id) ?? at(TAB.notAllowed, notAllowedRow, id);
   const toBank = (id: string | null | undefined) => at(TAB.bank, bankRow, id);
 
   // --- Sales invoices --------------------------------------------------------
@@ -332,6 +334,42 @@ export function buildWorkbook(
     expenseRows,
   );
 
+  // --- Claims not allowed ---------------------------------------------------------
+
+  const notAllowed = detailTab(
+    TAB.notAllowed,
+    `Claims the ${business} has marked as not allowed, listed if they were spent, paid back or marked in the period. None of them is counted anywhere else in this pack. Anything already paid back became money the person owed the ${business}.`,
+    [
+      { key: "date", header: "Date spent" },
+      { key: "ref", header: "Ref" },
+      { key: "description", header: "Description" },
+      { key: "category", header: "Category" },
+      { key: "paidBy", header: "Paid by" },
+      { key: "amount", header: "Amount (£)", total: true, keep: true },
+      { key: "reimbursed", header: "Date paid back" },
+      { key: "marked", header: "Date marked not allowed" },
+      { key: "reason", header: "Reason" },
+      { key: "receipt", header: "Receipt file" },
+    ],
+    placeRows(
+      figures.claimsNotAllowed.map((e): Keyed =>
+        keyed(e.id, {
+          date: day(e.spentAt),
+          ref: ref(e),
+          description: e.description,
+          category: e.category ?? NO_CATEGORY,
+          paidBy: personName(e.paidByUserId),
+          amount: money(e.amountPence),
+          reimbursed: day(e.reimbursementPaidOn),
+          marked: day(e.disallowedOn),
+          reason: e.disallowedReason,
+          receipt: receiptCell(e),
+        }),
+      ),
+      notAllowedRow,
+    ),
+  );
+
   // --- Reimbursements -----------------------------------------------------------
 
   // A sole trader repaying themselves is drawings, not a reimbursement.
@@ -368,7 +406,12 @@ export function buildWorkbook(
           spent: day(e.spentAt),
           description: e.description,
           amount: money(e.amountPence),
-          note: e.spentAt && e.spentAt < period.from ? "Dated before this period" : null,
+          note:
+            e.status === "disallowed"
+              ? `Not allowed: see the ${TAB.notAllowed} tab`
+              : e.spentAt && e.spentAt < period.from
+                ? "Dated before this period"
+                : null,
         })),
       ];
     });
@@ -1180,6 +1223,8 @@ export function buildWorkbook(
     [TAB.otherIncome, otherIncome.sheet, true],
     [TAB.expenses, expenses.sheet, true],
     [TAB.reimbursements, reimbursementsSheet, true],
+    // Listed only when there are some: most businesses never mark one.
+    [TAB.notAllowed, notAllowed.sheet, false],
     [TAB.bank, bank.sheet, true],
     [TAB.shares, sharesSheet, isLimited],
     [TAB.outside, outsideSheet, true],

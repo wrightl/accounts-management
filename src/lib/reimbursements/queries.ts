@@ -213,6 +213,11 @@ export async function getReimbursementDetail(
   return {
     ...run,
     totalFormatted: formatGBP(run.reimbursement.totalPence),
+    /** The part of the run that paid claims since marked as not allowed. */
+    disallowedPence: items.reduce(
+      (t, i) => t + (i.expense.status === "disallowed" ? i.expense.amountPence : 0),
+      0,
+    ),
     items: items.map((i) => ({
       itemId: i.itemId,
       expense: {
