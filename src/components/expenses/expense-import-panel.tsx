@@ -115,7 +115,7 @@ export function ExpenseImportButton({
       >
         <p className="text-sm text-muted">
           Columns: date, description, amount_gbp (or miles), category, paid_by (email or name),
-          status (optional).
+          status (optional), vehicle for miles (optional: car, van, motorcycle or bicycle).
         </p>
 
         <form

@@ -123,6 +123,10 @@ export type PackExpense = {
   billableClientName: string | null;
   mileageMiles: number | null;
   mileageRatePence: number | null;
+  /** Miles past 10,000 in the tax year, and their rate. Null when there are none. */
+  lowerRateMiles: number | null;
+  lowerRatePence: number | null;
+  vehicleType: string | null;
   coversFrom: string | null;
   coversTo: string | null;
   note: string | null;
@@ -744,6 +748,9 @@ export async function loadYearEndData(
         billableClientName,
         mileageMiles: e.mileageMiles,
         mileageRatePence: e.mileageRatePence,
+        lowerRateMiles: e.lowerRateMiles,
+        lowerRatePence: e.lowerRatePence,
+        vehicleType: e.vehicleType,
         coversFrom: e.coversFrom,
         coversTo: e.coversTo,
         note: sharedNote(e),

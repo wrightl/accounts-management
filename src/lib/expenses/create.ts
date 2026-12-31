@@ -10,7 +10,15 @@ import {
   UNSUPPORTED_CURRENCY_ERROR,
 } from "@/lib/expenses/currency";
 import { FORM_FIELD_ERROR_SUMMARY } from "@/lib/validation/field-errors";
-import { appendMileageDescription, mileagePolicyOf, withMileagePolicy } from "@/lib/expenses/mileage";
+import {
+  appendMileageDescription,
+  fullRateMilesLeft,
+  mileagePolicyOf,
+  vehicleError,
+  vehicleTypeOf,
+  withMileagePolicy,
+} from "@/lib/expenses/mileage";
+import { listMileageClaimed, lockMileageClaims, mileageOwnerId } from "@/lib/expenses/mileage-claimed";
 import { resolveExpenseProject } from "@/lib/expenses/project";
 import type { ReviewContext } from "@/lib/expenses/review";
 import {
@@ -52,28 +60,23 @@ export async function createExpenseRecord(
   const converted = await withSterlingAmount(input, { required: true });
   if (!converted.ok) return converted;
   const company = await getOrCreateCompanySettings(companyId);
-  const data = withMileagePolicy(converted.data, mileagePolicyOf(company));
-  const {
-    amountPence,
-    resolvedMileageMiles: mileageMiles,
-    resolvedMileageRatePence: mileageRatePence,
-  } = data;
-
-  let description = data.description;
-  if (mileageMiles != null && mileageRatePence != null) {
-    description = appendMileageDescription(description, mileageMiles, mileageRatePence);
+  const policy = mileagePolicyOf(company);
+  const parsed = converted.data;
+  if (parsed.useMileage) {
+    const error = vehicleError(policy, vehicleTypeOf(parsed.vehicleType));
+    if (error) return { ok: false, error: FORM_FIELD_ERROR_SUMMARY, fieldErrors: { vehicleType: error } };
   }
 
-  const locked = periodLockError(company.booksLockedThrough, data.spentAt);
+  const locked = periodLockError(company.booksLockedThrough, parsed.spentAt);
   if (locked) return { ok: false, error: locked };
   const paidByDefault =
-    data.status === "reimbursable"
-      ? (data.paidByUserId ?? localUserId)
-      : data.paidByUserId;
+    parsed.status === "reimbursable"
+      ? (parsed.paidByUserId ?? localUserId)
+      : parsed.paidByUserId;
   const normalized = opts.pending
     ? { ok: true as const, status: "pending" as const, paidByUserId: null }
     : normalizeExpensePaymentFields({
-        status: data.status,
+        status: parsed.status,
         paidByUserId: paidByDefault,
       });
   if (!normalized.ok) {
@@ -87,57 +90,84 @@ export async function createExpenseRecord(
   const payer = await checkPayerInCompany(companyId, normalized.paidByUserId);
   if (!payer.ok) return payer;
 
-  const project = await resolveExpenseProject(companyId, data);
+  const project = await resolveExpenseProject(companyId, parsed);
   if (!project.ok) return project;
 
   // Mileage is outside the scope of VAT; otherwise use the posted code or rate when registered.
-  const tax = expenseTax(company, data);
-  let vat;
-  try {
-    vat = resolveExpenseVat({
+  const tax = expenseTax(company, parsed);
+  const ownerId = parsed.useMileage ? await mileageOwnerId(companyId) : null;
+
+  const insert = async (db: Pick<ReturnType<typeof getDb>, "insert">, milesLeft: number) => {
+    const data = withMileagePolicy(parsed, policy, milesLeft);
+    const { amountPence, resolvedMileageMiles: mileageMiles, resolvedMileageRatePence: mileageRatePence } = data;
+    const { mileageVehicle: vehicleType, lowerRateMiles, lowerRatePence } = data;
+    const description =
+      mileageMiles != null && mileageRatePence != null
+        ? appendMileageDescription(data.description, mileageMiles, {
+            ratePence: mileageRatePence,
+            lowerRateMiles,
+            lowerRatePence,
+          })
+        : data.description;
+    const vat = resolveExpenseVat({
       amountPence,
       vatRate: tax.vatRate,
       currency: data.foreignCurrency,
       posted: data,
     });
+    const [row] = await db
+      .insert(expenses)
+      .values({
+        companyId,
+        description,
+        category: data.category || null,
+        spentAt: data.spentAt || null,
+        amountPence,
+        ...tax,
+        ...vat,
+        ...(vat.vatPenceSource === "receipt" ? { receiptVatPence: vat.vatPence } : {}),
+        status: normalized.status,
+        billable: data.billable,
+        clientId: project.clientId,
+        orderId: project.orderId,
+        paidByUserId: normalized.paidByUserId,
+        mileageMiles,
+        mileageRatePence,
+        vehicleType,
+        lowerRateMiles,
+        lowerRatePence,
+        coversFrom: data.coversFrom ?? null,
+        coversTo: data.coversTo ?? null,
+        detectedCurrency: data.foreignCurrency,
+        originalAmountMinor: data.originalAmountMinor,
+        createdByUserId: localUserId,
+        submittedByUserId: opts.pending ? localUserId : null,
+        clientRequestId: opts.clientRequestId ?? null,
+        ...(opts.statedPaymentSource
+          ? {
+              statedPaymentSource: opts.statedPaymentSource.source,
+              statedPaymentSourceVia: opts.statedPaymentSource.via,
+            }
+          : {}),
+      })
+      .returning({ id: expenses.id });
+    return row!;
+  };
+
+  let row: { id: string };
+  try {
+    row = parsed.useMileage
+      ? await getDb().transaction(async (tx) => {
+          await lockMileageClaims(tx, companyId);
+          const claimed = await listMileageClaimed(companyId, ownerId, { db: tx });
+          const driverId = normalized.paidByUserId ?? ownerId ?? localUserId;
+          return insert(tx, fullRateMilesLeft(claimed, driverId, parsed.spentAt));
+        })
+      : await insert(getDb(), 0);
   } catch (e) {
     if (e instanceof ExpenseVatError) return { ok: false, error: e.message, fieldErrors: { vatPounds: e.message } };
     throw e;
   }
-
-  const [row] = await getDb()
-    .insert(expenses)
-    .values({
-      companyId,
-      description,
-      category: data.category || null,
-      spentAt: data.spentAt || null,
-      amountPence,
-      ...tax,
-      ...vat,
-      ...(vat.vatPenceSource === "receipt" ? { receiptVatPence: vat.vatPence } : {}),
-      status: normalized.status,
-      billable: data.billable,
-      clientId: project.clientId,
-      orderId: project.orderId,
-      paidByUserId: normalized.paidByUserId,
-      mileageMiles,
-      mileageRatePence,
-      coversFrom: data.coversFrom ?? null,
-      coversTo: data.coversTo ?? null,
-      detectedCurrency: data.foreignCurrency,
-      originalAmountMinor: data.originalAmountMinor,
-      createdByUserId: localUserId,
-      submittedByUserId: opts.pending ? localUserId : null,
-      clientRequestId: opts.clientRequestId ?? null,
-      ...(opts.statedPaymentSource
-        ? {
-            statedPaymentSource: opts.statedPaymentSource.source,
-            statedPaymentSourceVia: opts.statedPaymentSource.via,
-          }
-        : {}),
-    })
-    .returning({ id: expenses.id });
 
   await refreshExpenseBankSuggestion(companyId, row.id);
 

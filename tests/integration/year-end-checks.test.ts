@@ -500,3 +500,30 @@ describe("namesAnotherPeriod", () => {
     expect(namesAnotherPeriod(description, spentAt)).toBe(expected);
   });
 });
+
+describe("mileage alongside vehicle costs", () => {
+  it("lists a sole trader's vehicle costs only once they also claim mileage", async () => {
+    const seeded = await soleTrader();
+    const key = "mileage-and-vehicle-costs";
+    const spend = { companyId: seeded.companyId, spentAt: "2025-07-01", status: "company_paid" as const };
+    await db.insert(expenses).values({
+      ...spend,
+      description: "Petrol",
+      category: "Vehicle and fuel",
+      amountPence: 4_000,
+    });
+    const before = await checksFor(seeded.companyId, TAX_YEAR);
+    expect(before.texts(key)).toEqual([]);
+
+    await db.insert(expenses).values({
+      ...spend,
+      description: "Client visit",
+      category: "Mileage",
+      amountPence: 4_500,
+      mileageMiles: 100,
+      mileageRatePence: 45,
+    });
+    const after = await checksFor(seeded.companyId, TAX_YEAR);
+    expect(after.texts(key)).toEqual([expect.stringContaining("Petrol · £40.00")]);
+  });
+});

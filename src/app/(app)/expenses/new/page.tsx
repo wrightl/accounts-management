@@ -2,6 +2,7 @@ import { mileagePolicyOf } from "@/lib/expenses/mileage";
 import { cookies } from "next/headers";
 import { guardTenantPage, hasPermission } from "@/lib/auth";
 import { listClients } from "@/lib/clients/queries";
+import { listMileageClaimed, mileageOwnerId } from "@/lib/expenses/mileage-claimed";
 import { listFounders } from "@/lib/expenses/queries";
 import { ExpenseForm } from "@/components/expenses/expense-form";
 import { PageHeader } from "@/components/ui/page-header";
@@ -22,15 +23,17 @@ export default async function NewExpensePage({
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
   const { status, clientId, orderId, bankTransactionId, returnTo } = await searchParams;
-  const { companyId } = await guardTenantPage("accounts:write");
+  const { companyId, localUserId } = await guardTenantPage("accounts:write");
+  const mileageOwner = await mileageOwnerId(companyId);
   const canWrite = await hasPermission("accounts:write");
 
-  const [founders, clients, orders, settings, ocr] = await Promise.all([
+  const [founders, clients, orders, settings, ocr, mileageClaimed] = await Promise.all([
     listFounders(companyId),
     listClients(companyId),
     listOrderOptions(companyId),
     getOrCreateCompanySettings(companyId),
     getReceiptOcrSettings(),
+    listMileageClaimed(companyId, mileageOwner),
   ]);
 
   const [bankTx, bankLinkError] = bankTransactionId
@@ -86,6 +89,8 @@ export default async function NewExpensePage({
         canWrite={canWrite}
         defaultStatus={status === "reimbursable" ? "reimbursable" : ""}
         mileagePolicy={mileagePolicyOf(settings)}
+        mileageClaimed={mileageClaimed}
+        defaultDriverId={mileageOwner ?? localUserId}
         receiptOcrProvider={ocr.provider ?? "local"}
         receiptOcrModel={ocr.model}
         vatRegistered={settings.vatRegistered}

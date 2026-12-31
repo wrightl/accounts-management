@@ -190,3 +190,44 @@ describe("mileage claims", () => {
     expect(miles()).toBeNull();
   });
 });
+
+describe("mileage past 10,000 miles", () => {
+  function renderClaim(rateEditable: boolean) {
+    render(
+      <AlertProvider>
+        <ExpenseForm
+          mode="edit"
+          expense={{ ...saved, spentAt: "2026-06-02", category: "Travel" }}
+          founders={[]}
+          clients={[]}
+          canWrite
+          mileagePolicy={{ rateEditable, lowerRatePence: null }}
+          mileageClaimed={[{ driverId: "me", taxYear: 2026, miles: 9_940 }]}
+          defaultDriverId="me"
+        />
+      </AlertProvider>,
+    );
+    fireEvent.click(screen.getByLabelText(/Log as mileage allowance/));
+    type(/^Miles/, "100");
+  }
+
+  it("shows the miles at each rate and the amount, and one rate for a motorcycle", () => {
+    renderClaim(false);
+    expect(screen.getByTestId("mileage-split").textContent).toContain("60 miles at 55p, 40 miles at 25p");
+    expect(screen.getByText("£43.00")).toBeTruthy();
+
+    choose(/^Vehicle/, "Motorcycle");
+    expect(screen.queryByTestId("mileage-split")).toBeNull();
+    expect(screen.getByText("£24.00")).toBeTruthy();
+  });
+
+  it("offers bicycles to limited companies only", () => {
+    renderClaim(false);
+    fireEvent.click(screen.getByLabelText(/^Vehicle/));
+    expect(screen.queryByRole("option", { name: "Bicycle" })).toBeNull();
+    cleanup();
+    renderClaim(true);
+    choose(/^Vehicle/, "Bicycle");
+    expect(screen.getByText("£20.00")).toBeTruthy();
+  });
+});

@@ -1,3 +1,4 @@
+import { MILEAGE_CATEGORY } from "@/lib/expenses/categories";
 import { REFUND_INCOME_CATEGORY } from "@/lib/bank/credit-explain";
 import { formatIsoDateUk } from "@/lib/dates";
 import { formatGBP } from "@/lib/money";
@@ -313,6 +314,17 @@ export function runChecks(
       .filter((e) => e.receipts.length === 0 && !e.mileageMiles)
       .map((e) => expenseItem(e)),
   );
+  if (!isLimited) {
+    // Simplified expenses replace a vehicle's actual costs, so having both is only right for two vehicles.
+    const hasMileage = relevantExpenses.some((e) => e.category === MILEAGE_CATEGORY);
+    add(
+      "mileage-and-vehicle-costs",
+      "Vehicle and fuel costs alongside mileage claims (HMRC doesn't allow both for the same vehicle)",
+      hasMileage
+        ? relevantExpenses.filter((e) => e.category === "Vehicle and fuel").map((e) => expenseItem(e))
+        : [],
+    );
+  }
   add(
     "expenses-other-period",
     "Expenses whose description names a different month or year from the spend date",

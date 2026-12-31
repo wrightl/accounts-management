@@ -4,7 +4,7 @@ import { Check, Trash2, X } from "lucide-react";
 import { ClientSelect } from "@/components/clients/client-select";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { useAlert } from "@/components/ui/alert-dialog";
 import { FieldError, Input, Label, Select, Textarea } from "@/components/ui/form";
@@ -18,10 +18,19 @@ import { categoryOptionGroups, findCategory } from "@/lib/categories/catalogue";
 import { categoryOptions } from "@/components/ui/category-options";
 
 import {
+  FULL_RATE_MILES,
+  fullRateMilesLeft,
   hmrcMileageRatePence,
-  mileageAmountPence,
+  mileageParts,
+  priceMileageClaim,
   suggestedMileageRatePence,
+  VEHICLE_LABELS,
+  VEHICLE_TYPES,
+  vehicleError,
+  vehicleTypeOf,
+  type MileageClaimed,
   type MileagePolicy,
+  type VehicleType,
 } from "@/lib/expenses/mileage";
 import {
   createExpense,
@@ -76,6 +85,8 @@ function dayBeforeNextYear(iso: string): string {
 
 type ExpenseStatusOption = "" | "recorded" | "reimbursable" | "company_paid";
 
+const NO_MILEAGE_CLAIMED: readonly MileageClaimed[] = [];
+
 export function ExpenseForm({
   mode,
   expense,
@@ -84,6 +95,8 @@ export function ExpenseForm({
   canWrite,
   defaultStatus = "",
   mileagePolicy,
+  mileageClaimed = NO_MILEAGE_CLAIMED,
+  defaultDriverId = null,
   receiptOcrProvider = "local",
   receiptOcrModel,
   vatRegistered = false,
@@ -124,6 +137,9 @@ export function ExpenseForm({
     submittedByUserId?: string | null;
     mileageMiles?: number | null;
     mileageRatePence?: number | null;
+    vehicleType?: string | null;
+    lowerRateMiles?: number | null;
+    lowerRatePence?: number | null;
     coversFrom?: string | null;
     coversTo?: string | null;
   };
@@ -141,6 +157,10 @@ export function ExpenseForm({
   defaultStatus?: ExpenseStatusOption;
   /** How this business sets mileage rates: HMRC's by journey date, or its own for a company. */
   mileagePolicy: MileagePolicy;
+  /** Full rate car and van miles in the business's other claims, by person and tax year. */
+  mileageClaimed?: readonly MileageClaimed[];
+  /** Whose miles they are when nobody is picked as the payer. */
+  defaultDriverId?: string | null;
   receiptOcrProvider?: string;
   receiptOcrModel?: string;
   vatRegistered?: boolean;
@@ -209,15 +229,18 @@ export function ExpenseForm({
   const [rateEdited, setRateEdited] = useState(savedRatePence != null);
   const [rateInput, setRateInput] = useState(savedRatePence != null ? String(savedRatePence) : "");
   const [useHmrcRate, setUseHmrcRate] = useState(false);
-  const hmrcRateForDate = hmrcMileageRatePence(spentAt);
+  const [vehicle, setVehicle] = useState<VehicleType>(vehicleTypeOf(expense?.vehicleType));
+  const savedVehicle = vehicleTypeOf(expense?.vehicleType);
+  const hmrcRateForDate = hmrcMileageRatePence(spentAt, vehicle);
   const savedClaimUnchanged =
     savedRatePence != null &&
+    savedVehicle === vehicle &&
     expense?.spentAt === spentAt &&
     expense?.mileageMiles === Math.round(Number(mileageMiles));
   const mileageRatePence = mileagePolicy.rateEditable
     ? rateEdited
       ? rateInput
-      : String(suggestedMileageRatePence(mileagePolicy, spentAt))
+      : String(suggestedMileageRatePence(mileagePolicy, spentAt, vehicle))
     : String(savedClaimUnchanged && !useHmrcRate ? savedRatePence : hmrcRateForDate);
   const [amountPounds, setAmountPounds] = useState(() => {
     if (expense) return String(penceToPounds(expense.amountPence));
@@ -298,19 +321,38 @@ export function ExpenseForm({
     return fromBankTransaction ? "company_paid" : defaultStatus;
   });
 
-  const computedMileagePence = useMemo(() => {
+  const mileagePrice = (() => {
     if (!useMileage) return null;
     const miles = Number(mileageMiles);
     const rate = Number(mileageRatePence);
     if (!Number.isFinite(miles) || miles <= 0 || !Number.isFinite(rate) || rate <= 0) {
       return null;
     }
-    try {
-      return mileageAmountPence(miles, rate);
-    } catch {
-      return null;
-    }
-  }, [useMileage, mileageMiles, mileageRatePence]);
+    const driverId = (status === "company_paid" ? "" : paidByUserId) || defaultDriverId;
+    // The server works this out again when it saves.
+    return priceMileageClaim(
+      mileagePolicy,
+      {
+        date: spentAt || null,
+        miles,
+        postedRatePence: rate,
+        vehicle,
+        fullRateMilesLeft: fullRateMilesLeft(mileageClaimed, driverId, spentAt),
+      },
+      expense && savedRatePence != null
+        ? {
+            date: expense.spentAt,
+            miles: expense.mileageMiles ?? null,
+            ratePence: savedRatePence,
+            vehicle: savedVehicle,
+            lowerRateMiles: expense.lowerRateMiles ?? null,
+            lowerRatePence: expense.lowerRatePence ?? null,
+            sameDriver: (expense.paidByUserId ?? defaultDriverId) === driverId,
+          }
+        : null,
+    );
+  })();
+  const computedMileagePence = mileagePrice?.amountPence ?? null;
 
   const foreign = currency !== "GBP" && !useMileage;
   const rateKey = `${currency}:${spentAt}`;
@@ -373,6 +415,7 @@ export function ExpenseForm({
     useMileage,
     mileageMiles,
     mileageRatePence,
+    vehicle,
     sterlingPounds,
     vatRate,
     taxCode,
@@ -444,6 +487,7 @@ export function ExpenseForm({
       formData.set("useMileage", "true");
       formData.set("mileageMiles", mileageMiles);
       formData.set("mileageRatePence", mileageRatePence);
+      formData.set("vehicleType", vehicle);
       formData.set(
         "amountPounds",
         computedMileagePence != null ? String(penceToPounds(computedMileagePence)) : "",
@@ -553,6 +597,7 @@ export function ExpenseForm({
       formData.set("useMileage", "true");
       formData.set("mileageMiles", mileageMiles);
       formData.set("mileageRatePence", mileageRatePence);
+      formData.set("vehicleType", vehicle);
       formData.set(
         "amountPounds",
         computedMileagePence != null ? String(penceToPounds(computedMileagePence)) : "",
@@ -835,6 +880,29 @@ export function ExpenseForm({
           </div>
           {useMileage && (
             <div className="grid gap-4 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <Label htmlFor="vehicleType">Vehicle</Label>
+                <Select
+                  id="vehicleType"
+                  value={vehicle}
+                  onChange={(e) => {
+                    setVehicle(vehicleTypeOf(e.target.value));
+                    // Each vehicle has its own rate, so a typed one no longer fits.
+                    setRateEdited(false);
+                    clearField("vehicleType");
+                  }}
+                  disabled={!canWrite || pending}
+                  aria-invalid={Boolean(fieldErrors.vehicleType)}
+                  aria-describedby={fieldErrors.vehicleType ? "vehicleType-error" : undefined}
+                >
+                  {VEHICLE_TYPES.filter((v) => !vehicleError(mileagePolicy, v)).map((v) => (
+                    <option key={v} value={v}>
+                      {VEHICLE_LABELS[v]}
+                    </option>
+                  ))}
+                </Select>
+                <FieldError id="vehicleType-error">{fieldErrors.vehicleType}</FieldError>
+              </div>
               <div>
                 <Label htmlFor="mileageMiles" required>
                   Miles
@@ -925,14 +993,31 @@ export function ExpenseForm({
               )}
             </div>
           )}
-          {useMileage && computedMileagePence != null && (
-            <p className="text-sm text-muted">
-              Calculated amount:{" "}
-              <span className="font-medium text-foreground">
-                {formatGBP(computedMileagePence)}
-              </span>
-            </p>
+          {useMileage && mileagePrice != null && (
+            <div className="text-sm text-muted">
+              <p>
+                Calculated amount:{" "}
+                <span className="font-medium text-foreground">
+                  {formatGBP(mileagePrice.amountPence)}
+                </span>
+              </p>
+              {mileagePrice.lowerRateMiles != null ? (
+                <p className="mt-1" data-testid="mileage-split">
+                  {mileageParts({ miles: Math.round(Number(mileageMiles)), ...mileagePrice })
+                    .map((p) => `${p.miles.toLocaleString("en-GB")} miles at ${p.ratePence}p`)
+                    .join(", ")}
+                  . HMRC&apos;s rate drops after {FULL_RATE_MILES.toLocaleString("en-GB")} car and van miles in a tax
+                  year.
+                </p>
+              ) : null}
+            </div>
           )}
+          {useMileage && !mileagePolicy.rateEditable ? (
+            <p className="text-xs text-muted">
+              This covers fuel, insurance, repairs and servicing, so don&apos;t claim those for the same vehicle as
+              well.
+            </p>
+          ) : null}
         </div>
       )}
 

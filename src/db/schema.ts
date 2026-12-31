@@ -1009,7 +1009,13 @@ export const expenses = pgTable(
       onDelete: "set null",
     }),
     mileageMiles: integer("mileage_miles"),
+    /** The rate for the claim's miles, other than any in lowerRateMiles. */
     mileageRatePence: integer("mileage_rate_pence"),
+    /** What was driven. Null on a mileage claim means a car or van (claims from before this was asked). */
+    vehicleType: text("vehicle_type"),
+    /** How many of mileageMiles are past 10,000 in the tax year, paid at lowerRatePence. Null for none. */
+    lowerRateMiles: integer("lower_rate_miles"),
+    lowerRatePence: integer("lower_rate_pence"),
     /**
      * Currency the expense was paid in when not sterling (e.g. USD, EUR),
      * detected on the receipt or chosen on the form. Null means GBP.
@@ -1078,6 +1084,16 @@ export const expenses = pgTable(
       )`,
     ),
     check("expenses_ref_number_assigned", sql`${t.refNumber} > 0`),
+    // VEHICLE_TYPES in src/lib/expenses/mileage.ts.
+    check(
+      "expenses_vehicle_type_known",
+      sql`${t.vehicleType} is null or ${t.vehicleType} in ('car_or_van', 'motorcycle', 'bicycle')`,
+    ),
+    check(
+      "expenses_lower_rate_miles_within_claim",
+      sql`(${t.lowerRateMiles} is null) = (${t.lowerRatePence} is null) and (${t.lowerRateMiles} is null
+        or (${t.mileageMiles} is not null and ${t.lowerRateMiles} between 1 and ${t.mileageMiles} and ${t.lowerRatePence} > 0))`,
+    ),
     check(
       "expenses_stated_payment_source_via_known",
       sql`${t.statedPaymentSourceVia} is null or ${t.statedPaymentSourceVia} in ('email', 'reply', 'assistant')`,

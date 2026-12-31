@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDatabase } from "@/db/pglite";
 import { setTestDb, type Database } from "@/db";
-import { expenses, users } from "@/db/schema";
+import { companies, expenses, users } from "@/db/schema";
 import type { EntityType } from "@/db/schema";
 import { seedCompany } from "@/lib/test/seed-company";
 
@@ -158,5 +158,105 @@ describe("a limited company's mileage", () => {
     await setup("limited_company", 40);
     await createExpense(mileageForm({ spentAt: "2026-06-02", mileageMiles: "10", mileageRatePence: "" }));
     expect(await onlyExpense()).toMatchObject({ amountPence: 400, mileageRatePence: 40 });
+  });
+});
+
+describe("the 10,000 mile limit", () => {
+  const rows = () =>
+    db
+      .select({
+        id: expenses.id,
+        miles: expenses.mileageMiles,
+        lowerRateMiles: expenses.lowerRateMiles,
+        amountPence: expenses.amountPence,
+        vehicleType: expenses.vehicleType,
+      })
+      .from(expenses)
+      .where(eq(expenses.companyId, companyId))
+      .orderBy(expenses.refNumber);
+  const claim = (miles: number, fields: Record<string, string> = {}) =>
+    createExpense(mileageForm({ spentAt: "2026-06-02", mileageMiles: String(miles), ...fields }));
+
+  it("splits the claim that crosses it, and never uses the miles up twice after an edit or delete", async () => {
+    await setup("sole_trader");
+    await claim(6_000);
+    await claim(6_000);
+    const [first, second] = await rows();
+    expect(second).toMatchObject({ lowerRateMiles: 2_000, amountPence: 4_000 * 55 + 2_000 * 25 });
+
+    // 100 more miles on the first claim are all past the limit; the second claim stays as it is.
+    const edit = await updateExpense(
+      first!.id,
+      mileageForm({ spentAt: "2026-06-02", mileageMiles: "6100", mileageRatePence: "55" }),
+    );
+    expect(edit.ok).toBe(true);
+    expect((await rows()).map((r) => r.lowerRateMiles)).toEqual([100, 2_000]);
+
+    await db.delete(expenses).where(eq(expenses.id, first!.id));
+    await claim(6_500);
+    expect((await rows()).map((r) => r.lowerRateMiles)).toEqual([2_000, 500]);
+  });
+
+  it("starts again each tax year, and doesn't count motorcycles", async () => {
+    await setup("sole_trader");
+    await claim(10_000, { spentAt: "2027-04-05" });
+    await claim(100, { spentAt: "2027-04-06" });
+    await claim(100, { spentAt: "2027-04-05", vehicleType: "motorcycle" });
+    expect((await rows()).map((r) => [r.lowerRateMiles, r.amountPence, r.vehicleType])).toEqual([
+      [null, 550_000, "car_or_van"],
+      [null, 5_500, "car_or_van"],
+      [null, 2_400, "motorcycle"],
+    ]);
+  });
+
+  it("counts a sole trader's claims with no payer as the owner's, and another company's not at all", async () => {
+    await setup("sole_trader");
+    const [me] = await db.select({ id: users.id }).from(users).where(eq(users.companyId, companyId));
+    const other = await seedCompany(db, { name: "Other", slug: "other-miles", entityType: "sole_trader" });
+    const mileage = { description: "Drive", category: "Mileage", amountPence: 1, spentAt: "2026-06-01", taxCode: "outside_scope" as const };
+    await db.insert(expenses).values([
+      { ...mileage, companyId, mileageMiles: 9_000, mileageRatePence: 55 },
+      { ...mileage, companyId, mileageMiles: 900, mileageRatePence: 55, paidByUserId: me!.id },
+      { ...mileage, companyId: other!.id, mileageMiles: 9_000, mileageRatePence: 55 },
+    ]);
+    await claim(150);
+    expect((await rows()).at(-1)).toMatchObject({ miles: 150, lowerRateMiles: 50 });
+  });
+
+  it("gives the last full rate miles to one of two claims that arrive together", async () => {
+    await setup("sole_trader");
+    await claim(9_900);
+    const results = await Promise.all([claim(100), claim(100)]);
+    expect(results.every((r) => r.ok)).toBe(true);
+    expect((await rows()).slice(1).map((r) => r.lowerRateMiles).sort()).toEqual([100, null]);
+  });
+
+  it("carries from row to row in an import", async () => {
+    await setup("sole_trader");
+    const row = (rowNumber: number, miles: number) => ({
+      rowNumber,
+      spentAt: "2026-06-02",
+      description: "Trip",
+      category: "Mileage",
+      amountPence: 1,
+      status: "recorded",
+      paidByUserId: null,
+      mileageMiles: miles,
+      mileageRatePence: 55,
+      errors: [],
+    });
+    expect((await commitExpenseImport(JSON.stringify([row(2, 9_950), row(3, 100)]))).ok).toBe(true);
+    expect((await rows()).map((r) => r.lowerRateMiles)).toEqual([null, 50]);
+  });
+
+  it("refuses a bicycle for a sole trader and pays a company's at 20p", async () => {
+    await setup("sole_trader");
+    expect(await claim(10, { vehicleType: "bicycle" })).toMatchObject({
+      ok: false,
+      fieldErrors: { vehicleType: expect.stringContaining("bicycles") },
+    });
+    await db.update(companies).set({ entityType: "limited_company" }).where(eq(companies.id, companyId));
+    await claim(10, { vehicleType: "bicycle" });
+    expect(await rows()).toMatchObject([{ vehicleType: "bicycle", amountPence: 200 }]);
   });
 });
