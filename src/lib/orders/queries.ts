@@ -1,6 +1,7 @@
 import "server-only";
 import type { StoredLineTax } from "@/lib/tax-codes";
-import { and, asc, count, desc, eq, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, or, sql, type SQL } from "drizzle-orm";
+import { bankSearchPattern } from "@/lib/bank/list-params";
 import { getDb } from "@/db";
 import { clientDisplayNameSql } from "@/lib/clients/sql";
 import {
@@ -29,7 +30,8 @@ import {
 import type { PaymentMilestoneInput } from "@/lib/quotes/payment-schedule";
 
 export type OrderSortColumn = "created" | "number" | "client" | "quote" | "status" | "total";
-const ORDER_STATUS_ORDER = ["draft", "active", "completed", "cancelled"] as const;
+export const ORDER_STATUSES = ["draft", "active", "completed", "cancelled"] as const;
+type OrderStatus = (typeof ORDER_STATUSES)[number];
 
 function orderListOrderBy({ sort, dir }: TableSort<OrderSortColumn>): SQL[] {
   const by = sortExpr(dir);
@@ -42,7 +44,7 @@ function orderListOrderBy({ sort, dir }: TableSort<OrderSortColumn>): SQL[] {
     case "quote":
       return [...sortNumbered(dir, quotes.number), ...tiebreak];
     case "status":
-      return [by(sortRank(orders.status, ORDER_STATUS_ORDER)), ...tiebreak];
+      return [by(sortRank(orders.status, ORDER_STATUSES)), ...tiebreak];
     case "total":
       return [by(orders.grossPence), ...tiebreak];
     case "created":
@@ -53,10 +55,20 @@ function orderListOrderBy({ sort, dir }: TableSort<OrderSortColumn>): SQL[] {
 /** One page of the orders list, sorted in the database. */
 export async function listOrderPage(
   companyId: string,
-  options: TableSort<OrderSortColumn> & ListPaging,
+  options: {
+    status?: OrderStatus;
+    /** Matches the order number or client name. */
+    q?: string;
+  } & TableSort<OrderSortColumn> &
+    ListPaging,
 ) {
   const db = getDb();
-  const where = eq(orders.companyId, companyId);
+  const pattern = options.q ? bankSearchPattern(options.q) : null;
+  const where = and(
+    eq(orders.companyId, companyId),
+    options.status ? eq(orders.status, options.status) : undefined,
+    pattern ? or(ilike(orders.number, pattern), ilike(clientDisplayNameSql, pattern)) : undefined,
+  );
   const clientJoin = and(eq(orders.clientId, clients.id), eq(clients.companyId, companyId));
   const quoteJoin = and(eq(orders.quoteId, quotes.id), eq(quotes.companyId, companyId));
   let totalPence = 0;

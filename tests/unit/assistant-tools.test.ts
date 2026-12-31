@@ -22,6 +22,7 @@ describe("assistant tools by role", () => {
     expect(soleTrader).not.toContain("reserves_and_corporation_tax");
     expect(soleTrader).not.toContain("safe_to_pay_yourself");
     expect(soleTrader).not.toContain("directors_loans");
+    expect(soleTrader).not.toContain("directors_loan_entries");
     expect(soleTrader).toContain("profit_and_loss");
   });
 
@@ -29,17 +30,24 @@ describe("assistant tools by role", () => {
     expect(names("accountant", true).sort()).toEqual([
       "accountant_queries",
       "company_overview",
+      "directors_loan_entries",
       "directors_loans",
       "expenses_by_category",
       "explain_report_figure",
+      "get_credit_note",
+      "get_expense",
       "get_invoice",
+      "get_reimbursement",
       "income_by_month",
       "money_owed_by_clients",
       "profit_and_loss",
+      "recurring_invoices",
       "reserves_and_corporation_tax",
       "search_bank_payments",
+      "search_credit_notes",
       "search_expenses",
       "search_invoices",
+      "search_reimbursements",
       "upcoming_deadlines",
       "vat_summary",
     ]);

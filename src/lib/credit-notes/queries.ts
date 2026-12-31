@@ -1,5 +1,6 @@
 import "server-only";
-import { and, asc, count, desc, eq, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, or, sql, type SQL } from "drizzle-orm";
+import { bankSearchPattern } from "@/lib/bank/list-params";
 import { getDb } from "@/db";
 import { clients, creditNoteLineItems, creditNotes, invoices } from "@/db/schema";
 import { rowOfCompany } from "@/lib/tenant-scope";
@@ -45,12 +46,27 @@ function creditNoteListOrderBy({ sort, dir }: TableSort<CreditNoteSortColumn>): 
 /** One page of the credit notes list, sorted in the database. */
 export async function listCreditNotePage(
   companyId: string,
-  options: { scope?: RecordScope } & TableSort<CreditNoteSortColumn> & ListPaging,
+  options: {
+    scope?: RecordScope;
+    status?: CreditNoteStatus;
+    /** Matches the credit note number, its invoice's number or the client name. */
+    q?: string;
+  } & TableSort<CreditNoteSortColumn> &
+    ListPaging,
 ) {
   const db = getDb();
+  const pattern = options.q ? bankSearchPattern(options.q) : null;
   const where = and(
     eq(creditNotes.companyId, companyId),
     options.scope === "pack" ? creditNoteInPack : undefined,
+    options.status ? eq(creditNotes.status, options.status) : undefined,
+    pattern
+      ? or(
+          ilike(creditNotes.number, pattern),
+          ilike(invoices.number, pattern),
+          ilike(clientDisplayNameSql, pattern),
+        )
+      : undefined,
   );
   const invoiceJoin = and(eq(creditNotes.invoiceId, invoices.id), eq(invoices.companyId, companyId));
   const clientJoin = and(eq(creditNotes.clientId, clients.id), eq(clients.companyId, companyId));

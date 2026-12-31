@@ -1,5 +1,6 @@
 import "server-only";
-import { and, asc, count, desc, eq, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, or, type SQL } from "drizzle-orm";
+import { bankSearchPattern } from "@/lib/bank/list-params";
 import { getDb } from "@/db";
 import { clients, quoteLineItems, quotePaymentMilestones, quoteVersions, quotes, users } from "@/db/schema";
 import { rowOfCompany } from "@/lib/tenant-scope";
@@ -94,10 +95,18 @@ function quoteListOrderBy({ sort, dir }: TableSort<QuoteSortColumn>): SQL[] {
 /** One page of the quotes list, filtered and sorted in the database. */
 export async function listQuotePage(
   companyId: string,
-  filters: QuoteListFilters & TableSort<QuoteSortColumn> & ListPaging,
+  filters: QuoteListFilters & {
+    /** Matches the quote number or client name. */
+    q?: string;
+  } & TableSort<QuoteSortColumn> &
+    ListPaging,
 ) {
   const db = getDb();
-  const where = and(...quoteFilterConditions(companyId, filters));
+  const pattern = filters.q ? bankSearchPattern(filters.q) : null;
+  const where = and(
+    ...quoteFilterConditions(companyId, filters),
+    pattern ? or(ilike(quotes.number, pattern), ilike(clientDisplayNameSql, pattern)) : undefined,
+  );
   const clientJoin = and(eq(quotes.clientId, clients.id), eq(clients.companyId, companyId));
   const page = await fetchPage(
     filters,
