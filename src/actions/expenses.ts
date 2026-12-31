@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { capturedExpenseTax, expenseTax } from "@/lib/expenses/tax";
 import { ExpenseVatError, resolveExpenseVat } from "@/lib/expenses/vat-amount";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { getDb } from "@/db";
 import { expenseReceipts, expenses, reimbursementItems, reimbursements } from "@/db/schema";
 import { rowOfCompany } from "@/lib/tenant-scope";
@@ -76,6 +76,7 @@ import {
   storeExpenseReceipt,
 } from "@/lib/expenses/review";
 
+const JUST_CHANGED_ERROR = "This expense has just been changed. Reload the page and try again.";
 const DISALLOWED_CLAIM_ERROR =
   "This claim is marked as not allowed, so it can't be changed. An admin can restore it first.";
 const CLAIM_PATHS = ["/expenses", "/reimbursements", "/directors-loans", "/dashboard", "/transactions"];
@@ -424,7 +425,7 @@ export async function updateExpense(
       }
 
       if (saved.length === 0) {
-        return { ok: false, error: "This expense has just been changed. Reload the page and try again." };
+        return { ok: false, error: JUST_CHANGED_ERROR };
       }
 
       const matchFieldsChanged =
@@ -490,10 +491,18 @@ export async function updateExpenseCoverDates(
       if (existing.status === "disallowed") return { ok: false, error: DISALLOWED_CLAIM_ERROR };
       meta.previousCoversFrom = existing.coversFrom;
       meta.previousCoversTo = existing.coversTo;
-      await db
+      const updated = await db
         .update(expenses)
         .set({ coversFrom, coversTo })
-        .where(and(eq(expenses.id, id), eq(expenses.companyId, companyId)));
+        .where(
+          and(
+            eq(expenses.id, id),
+            eq(expenses.companyId, companyId),
+            ne(expenses.status, "disallowed"),
+          ),
+        )
+        .returning({ id: expenses.id });
+      if (updated.length === 0) return { ok: false, error: JUST_CHANGED_ERROR };
       return { ok: true, id };
     },
     {
@@ -627,6 +636,20 @@ export async function deleteExpense(id: string): Promise<ActionResult> {
             rowOfCompany(expenseReceipts.expenseId, expenses, companyId),
           ),
         );
+      // Only while it is still as it was checked, and before its files go: a claim marked as
+      // not allowed a moment ago must keep both.
+      const deleted = await db
+        .delete(expenses)
+        .where(
+          and(
+            eq(expenses.id, id),
+            eq(expenses.companyId, companyId),
+            eq(expenses.status, existing.status),
+          ),
+        )
+        .returning({ id: expenses.id });
+      if (deleted.length === 0) return { ok: false, error: JUST_CHANGED_ERROR };
+
       const storage = getStorage();
       for (const r of receipts) {
         try {
@@ -635,8 +658,6 @@ export async function deleteExpense(id: string): Promise<ActionResult> {
           /* ignore missing blob */
         }
       }
-
-      await db.delete(expenses).where(and(eq(expenses.id, id), eq(expenses.companyId, companyId)));
       return { ok: true };
     },
     {
@@ -695,17 +716,28 @@ export async function deleteReceipt(receiptId: string): Promise<ActionResult> {
       if (row.expenseStatus === "disallowed") return { ok: false, error: DISALLOWED_CLAIM_ERROR };
       const { receipt } = row;
 
+      const deleted = await db
+        .delete(expenseReceipts)
+        .where(
+          and(
+            eq(expenseReceipts.id, receipt.id),
+            rowOfCompany(expenseReceipts.expenseId, expenses, companyId),
+            inArray(
+              expenseReceipts.expenseId,
+              db
+                .select({ id: expenses.id })
+                .from(expenses)
+                .where(and(eq(expenses.companyId, companyId), ne(expenses.status, "disallowed"))),
+            ),
+          ),
+        )
+        .returning({ id: expenseReceipts.id });
+      if (deleted.length === 0) return { ok: false, error: JUST_CHANGED_ERROR };
       try {
         await getStorage().delete(receipt.blobPath);
       } catch {
         /* ignore */
       }
-      await db.delete(expenseReceipts).where(
-        and(
-          eq(expenseReceipts.id, receipt.id),
-          rowOfCompany(expenseReceipts.expenseId, expenses, companyId),
-        ),
-      );
 
       revalidatePath(`/expenses/${receipt.expenseId}`);
       return { ok: true };

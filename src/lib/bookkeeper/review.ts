@@ -135,10 +135,20 @@ export async function acceptReceiptMatchFor(
       receiptVatPence: row.expense.receiptVatPence,
       existing: row.expense,
     });
-    await db
+    const updated = await db
       .update(expenses)
       .set({ amountPence: bankPence, ...vat })
-      .where(and(eq(expenses.id, row.expense.id), eq(expenses.companyId, companyId)));
+      .where(
+        and(
+          eq(expenses.id, row.expense.id),
+          eq(expenses.companyId, companyId),
+          eq(expenses.status, row.expense.status),
+        ),
+      )
+      .returning({ id: expenses.id });
+    if (updated.length === 0) {
+      return { ok: false, error: "This expense has just been changed. Reload the page and try again." };
+    }
   }
   try {
     await confirmMatch(companyId, matchId);

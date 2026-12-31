@@ -8,6 +8,7 @@ import {
   bankTransactions,
   clients,
   companies,
+  expenseReceipts,
   expenses,
   invoiceLineItems,
   invoices,
@@ -31,7 +32,7 @@ vi.mock("@clerk/nextjs/server", () => ({
   })),
 }));
 
-const { deleteExpense, disallowExpenses, restoreExpense, updateExpense, updateExpenseCoverDates } =
+const { deleteExpense, deleteReceipt, disallowExpenses, restoreExpense, updateExpense, updateExpenseCoverDates } =
   await import("@/actions/expenses");
 const { getDirectorLoanAccounts } = await import("@/lib/ledger/queries");
 const { getProfitAndLoss, getExpenseByCategory, getVatSummary } = await import("@/lib/reports/queries");
@@ -41,6 +42,8 @@ const { holdRebilledExpenses, listRebillableExpenses, RebillChangedError } = awa
   "@/lib/profitability/queries"
 );
 const { confirmMatch } = await import("@/lib/bank/queries");
+const { acceptReceiptMatchFor } = await import("@/lib/bookkeeper/review");
+const { getStorage } = await import("@/lib/storage");
 const { listMileageClaimed } = await import("@/lib/expenses/mileage-claimed");
 const { loadYearEndData } = await import("@/lib/year-end/data");
 const { deriveFigures } = await import("@/lib/year-end/figures");
@@ -442,5 +445,96 @@ describe("limits on later claims", () => {
       error: expect.stringContaining("already been claimed"),
     });
     expect((await saved(bad.id)).status).toBe("disallowed");
+  });
+});
+
+describe("a claim marked as not allowed just before another change is saved", () => {
+  /** Runs `change` after the next update or delete of `table` is built, and before it is sent. */
+  function justBefore(method: "update" | "delete", table: unknown, change: () => Promise<unknown>) {
+    const real = db[method].bind(db) as (t: unknown) => object;
+    let used = false;
+    const hold = (query: object): object =>
+      new Proxy(query, {
+        get(target, key) {
+          if (key === "then") {
+            return (ok: never, fail: never) => change().then(() => target).then(ok, fail);
+          }
+          const value = Reflect.get(target, key);
+          return typeof value === "function"
+            ? (...args: unknown[]) => hold(value.apply(target, args))
+            : value;
+        },
+      });
+    return vi.spyOn(db, method).mockImplementation(((t: unknown) => {
+      if (t !== table || used) return real(t);
+      used = true;
+      return hold(real(t));
+    }) as never);
+  }
+  const removeFile = () => vi.spyOn(getStorage(), "delete").mockResolvedValue(undefined as never);
+  const receiptOn = async (expenseId: string) =>
+    (
+      await db
+        .insert(expenseReceipts)
+        .values({ expenseId, blobPath: "receipts/a.pdf", filename: "a.pdf", contentType: "application/pdf", sizeBytes: 1 } as typeof expenseReceipts.$inferInsert)
+        .returning()
+    )[0]!;
+  const CHANGED = { ok: false, error: expect.stringContaining("just been changed") };
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("keeps the dates it covers", async () => {
+    const bad = await claim();
+    justBefore("update", expenses, () => disallow(bad.id));
+    expect(await updateExpenseCoverDates(bad.id, { coversFrom: "2025-06-01", coversTo: "2025-07-01" })).toMatchObject(CHANGED);
+    expect(await saved(bad.id)).toMatchObject({ status: "disallowed", coversFrom: null });
+  });
+
+  it("isn't deleted, and keeps its receipt", async () => {
+    const bad = await claim();
+    await receiptOn(bad.id);
+    const removed = removeFile();
+    justBefore("delete", expenses, () => disallow(bad.id));
+    expect(await deleteExpense(bad.id)).toMatchObject(CHANGED);
+    expect((await saved(bad.id)).status).toBe("disallowed");
+    expect(await db.select().from(expenseReceipts)).toHaveLength(1);
+    expect(removed).not.toHaveBeenCalled();
+  });
+
+  it("keeps a receipt that was being removed", async () => {
+    const bad = await claim();
+    const receipt = await receiptOn(bad.id);
+    const removed = removeFile();
+    justBefore("delete", expenseReceipts, () => disallow(bad.id));
+    expect(await deleteReceipt(receipt.id)).toMatchObject(CHANGED);
+    expect(await db.select().from(expenseReceipts)).toHaveLength(1);
+    expect(removed).not.toHaveBeenCalled();
+  });
+
+  it("still removes a receipt, and its file, from a claim that hasn't changed", async () => {
+    const receipt = await receiptOn((await claim()).id);
+    const removed = removeFile();
+    expect(await deleteReceipt(receipt.id)).toMatchObject({ ok: true });
+    expect(await db.select().from(expenseReceipts)).toHaveLength(0);
+    expect(removed).toHaveBeenCalledWith("receipts/a.pdf");
+  });
+
+  it("keeps its amount when a suggested bank payment is accepted", async () => {
+    const bad = await claim();
+    const [account] = await db
+      .insert(bankAccounts)
+      .values({ companyId, name: "Current", provider: "statement" } as typeof bankAccounts.$inferInsert)
+      .returning();
+    const [payment] = await db
+      .insert(bankTransactions)
+      .values({ bankAccountId: account!.id, externalId: "p1", bookedAt: "2025-06-02", amountPence: -9_000 } as typeof bankTransactions.$inferInsert)
+      .returning();
+    const [match] = await db
+      .insert(reconciliationMatches)
+      .values({ bankTransactionId: payment!.id, matchType: "expense", expenseId: bad.id, confirmed: false })
+      .returning();
+    justBefore("update", expenses, () => disallow(bad.id));
+    expect(await acceptReceiptMatchFor(companyId, match!.id, true)).toMatchObject(CHANGED);
+    expect(await saved(bad.id)).toMatchObject({ status: "disallowed", amountPence: 10_000 });
   });
 });
