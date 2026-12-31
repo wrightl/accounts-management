@@ -3,6 +3,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { guardTenantPage, hasPermission } from "@/lib/auth";
 import { OpeningBalancesForm } from "@/components/ledger/opening-balances-form";
+import { OldClaims } from "@/components/ledger/old-claims";
+import { listClaimsBeforeOpening } from "@/lib/expenses/settle";
 import { SetupStepBanner } from "@/components/data-onboarding/setup-step-banner";
 import { Card, CardTitle, CardValue, cardClasses } from "@/components/ui/card";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
@@ -51,12 +53,14 @@ export default async function ReservesPage({
   // Corporation tax is due 9 months and 1 day after the year end.
   const taxDue = ctPaymentDueDate(currentYear.end);
 
-  const [directors, openings] = canSetOpening
+  const [directors, openings, oldClaims] = canSetOpening
     ? await Promise.all([
         getDirectorLoanBalances(companyId, position.asOf, settings.openingBalancesAsAt),
         listDirectorOpeningBalances(companyId),
+        listClaimsBeforeOpening(companyId, settings.openingBalancesAsAt),
       ])
-    : [[], []];
+    : [[], [], []];
+  const canOpenReimbursements = await hasPermission("accounts:write");
   const openingByDirector = new Map(openings.map((o) => [o.directorUserId, o.amountPence]));
 
   return (
@@ -223,6 +227,16 @@ export default async function ReservesPage({
               openingPence: openingByDirector.get(d.userId) ?? 0,
             }))}
           />
+          {settings.openingBalancesAsAt && oldClaims.length > 0 ? (
+            <div id="old-claims" className="mt-8 scroll-mt-6 border-t border-border pt-6">
+              <OldClaims
+                key={oldClaims.map((c) => `${c.id}${c.hasOpeningBalance}`).join()}
+                claims={oldClaims}
+                asAt={settings.openingBalancesAsAt}
+                canOpenReimbursements={canOpenReimbursements}
+              />
+            </div>
+          ) : null}
         </section>
       ) : null}
     </div>

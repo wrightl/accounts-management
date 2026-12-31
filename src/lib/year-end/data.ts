@@ -118,7 +118,7 @@ export type PackExpense = {
   spentAt: string | null;
   amountPence: number;
   vatPence: number;
-  status: "recorded" | "reimbursable" | "reimbursed" | "company_paid" | "pending" | "disallowed";
+  status: "recorded" | "reimbursable" | "reimbursed" | "company_paid" | "pending" | "disallowed" | "in_opening_balance";
   paidByUserId: string | null;
   billable: boolean;
   billableClientName: string | null;
@@ -708,7 +708,7 @@ export async function loadYearEndData(
           dateIn(expenses.spentAt, period),
           inPaidRun,
           and(
-            inArray(expenses.status, ["reimbursable", "reimbursed"]),
+            inArray(expenses.status, ["reimbursable", "reimbursed", "in_opening_balance"]),
             sql`${expenses.spentAt} <= ${period.to}`,
           ),
           paidFromBankInPeriod,

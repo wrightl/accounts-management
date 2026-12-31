@@ -103,6 +103,7 @@ export const expenseStatusEnum = pgEnum("expense_status", [
   "company_paid", // paid directly by the company
   "pending", // submitted by email, awaiting review
   "disallowed", // a claim that shouldn't have been made; kept, but counted nowhere
+  "in_opening_balance", // someone paid; what they're owed is in their opening loan balance
 ]);
 export const expenseSourceEnum = pgEnum("expense_source", ["manual", "email"]);
 export const expensePaymentSourceEnum = pgEnum("expense_payment_source", [

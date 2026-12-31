@@ -345,6 +345,8 @@ export async function linkExpenseToBankTx(
       throw new ExpenseLinkError(
         expense.status === "pending"
           ? "Approve this expense before linking it to a bank transaction"
+          : expense.status === "in_opening_balance"
+            ? "This claim is included in your opening balances, so it isn't paid from the bank on its own"
           : expense.status === "reimbursable" || expense.status === "reimbursed"
             ? "This expense was paid personally; link the reimbursement run's payment instead"
             : expense.mileageMiles != null

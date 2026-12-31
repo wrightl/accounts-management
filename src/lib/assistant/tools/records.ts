@@ -87,7 +87,7 @@ export const EXPENSE_TOOLS: readonly AssistantTool[] = [
   defineTool({
     name: "search_expenses",
     description:
-      "List expenses, with the total of all matches. Every filter is optional: dates, text (description, category or EXP reference), status, and who paid. Each shows its status, who paid and any reimbursement it's on. Statuses: reimbursable (someone paid personally and is still owed), reimbursed, company_paid, recorded, pending (waiting for review) and disallowed (a claim marked as not allowed). The last two aren't counted in the books, so they are left out unless asked for by status.",
+      "List expenses, with the total of all matches. Every filter is optional: dates, text (description, category or EXP reference), status, and who paid. Each shows its status, who paid and any reimbursement it's on. Statuses: reimbursable (someone paid personally and is still owed), reimbursed, company_paid, recorded, in_opening_balance (someone paid personally, and it is already in the opening director's loan balances, so it isn't owed again), pending (waiting for review) and disallowed (a claim marked as not allowed). The last two aren't counted in the books, so they are left out unless asked for by status.",
     permission: "records:read",
     href: "/expenses",
     inputSchema: z.object({

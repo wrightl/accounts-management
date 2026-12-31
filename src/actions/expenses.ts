@@ -77,6 +77,8 @@ import {
 } from "@/lib/expenses/review";
 
 const JUST_CHANGED_ERROR = "This expense has just been changed. Reload the page and try again.";
+const SETTLED_CLAIM_ERROR =
+  "This claim is included in your opening balances, so it can't be changed. An admin or accountant can put it back to reimbursable first.";
 const DISALLOWED_CLAIM_ERROR =
   "This claim is marked as not allowed, so it can't be changed. An admin can restore it first.";
 const CLAIM_PATHS = ["/expenses", "/reimbursements", "/directors-loans", "/dashboard", "/transactions"];
@@ -189,6 +191,7 @@ export async function updateExpense(
         return { ok: false, error: "Cannot edit a reimbursed expense" };
       }
       if (existing.status === "disallowed") return { ok: false, error: DISALLOWED_CLAIM_ERROR };
+      if (existing.status === "in_opening_balance") return { ok: false, error: SETTLED_CLAIM_ERROR };
 
       const currency = input.data.foreignCurrency;
       if (currency && !isAllowedExpenseCurrency(currency, existing.detectedCurrency)) {
@@ -598,6 +601,7 @@ export async function deleteExpense(id: string): Promise<ActionResult> {
         return { ok: false, error: "Cannot delete a reimbursed expense" };
       }
       if (existing.status === "disallowed") return { ok: false, error: DISALLOWED_CLAIM_ERROR };
+      if (existing.status === "in_opening_balance") return { ok: false, error: SETTLED_CLAIM_ERROR };
       const rebill = await getExpenseRebill(companyId, id);
       if (rebill) {
         return {
@@ -636,8 +640,8 @@ export async function deleteExpense(id: string): Promise<ActionResult> {
             rowOfCompany(expenseReceipts.expenseId, expenses, companyId),
           ),
         );
-      // Only while it is still as it was checked, and before its files go: a claim marked as
-      // not allowed a moment ago must keep both.
+      // Only while it is still as it was checked, and before its files go: a claim settled or
+      // marked as not allowed a moment ago must keep both.
       const deleted = await db
         .delete(expenses)
         .where(

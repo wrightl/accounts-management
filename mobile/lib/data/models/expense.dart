@@ -584,6 +584,7 @@ const expenseStatuses = [
   'reimbursable',
   'reimbursed',
   'company_paid',
+  'in_opening_balance',
   'disallowed',
 ];
 
@@ -600,6 +601,8 @@ String expenseStatusLabel(String status) {
       return 'Reimbursed';
     case 'company_paid':
       return 'Company paid';
+    case 'in_opening_balance':
+      return 'Included in opening balances';
     case 'disallowed':
       return 'Not allowed';
     default:

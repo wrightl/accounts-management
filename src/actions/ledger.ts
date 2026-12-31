@@ -7,6 +7,7 @@ import { directorLoanEntries, users } from "@/db/schema";
 import { writeAudit } from "@/lib/audit";
 import { mutate } from "@/lib/mutate";
 import { formatIsoDateUk, todayIsoDate } from "@/lib/dates";
+import { settleClaims, unsettleClaim } from "@/lib/expenses/settle";
 import { poundsToPence } from "@/lib/money";
 import { getLedgerSettings, isFinancialYearEnd } from "@/lib/ledger/queries";
 import { clearImportedTrialBalance, writeOpeningBalances } from "@/lib/ledger/opening-balances";
@@ -15,6 +16,8 @@ import { FORM_FIELD_ERROR_SUMMARY } from "@/lib/validation/field-errors";
 import type { ActionResult } from "@/actions/result";
 
 const LEDGER_PATHS = ["/reserves", "/directors-loans", "/dividends/new"];
+/** What a claim no longer being owed, or being owed again, also changes. */
+const CLAIM_PATHS = [...LEDGER_PATHS, "/expenses", "/reimbursements", "/dashboard"];
 const LTD_ONLY = "Only limited companies have reserves and director's loan accounts.";
 
 function fieldError(field: string, message: string): ActionResult {
@@ -96,8 +99,8 @@ export async function saveOpeningBalances(formData: FormData): Promise<ActionRes
         (asAt !== null && reservesPence !== settings.openingReservesPence) ||
         directorKey(asAt ? directorBalances : []) !== directorKey(earlierDirectors);
 
-      await db.transaction(async (tx) => {
-        await writeOpeningBalances(tx, {
+      const claimsOwedAgain = await db.transaction(async (tx) => {
+        const owedAgain = await writeOpeningBalances(tx, {
           companyId,
           userId: localUserId,
           asAt,
@@ -106,6 +109,7 @@ export async function saveOpeningBalances(formData: FormData): Promise<ActionRes
           directorBalances: asAt ? directorBalances : [],
         });
         if (positionChanged) await clearImportedTrialBalance(tx, companyId);
+        return owedAgain;
       });
 
       await writeAudit({
@@ -122,12 +126,23 @@ export async function saveOpeningBalances(formData: FormData): Promise<ActionRes
           },
           to: { asAt, reservesPence: asAt ? reservesPence : null, associatedCompanies: associated },
           directors: directorBalances,
+          ...(claimsOwedAgain.length > 0 ? { claimsOwedAgain } : {}),
         },
       });
       return { ok: true, id: companyId };
     },
-    { paths: LEDGER_PATHS },
+    { paths: CLAIM_PATHS },
   );
+}
+
+/** Mark unpaid claims from before the opening balances as already included in them. */
+export async function settleOldClaims(expenseIds: string[]): Promise<ActionResult> {
+  return mutate("books:lock", (ctx) => settleClaims(ctx, expenseIds), { paths: CLAIM_PATHS });
+}
+
+/** Undo {@link settleOldClaims} for one claim. */
+export async function unsettleOldClaim(expenseId: string): Promise<ActionResult> {
+  return mutate("books:lock", (ctx) => unsettleClaim(ctx, expenseId), { paths: CLAIM_PATHS });
 }
 
 const entrySchema = z.object({

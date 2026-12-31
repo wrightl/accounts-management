@@ -26,6 +26,7 @@ export const EXPENSE_STATUS_FILTER_OPTIONS: { value: ExpenseStatus; label: strin
   { value: "reimbursable", label: "Reimbursable" },
   { value: "reimbursed", label: "Reimbursed" },
   { value: "company_paid", label: "Company paid" },
+  { value: "in_opening_balance", label: "Included in opening balances" },
   { value: "disallowed", label: "Not allowed" },
 ];
 

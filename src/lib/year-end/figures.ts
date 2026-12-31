@@ -18,7 +18,11 @@ export const WRITE_OFF_CATEGORY = {
 } as const;
 
 export function isPersonal(expense: PackExpense): boolean {
-  return expense.status === "reimbursable" || expense.status === "reimbursed";
+  return (
+    expense.status === "reimbursable" ||
+    expense.status === "reimbursed" ||
+    expense.status === "in_opening_balance"
+  );
 }
 
 export type Debtor = {
@@ -174,9 +178,15 @@ export function deriveFigures(data: YearEndData): Figures {
 
   const spentInPeriod = all.filter((e) => inPeriod(e.spentAt, period));
   const periodExpenses = cash ? all.filter((e) => inPeriod(expensePaidOn(e), period)) : spentInPeriod;
+  // Settled claims were still owed up to the opening balances date. After it, the opening
+  // director's loan balances hold them.
+  const openingAsAt = data.company.openingBalancesAsAt;
+  const settledByEnd = (e: PackExpense) =>
+    e.status === "in_opening_balance" && (openingAsAt === null || period.to > openingAsAt);
   const awaitingReimbursement = all.filter(
     (e) =>
       isPersonal(e) &&
+      !settledByEnd(e) &&
       !paidByOwner(e) &&
       e.spentAt != null &&
       e.spentAt <= period.to &&

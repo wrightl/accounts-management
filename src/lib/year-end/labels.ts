@@ -21,6 +21,8 @@ export function expenseStatusText(
       return `Paid by ${businessWord(options.isLimited)}`;
     case "disallowed":
       return "Not allowed";
+    case "in_opening_balance":
+      return "Included in opening balances";
     default:
       return humanise(status);
   }
@@ -37,7 +39,12 @@ export function expenseStatusKey(isLimited: boolean): [string, string][] {
     ],
     ["Reimbursed", `Paid personally by someone and since paid back by the ${business}.`],
     ...(isLimited
-      ? []
+      ? ([
+          [
+            "Included in opening balances",
+            "Paid personally by someone. What they were owed is in the opening director's loan balances.",
+          ],
+        ] as [string, string][])
       : ([
           [
             "Paid personally by the owner",
