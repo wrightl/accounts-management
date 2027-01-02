@@ -78,6 +78,7 @@ import {
 } from '@/lib/bank/credit-explain';
 import { resolveIncomeCategory } from '@/lib/bank/income-category-catalog';
 import {
+    namesInvoice,
     pickBestMatch,
     canSettleInvoiceBalance,
     receiptFitsInvoice,
@@ -985,10 +986,11 @@ async function findIncomingMatch(
     companyId: string,
     tx: typeof bankTransactions.$inferSelect,
     openInvoices: Awaited<ReturnType<typeof loadOpenInvoiceBalances>>,
+    matchedInvoiceIds: ReadonlySet<string>,
 ) {
     const txLike = txLikeFromRow(tx);
 
-    const paymentCandidates = await db
+    const sameAmountPayments = await db
         .select({
             id: payments.id,
             amountPence: payments.amountPence,
@@ -1025,6 +1027,24 @@ async function findIncomingMatch(
             ),
         );
 
+    // When the payment quotes an invoice by its full number, it can only be for
+    // that one: others for the same amount, or a little less, may be due sooner,
+    // and their similar numbers score as well. Includes matched invoices, so a
+    // second payment quoting one isn't suggested for another.
+    const named = new Set(
+        [
+            ...sameAmountPayments.map((p) => p.invoiceNumber),
+            ...openInvoices.map((inv) => inv.number),
+        ].filter((number) => namesInvoice(txLike, number)),
+    );
+    const couldBeFor = (number: string) => named.size === 0 || named.has(number);
+    const paymentCandidates = sameAmountPayments.filter((p) =>
+        couldBeFor(p.invoiceNumber),
+    );
+    const eligibleInvoices = openInvoices.filter(
+        (inv) => !matchedInvoiceIds.has(inv.id) && couldBeFor(inv.number),
+    );
+
     const paymentMatch = pickBestMatch(
         txLike,
         paymentCandidates.map((p) => ({
@@ -1039,7 +1059,7 @@ async function findIncomingMatch(
     );
 
     const invoiceCandidates = [];
-    for (const inv of openInvoices) {
+    for (const inv of eligibleInvoices) {
         const balance = inv.balancePence;
         if (balance !== tx.amountPence) continue;
         const referenceDate = inv.dueDate ?? inv.issueDate ?? tx.bookedAt;
@@ -1137,7 +1157,7 @@ async function findIncomingMatch(
     }
 
     if (paymentMatch) return null;
-    return findOverpaidInvoiceMatch(tx, openInvoices);
+    return findOverpaidInvoiceMatch(tx, eligibleInvoices);
 }
 
 /**
@@ -1243,6 +1263,24 @@ export async function suggestMatches(
     const openInvoices = unmatched.some(({ tx }) => tx.amountPence > 0)
         ? await loadOpenInvoiceBalances(db, companyId)
         : [];
+    // Invoices a bank line is already linked to or suggested for, including by
+    // this run, so another for the same amount can be suggested instead.
+    const matchedInvoiceIds = new Set<string>();
+    if (openInvoices.length > 0) {
+        const matched = await db
+            .select({ invoiceId: reconciliationMatches.invoiceId })
+            .from(reconciliationMatches)
+            .where(
+                and(
+                    inArray(
+                        reconciliationMatches.invoiceId,
+                        openInvoices.map((inv) => inv.id),
+                    ),
+                    matchOfCompany(companyId),
+                ),
+            );
+        for (const m of matched) if (m.invoiceId) matchedInvoiceIds.add(m.invoiceId);
+    }
 
     for (const { tx } of unmatched) {
         if (tx.amountPence > 0) {
@@ -1251,6 +1289,7 @@ export async function suggestMatches(
                 companyId,
                 tx,
                 openInvoices,
+                matchedInvoiceIds,
             );
             if (!incoming) continue;
 
@@ -1310,6 +1349,7 @@ export async function suggestMatches(
                         note: incoming.note,
                     })
                     .returning();
+                matchedInvoiceIds.add(incoming.invoiceId);
 
                 created.push({
                     matchId: row.id,

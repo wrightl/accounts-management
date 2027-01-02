@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   canSettleInvoiceBalance,
+  namesInvoice,
   overpaymentAllowancePence,
   pickBestBankTxForInvoice,
   pickBestMatch,
@@ -169,5 +170,25 @@ describe("canSettleInvoiceBalance", () => {
     expect(canSettleInvoiceBalance(6_000, 5_000)).toBe(true);
     expect(canSettleInvoiceBalance(1, 5_000)).toBe(true);
     expect(canSettleInvoiceBalance(0, 5_000)).toBe(false);
+  });
+});
+
+describe("namesInvoice", () => {
+  const quoting = (reference: string | null, description: string | null = null) => ({ ...tx, reference, description });
+
+  it("finds the whole number, however it is punctuated", () => {
+    for (const reference of ["BWA-2026-0115", "inv bwa 2026 0115 thanks", "BWA20260115", "Pay:BWA/2026/0115."]) {
+      expect(namesInvoice(quoting(reference), "BWA-2026-0115")).toBe(true);
+    }
+    expect(namesInvoice(quoting(null, "BWA-2026-0115"), "BWA-2026-0115")).toBe(true);
+  });
+
+  it("doesn't take part of a number, or a similar one, for it", () => {
+    for (const reference of ["BWA-2026-0103", "BWA-2026-01150", "XBWA-2026-0115", "2026", null]) {
+      expect(namesInvoice(quoting(reference), "BWA-2026-0115")).toBe(false);
+    }
+    expect(namesInvoice(quoting("Paid 12 Dec"), "12")).toBe(false);
+    expect(namesInvoice(quoting("anything"), null)).toBe(false);
+    expect(namesInvoice(quoting("anything"), "--")).toBe(false);
   });
 });

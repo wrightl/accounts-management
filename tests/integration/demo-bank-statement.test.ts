@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { and, eq } from "drizzle-orm";
 import { createTestDb, type TestDatabase } from "@/db/pglite";
 import { setTestDb, type Database } from "@/db";
-import { companyMemberships, users } from "@/db/schema";
+import { bankAccounts, bankTransactions, companyMemberships, reconciliationMatches, users } from "@/db/schema";
 import { seedCompany } from "@/lib/test/seed-company";
 
 vi.mock("server-only", () => ({}));
@@ -39,6 +40,8 @@ vi.mock("@clerk/nextjs/server", () => ({
 const { createDemoCompany } = await import("@/lib/demo/create");
 const { GET } = await import("@/app/api/demo/bank-statement/route");
 const { importBankCsv } = await import("@/actions/bank");
+const { suggestMatches } = await import("@/lib/bank/queries");
+const { loadSampleStatementInput } = await import("@/lib/demo/bank-sample");
 const { todayIsoDate } = await import("@/lib/dates");
 
 let ctx: Awaited<ReturnType<typeof createTestDb>>;
@@ -107,9 +110,9 @@ describe("demo sample bank statement", () => {
     expect(rows).toBeGreaterThanOrEqual(9);
     const result = await importCsv(csv);
     expect(result).toMatchObject({ ok: true, inserted: rows - 2, skipped: 2, usedProvider: "starling" });
-    const invoiceRefs = (result.suggestions ?? [])
-      .filter((s) => s.matchType === "invoice_payment")
-      .map((s) => s.tx.reference);
+    const paid = (result.suggestions ?? []).filter((s) => s.matchType === "invoice_payment");
+    for (const s of paid) expect(s.target).toMatchObject({ invoiceNumber: s.tx.reference });
+    const invoiceRefs = paid.map((s) => s.tx.reference);
     expect(invoiceRefs.length).toBeGreaterThanOrEqual(2);
     for (const ref of invoiceRefs) expect(csv).toContain(`,${ref},`);
   });
@@ -118,4 +121,62 @@ describe("demo sample bank statement", () => {
     const rows = csv.trim().split("\n").length - 1;
     expect(await importCsv(csv)).toMatchObject({ ok: true, inserted: 0, skipped: rows });
   });
+});
+
+/**
+ * Which invoices the statement pays depends on the company's random id, so
+ * this pays each one it could pick. On this date several are for the same
+ * amount, and some of those already have a payment suggested.
+ */
+describe("any invoice the sample statement could pay", () => {
+  const TODAY = "2027-01-05";
+  let own: Awaited<ReturnType<typeof createTestDb>>;
+
+  beforeAll(async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(`${TODAY}T10:00:00Z`) });
+    own = await createTestDb();
+    setTestDb(own.db as unknown as Database);
+  }, 60_000);
+
+  afterAll(async () => {
+    vi.useRealTimers();
+    setTestDb(db as unknown as Database);
+    await own.client.close();
+  });
+
+  it("is the one suggested for its payment, and no other when it's short by a bank fee", async () => {
+    const { companyId } = await createDemoCompany({
+      adminEmail: "demo.founder@example.com",
+      accountantEmail: "demo.accountant@example.com",
+    });
+    await suggestMatches(companyId);
+    const [account] = await own.db
+      .select()
+      .from(bankAccounts)
+      .where(and(eq(bankAccounts.companyId, companyId), eq(bankAccounts.provider, "starling")));
+    const { openInvoices } = await loadSampleStatementInput(companyId, TODAY);
+    expect(openInvoices.length).toBeGreaterThanOrEqual(3);
+
+    const suggested: Record<string, (string | undefined)[]> = {};
+    for (const [invoice, feePence] of openInvoices.flatMap((i) => [[i, 0], [i, 800]] as const)) {
+      const [tx] = await own.db
+        .insert(bankTransactions)
+        .values({
+          bankAccountId: account!.id,
+          externalId: invoice.number,
+          bookedAt: TODAY,
+          amountPence: invoice.balancePence - feePence,
+          counterparty: invoice.clientName,
+          reference: invoice.number,
+        })
+        .returning();
+      const match = (await suggestMatches(companyId)).find((m) => m.bankTransactionId === tx!.id);
+      (suggested[invoice.number] ??= []).push(
+        match?.target.kind === "invoice_payment" ? match.target.invoiceNumber : undefined,
+      );
+      await own.db.delete(reconciliationMatches).where(eq(reconciliationMatches.bankTransactionId, tx!.id));
+      await own.db.delete(bankTransactions).where(eq(bankTransactions.id, tx!.id));
+    }
+    expect(suggested).toEqual(Object.fromEntries(openInvoices.map((i) => [i.number, [i.number, undefined]])));
+  }, 60_000);
 });

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
 import { createTestDb, type TestDatabase } from "@/db/pglite";
 import { setTestDb, type Database } from "@/db";
 import { bankAccounts, bankTransactions, clients, invoices, payments, reconciliationMatches } from "@/db/schema";
@@ -113,5 +114,70 @@ describe("matching a retainer payment", () => {
         target: expect.objectContaining({ paymentId: payment!.id }),
       }),
     ]);
+  });
+});
+
+describe("matching when two open invoices are for the same amount", () => {
+  /** Due sooner than the invoice being paid, and for another client. */
+  async function otherInvoice() {
+    const [other] = await db.insert(clients).values({ companyId, name: "Amelia Stone" }).returning();
+    const mine = clientId;
+    clientId = other!.id;
+    const inv = await invoice("BWA-0103", "sent", "2026-11-03", "2026-12-03");
+    clientId = mine;
+    return inv;
+  }
+  const numbers = (found: Awaited<ReturnType<typeof suggestMatches>>) =>
+    found.map((s) => [s.bankTransactionId, s.target.kind === "invoice_payment" ? s.target.invoiceNumber : null]);
+
+  it("suggests the one the payment names, not the one due sooner", async () => {
+    await otherInvoice();
+    await invoice("BWA-0115", "sent", "2026-12-01", "2027-01-15");
+    const tx = await credit("tx", "2026-12-02", "Inv BWA 0115 thanks");
+    expect(numbers(await suggestMatches(companyId))).toEqual([[tx.id, "BWA-0115"]]);
+  });
+
+  it("suggests the next one when the best is already matched to another payment", async () => {
+    await otherInvoice();
+    const first = await credit("tx-1", "2026-12-02", "BWA-0103");
+    expect(numbers(await suggestMatches(companyId))).toEqual([[first.id, "BWA-0103"]]);
+    await invoice("BWA-0115", "sent", "2026-12-01", "2026-12-31");
+    const second = await credit("tx-2", "2026-12-02", "Retainer");
+    expect(numbers(await suggestMatches(companyId))).toEqual([[second.id, "BWA-0115"]]);
+  });
+
+  it("suggests each once when both payments arrive together", async () => {
+    await otherInvoice();
+    await invoice("BWA-0115", "sent", "2026-12-01", "2026-12-15");
+    const [a, b] = [await credit("tx-1", "2026-12-02", "Retainer"), await credit("tx-2", "2026-12-02", "Retainer")];
+    const found = numbers(await suggestMatches(companyId));
+    expect(found.map(([id]) => id).sort()).toEqual([a.id, b.id].sort());
+    expect(found.map(([, number]) => number).sort()).toEqual(["BWA-0103", "BWA-0115"]);
+  });
+
+  it("suggests nothing for a second payment naming an invoice already matched", async () => {
+    await otherInvoice();
+    await invoice("BWA-0115", "sent", "2026-12-01", "2026-12-15");
+    await credit("tx-1", "2026-12-02", "BWA-0115");
+    await suggestMatches(companyId);
+    await credit("tx-2", "2026-12-02", "BWA-0115");
+    expect(await suggestMatches(companyId)).toEqual([]);
+  });
+
+  it("doesn't take a payment short of the invoice it names for an overpayment of another", async () => {
+    const other = await otherInvoice();
+    await invoice("BWA-0115", "sent", "2026-12-01", "2026-12-15");
+    await db.update(invoices).set({ netPence: 700_000, grossPence: 700_000 }).where(eq(invoices.id, other.id));
+    const tx = await credit("tx", "2026-12-02", "BWA-0115");
+    await db.update(bankTransactions).set({ amountPence: RETAINER - 800 }).where(eq(bankTransactions.id, tx.id));
+    expect(await suggestMatches(companyId)).toEqual([]);
+  });
+
+  it("still suggests the invoice it names when it's overpaid a little", async () => {
+    await otherInvoice();
+    await invoice("BWA-0115", "sent", "2026-12-01", "2026-12-15");
+    const tx = await credit("tx", "2026-12-02", "BWA-0115");
+    await db.update(bankTransactions).set({ amountPence: RETAINER + 800 }).where(eq(bankTransactions.id, tx.id));
+    expect(numbers(await suggestMatches(companyId))).toEqual([[tx.id, "BWA-0115"]]);
   });
 });

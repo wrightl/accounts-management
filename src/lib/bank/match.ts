@@ -4,7 +4,7 @@
  */
 
 import { clientDisplayName, type ClientNameFields } from "@/lib/clients/display";
-import { fuzzyBestSimilarity, fuzzyIncludes } from "@/lib/bank/fuzzy";
+import { fuzzyBestSimilarity, fuzzyIncludes, normalizeText } from "@/lib/bank/fuzzy";
 
 export interface BankTxLike {
   amountPence: number;
@@ -70,6 +70,19 @@ export const OLD_DEBT_DATE_SCORE = 30;
 function dateScoreForGap(days: number, oldDebt = false): number {
   const score = days > DATE_WINDOW_DAYS ? 0 : Math.max(0, 100 - days * 2);
   return oldDebt ? Math.max(score, OLD_DEBT_DATE_SCORE) : score;
+}
+
+/**
+ * Whether the payment quotes this invoice number in full, however it is
+ * punctuated. Unlike the fuzzy score, which a shared prefix such as "BWA"
+ * already satisfies, this tells one invoice in a series from the next. Never
+ * for a number as short as "12", which is as likely to be part of a date.
+ */
+export function namesInvoice(tx: BankTxLike, invoiceNumber: string | null | undefined): boolean {
+  const parts = normalizeText(invoiceNumber).split(" ").filter(Boolean);
+  if (parts.join("").length < 4) return false;
+  const whole = new RegExp(`(?<![\\p{L}\\p{N}])${parts.join("[^\\p{L}\\p{N}]*")}(?![\\p{L}\\p{N}])`, "iu");
+  return whole.test(referenceHaystack(tx));
 }
 
 function referenceHaystack(tx: BankTxLike): string {
