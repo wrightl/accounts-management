@@ -134,8 +134,8 @@ export async function importTrialBalance(formData: FormData): Promise<ActionResu
         return { ok: false, error: `Choose the bank account or director for: ${names}.` };
       }
 
-      await getDb().transaction(async (tx) => {
-        await writeOpeningBalances(tx, {
+      const claimsOwedAgain = await getDb().transaction(async (tx) => {
+        const owedAgain = await writeOpeningBalances(tx, {
           companyId,
           userId: localUserId,
           asAt,
@@ -170,6 +170,7 @@ export async function importTrialBalance(formData: FormData): Promise<ActionResu
             importedByUserId: localUserId,
           })),
         );
+        return owedAgain;
       });
 
       await writeAudit({
@@ -184,6 +185,7 @@ export async function importTrialBalance(formData: FormData): Promise<ActionResu
           lines: lines.length,
           directors: summary.directorBalances,
           banks: summary.bankBalances,
+          ...(claimsOwedAgain.length > 0 ? { claimsOwedAgain } : {}),
         },
       });
       return { ok: true, id: companyId };

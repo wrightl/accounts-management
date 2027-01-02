@@ -7,6 +7,7 @@ import { guardTenantPage, hasPermission } from "@/lib/auth";
 import { listClients } from "@/lib/clients/queries";
 import { recordScopeFor } from "@/lib/accountant/record-scope";
 import { DisallowClaimButton, RestoreClaimButton } from "@/components/expenses/disallow";
+import { UnsettleClaimButton } from "@/components/ledger/old-claims";
 import { ExpenseReadOnly } from "@/components/expenses/expense-read-only";
 import { canDisallow } from "@/lib/expenses/disallow-rules";
 import { RecordQueries } from "@/components/queries/record-queries";
@@ -60,9 +61,16 @@ export default async function ExpenseDetailPage({
   const detail = await getExpenseDetail(companyId, id, scope);
   if (!detail) notFound();
 
+  const unsettle =
+    detail.expense.status === "in_opening_balance" && allows("books:lock") ? (
+      <UnsettleClaimButton expenseId={id} />
+    ) : null;
+
   // Not the edit form: that is sent every client and order, which the pack doesn't include.
   if (scope === "pack") {
-    return <ExpenseReadOnly companyId={companyId} allows={allows} detail={detail} />;
+    return (
+      <ExpenseReadOnly companyId={companyId} allows={allows} detail={detail} unsettle={unsettle} />
+    );
   }
 
   const listHref = expenseListReturnHref((await cookies()).get(EXPENSE_LIST_COOKIE)?.value);
@@ -83,6 +91,21 @@ export default async function ExpenseDetailPage({
     detail.expense.inboundEmailJobId
       ? getInboundEmailSummary(companyId, detail.expense.inboundEmailJobId)
       : null;
+
+  if (detail.expense.status === "in_opening_balance") {
+    return (
+      <ExpenseReadOnly
+        companyId={companyId}
+        allows={allows}
+        detail={detail}
+        listHref={listHref}
+        unsettle={unsettle}
+        canWriteReceipts={canWrite}
+      >
+        {await emailPanel(await loadInboundJob())}
+      </ExpenseReadOnly>
+    );
+  }
 
   if (detail.expense.status === "disallowed") {
     const [run, job] = await Promise.all([

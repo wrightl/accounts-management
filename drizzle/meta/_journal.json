@@ -1016,6 +1016,13 @@
       "when": 1798735403603,
       "tag": "0144_disallowed_claims",
       "breakpoints": true
+    },
+    {
+      "idx": 145,
+      "version": "7",
+      "when": 1798739849729,
+      "tag": "0145_settled_claims",
+      "breakpoints": true
     }
   ]
 }

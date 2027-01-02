@@ -20,7 +20,8 @@ export type ExpenseStatus =
   | "reimbursable"
   | "reimbursed"
   | "company_paid"
-  | "disallowed";
+  | "disallowed"
+  | "in_opening_balance";
 
 export function expenseStatusLabel(status: ExpenseStatus): string {
   switch (status) {
@@ -36,5 +37,7 @@ export function expenseStatusLabel(status: ExpenseStatus): string {
       return "Company paid";
     case "disallowed":
       return "Not allowed";
+    case "in_opening_balance":
+      return "Included in opening balances";
   }
 }

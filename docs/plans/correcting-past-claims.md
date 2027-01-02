@@ -92,14 +92,18 @@ These are new on main, and both limit what can be claimed later:
 - New column `reimbursements.removed_claims_pence` adds up what was deleted from a run. The run can still say "£X in claims since removed", and the year-end check doesn't report a mismatch.
 - The locked period rules above still apply.
 
-## 3. Settle claims from before the opening balances
+## 3. Settle claims from before the opening balances: built
 
-- After opening balances are saved, if directors have unpaid claims dated on or before that date, Alfa lists them: "Are these already in the opening loan balances?" Each director's claims are ticked by default and any can be left out.
-- The same list can be reached later from Opening balances, so skipping it doesn't lose it.
-- Settled claims get the new status `in_opening_balance`, labelled "Included in opening balances". They stay as valid costs in their own year. They are no longer owed, can't go on a reimbursement, and no longer lower safe to pay.
-- Only claims by people with an opening loan balance are offered. Claims already on an unpaid reimbursement are listed with a link to take them off first.
-- Clearing the opening balances, or moving them to an earlier date, returns the affected claims to Reimbursable in the same transaction.
+The rules are in `src/lib/expenses/settle.ts` and the screens in `src/components/ledger/old-claims.tsx`.
+
+- Once opening balances are saved, Tax & reserves lists unpaid claims dated on or before that date, below the opening balances: "Are these claims already in your opening balances?" The list stays until each is dealt with, so nothing is lost by leaving it.
+- Claims are grouped by person. They are ticked to start with for anyone whose opening loan balance was entered. Anyone else's are listed with a note but not ticked, because a balance of nil and no balance look the same. Settling them is still allowed, and deliberately not refused by the server: a director whose balance came to nil can have claims already counted in it.
+- Settled claims get the status `in_opening_balance`, labelled "Included in opening balances". They stay as valid costs in their own year. They are no longer owed, can't go on a reimbursement, and no longer lower safe to pay. They can't be edited, deleted or marked as not allowed until put back.
+- A claim on an unpaid reimbursement is listed, but has to be taken off that first.
+- A claim's own page has **Put back to reimbursable**. Clearing the opening balances, or moving them to an earlier date, puts back the claims they no longer cover in the same transaction. That includes a trial balance import, which sets the same balances.
+- Allowed in a locked period, because no year's profit, tax or loan balance changes.
 - Permission: `books:lock`, the same as setting opening balances, so an accountant can do it too.
+- The accountant pack still shows a settled claim as owed for periods up to the opening balances date, and not for later ones.
 
 ## 4. Link bank payments to a director's loan
 
@@ -145,7 +149,7 @@ Each uses the permission of the page showing the same records, and an accountant
 Each leaves the app working.
 
 1. **Disallow and restore a claim (built).** Status, permission, shared cost condition, expense and reimbursement screens, bulk action, mileage and use of home rules, accountant pack section, assistant tools, and the status label on web and mobile.
-2. **Settle claims from before the opening balances.**
+2. **Settle claims from before the opening balances (built).**
 3. **Link bank payments to a director's loan.**
 4. **Corporation tax payments** and the opening tax field.
 5. **Delete a disallowed claim permanently.**

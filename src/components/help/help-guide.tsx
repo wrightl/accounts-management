@@ -698,7 +698,9 @@ export function HelpGuide({
             <p className="mt-3 text-sm text-muted">
               Three pages answer &ldquo;how much can we pay ourselves?&rdquo;
               Set the opening balances on Tax &amp; reserves first so the
-              figures are right.
+              figures are right. If anyone still has unpaid claims from before
+              then, Alfa lists them there, so you can mark the ones your opening
+              balances already include and they aren&apos;t paid twice.
             </p>
             <div className="mt-4 space-y-2">
               <Term name="Safe to pay">

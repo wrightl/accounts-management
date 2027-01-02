@@ -81,7 +81,7 @@ function expenseListOrderBy(
       return [
         by(sql`case ${expenses.status}
           when 'pending' then 0 when 'recorded' then 1 when 'reimbursable' then 2
-          when 'reimbursed' then 3 when 'company_paid' then 4 when 'disallowed' then 5 end`),
+          when 'reimbursed' then 3 when 'company_paid' then 4 when 'in_opening_balance' then 5 when 'disallowed' then 6 end`),
         ...tiebreak,
       ];
     case "amount":

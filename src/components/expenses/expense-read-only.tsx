@@ -19,7 +19,8 @@ import { PageHeader } from "@/components/ui/page-header";
 
 /**
  * An expense that can't be edited: for an accountant, limited to what the
- * accountant pack exports, and for everyone once a claim is marked as not allowed.
+ * accountant pack exports, and for everyone once a claim is marked as not
+ * allowed or as included in the opening balances.
  */
 export async function ExpenseReadOnly({
   companyId,
@@ -28,6 +29,8 @@ export async function ExpenseReadOnly({
   listHref = "/expenses",
   run,
   restore,
+  unsettle,
+  canWriteReceipts = false,
   children,
 }: {
   companyId: string;
@@ -38,6 +41,9 @@ export async function ExpenseReadOnly({
   run?: Awaited<ReturnType<typeof getReimbursementForExpense>>;
   /** Shown beside a claim that isn't allowed, for someone who can restore it. */
   restore?: React.ReactNode;
+  /** Shown beside a claim included in the opening balances, for someone who can put it back. */
+  unsettle?: React.ReactNode;
+  canWriteReceipts?: boolean;
   /** Shown under the receipts. */
   children?: React.ReactNode;
 }) {
@@ -102,6 +108,16 @@ export async function ExpenseReadOnly({
           {restore ? <div className="mt-3">{restore}</div> : null}
         </Callout>
       ) : null}
+      {expense.status === "in_opening_balance" ? (
+        <Callout title="Included in your opening balances" className="mt-6">
+          <p>
+            {paidBy ? paidBy.name || paidBy.email : "Someone"} paid for this personally, and what they
+            were owed is in the opening director&apos;s loan balance. It still counts as a cost, but
+            isn&apos;t owed on its own.
+          </p>
+          {unsettle ? <div className="mt-3">{unsettle}</div> : null}
+        </Callout>
+      ) : null}
       <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Card>
           <CardTitle>Amount</CardTitle>
@@ -119,7 +135,7 @@ export async function ExpenseReadOnly({
           ))}
         </dl>
         <div className="space-y-10">
-          <ReceiptPanel expenseId={expense.id} receipts={receipts} canWrite={false} />
+          <ReceiptPanel expenseId={expense.id} receipts={receipts} canWrite={canWriteReceipts} />
           {children}
         </div>
       </div>

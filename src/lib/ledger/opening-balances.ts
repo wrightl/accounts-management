@@ -1,15 +1,16 @@
 import "server-only";
-import { and, eq, inArray } from "drizzle-orm";
-import { bankAccounts, companies, directorLoanEntries, openingBalanceLines } from "@/db/schema";
+import { and, eq, gt, inArray } from "drizzle-orm";
+import {
+  bankAccounts,
+  companies,
+  directorLoanEntries,
+  expenses,
+  openingBalanceLines,
+} from "@/db/schema";
 import { formatIsoDateUk } from "@/lib/dates";
 import type { Tx } from "@/lib/invoices/allocate";
+import { formatExpenseRef } from "@/lib/references";
 
-/**
- * Write the opening position at the last year end before Alfa's records:
- * retained earnings and each director's loan balance, replacing any already
- * set. A null date clears them. Shared by the opening balances form and the
- * trial balance import, so both leave the books the same way.
- */
 /**
  * Remove an imported trial balance: its stored lines, and the opening
  * balance it set on each bank account, except those in `keepBankAccountIds`
@@ -36,6 +37,15 @@ export async function clearImportedTrialBalance(
   await tx.delete(openingBalanceLines).where(eq(openingBalanceLines.companyId, companyId));
 }
 
+/**
+ * Write the opening position at the last year end before Alfa's records:
+ * retained earnings and each director's loan balance, replacing any already
+ * set. A null date clears them. Shared by the opening balances form and the
+ * trial balance import, so both leave the books the same way.
+ *
+ * Claims settled as included in the old balances, but dated after the new ones,
+ * are owed again. Returns their references.
+ */
 export async function writeOpeningBalances(
   tx: Tx,
   input: {
@@ -48,7 +58,7 @@ export async function writeOpeningBalances(
     /** Signed: positive when the company owes the director. */
     directorBalances: readonly { userId: string; pence: number }[];
   },
-): Promise<void> {
+): Promise<string[]> {
   const { companyId, asAt } = input;
   await tx
     .update(companies)
@@ -76,4 +86,16 @@ export async function writeOpeningBalances(
       })),
     );
   }
+  const owedAgain = await tx
+    .update(expenses)
+    .set({ status: "reimbursable" })
+    .where(
+      and(
+        eq(expenses.companyId, companyId),
+        eq(expenses.status, "in_opening_balance"),
+        asAt ? gt(expenses.spentAt, asAt) : undefined,
+      ),
+    )
+    .returning({ refNumber: expenses.refNumber });
+  return owedAgain.map((e) => formatExpenseRef(e.refNumber)).sort();
 }

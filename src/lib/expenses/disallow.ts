@@ -203,6 +203,9 @@ export async function disallowClaims(ctx: Ctx, input: unknown): Promise<ActionRe
         );
       };
       if (claim.status === "disallowed") refuse("This claim is already marked as not allowed.");
+      if (claim.status === "in_opening_balance") {
+        refuse("This claim is included in your opening balances. Put it back to reimbursable first.");
+      }
       if (!canDisallow(claim.status)) {
         refuse("Only an expense someone paid for personally can be marked as not allowed.");
       }
