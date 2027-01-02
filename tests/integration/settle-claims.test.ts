@@ -172,6 +172,27 @@ describe("settling a claim from before the opening balances", () => {
     expect(await listClaimsBeforeOpening(companyId, null)).toEqual([]);
   });
 
+  it("can be chosen for someone whose opening balance was nil, which isn't stored", async () => {
+    // Fran's claims and what Fran owed came to nothing, so this claim is already counted.
+    const mine = await claim({ paidByUserId: fran });
+    await db.transaction((tx) =>
+      writeOpeningBalances(tx as never, {
+        companyId,
+        userId: fran,
+        asAt: AS_AT,
+        reservesPence: 0,
+        directorBalances: [{ userId: fran, pence: 0 }],
+      }),
+    );
+    expect(await listClaimsBeforeOpening(companyId, AS_AT)).toMatchObject([
+      { id: mine.id, hasOpeningBalance: false },
+    ]);
+    expect(await settleOldClaims([mine.id])).toEqual({ ok: true });
+    expect((await saved(mine.id)).status).toBe("in_opening_balance");
+    expect(await loan(fran)).toBe(0);
+    expect(await getReimbursementBalances(companyId)).toEqual([]);
+  });
+
   it("is refused for anything it doesn't cover, and changes none of a selection", async () => {
     const old = await claim();
     await refused(settleOldClaims([old.id]), "Set the opening balances first");

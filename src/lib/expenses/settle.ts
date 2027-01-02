@@ -108,6 +108,11 @@ export async function listClaimsBeforeOpening(
  * Mark unpaid claims as already included in the opening balances: still a cost
  * in their own year, but no longer owed on their own. All of them or none.
  * Allowed in a locked period, because no year's figures change.
+ *
+ * Deliberately allowed for someone with no opening balance: a balance of nil
+ * isn't stored, so it can't be told apart from one nobody entered, and a nil
+ * balance can already include their claims. The list leaves those unticked, with
+ * a note, so settling them is the person's own decision.
  */
 export async function settleClaims(ctx: Ctx, input: unknown): Promise<ActionResult> {
   const { companyId, localUserId } = ctx;
