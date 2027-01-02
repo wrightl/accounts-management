@@ -11,6 +11,7 @@ import {
   reimbursements,
   users,
 } from "@/db/schema";
+import { expenseCountsAsCost } from "@/lib/expenses/accounts-scope";
 import { financialYearEndDate, financialYearStartDate, todayIsoDate } from "@/lib/dates";
 import { addDays } from "@/lib/ledger/corporation-tax";
 import { directorLoanWarnings } from "@/lib/ledger/director-loan";
@@ -60,7 +61,7 @@ async function earliestRecordDate(companyId: string): Promise<string | null> {
   const [exp] = await db
     .select({ d: sql<string | null>`min(${expenses.spentAt})` })
     .from(expenses)
-    .where(and(eq(expenses.companyId, companyId), ne(expenses.status, "pending")));
+    .where(and(eq(expenses.companyId, companyId), expenseCountsAsCost));
   const [div] = await db
     .select({ d: sql<string | null>`min(${dividendDeclarations.declaredAt})` })
     .from(dividendDeclarations)

@@ -1687,7 +1687,12 @@ export async function confirmMatch(companyId: string, matchId: string) {
                         eq(expenses.companyId, companyId),
                     ),
                 )
-                .limit(1);
+                .limit(1)
+                .for('update');
+            if (expense?.status === 'disallowed')
+                throw new ReconciliationError(
+                    "This expense is marked as not allowed, so it can't be linked to a bank payment",
+                );
             const [bankTx] = await tx
                 .select({ amountPence: bankTransactions.amountPence })
                 .from(bankTransactions)

@@ -558,7 +558,7 @@ const FIGURES: Record<FigureId, FigureDefinition> = {
         why: "Costs come off income to give profit, so every one you record lowers the tax you pay.",
         parts: shown(parts),
         notes: [
-          "Counts each expense on the date it was spent, including ones a founder paid and was paid back for. Expenses waiting for review aren't counted.",
+          "Counts each expense on the date it was spent, including ones a founder paid and was paid back for. Expenses waiting for review, and claims marked as not allowed, aren't counted.",
         ],
         source: { label: "Reports", href: between("/reports", range.from, range.to) },
       };

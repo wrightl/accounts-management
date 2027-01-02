@@ -15,6 +15,7 @@ import {
   invoices,
   orders,
 } from "@/db/schema";
+import { expenseCountsAsCost } from "@/lib/expenses/accounts-scope";
 import { clientDisplayNameSql } from "@/lib/clients/sql";
 import { lineNetPence } from "@/lib/money";
 import { margin, rebillPricePence, type Margin } from "@/lib/profitability/rebill";
@@ -99,7 +100,7 @@ export async function listRebillableExpenses(
           eq(expenses.companyId, companyId),
           eq(expenses.billable, true),
           isNotNull(expenses.clientId),
-          ne(expenses.status, "pending"),
+          expenseCountsAsCost,
           opts.clientId ? eq(expenses.clientId, opts.clientId) : undefined,
           notRebilled(opts.invoiceId),
         ),
@@ -136,6 +137,34 @@ export async function checkRebillExpenses(
   return null;
 }
 
+type Tx = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
+
+/** A recharged expense stopped counting as a cost while the invoice was being saved. */
+export class RebillChangedError extends Error {
+  constructor() {
+    super("A recharged expense has just been changed. Reload the page and try again.");
+  }
+}
+
+/**
+ * Hold the recharged expenses until the invoice is saved, so none of them can
+ * be marked as not allowed between checkRebillExpenses and the save.
+ */
+export async function holdRebilledExpenses(
+  tx: Tx,
+  companyId: string,
+  expenseIds: string[],
+): Promise<void> {
+  if (expenseIds.length === 0) return;
+  const held = await tx
+    .select({ id: expenses.id })
+    .from(expenses)
+    .where(and(inArray(expenses.id, expenseIds), eq(expenses.companyId, companyId), expenseCountsAsCost))
+    .orderBy(expenses.id)
+    .for("share");
+  if (held.length !== expenseIds.length) throw new RebillChangedError();
+}
+
 export type ProjectExpense = {
   id: string;
   description: string;
@@ -168,7 +197,7 @@ export async function listProjectExpenses(
     .where(
       and(
         eq(expenses.companyId, companyId),
-        ne(expenses.status, "pending"),
+        expenseCountsAsCost,
         "orderId" in filter
           ? eq(expenses.orderId, filter.orderId)
           : eq(expenses.clientId, filter.clientId),
@@ -284,7 +313,7 @@ export async function listOrderProfitability(
         and(
           eq(expenses.companyId, companyId),
           isNotNull(expenses.orderId),
-          ne(expenses.status, "pending"),
+          expenseCountsAsCost,
         ),
       )
       .groupBy(expenses.orderId),
@@ -403,7 +432,7 @@ export async function listClientProfitability(
         and(
           eq(expenses.companyId, companyId),
           isNotNull(expenses.clientId),
-          ne(expenses.status, "pending"),
+          expenseCountsAsCost,
           inPeriod(expenses.spentAt),
         ),
       )

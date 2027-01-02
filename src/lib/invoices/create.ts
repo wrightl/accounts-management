@@ -10,7 +10,11 @@ import { defaultDueDate } from "@/lib/invoices/status";
 import type { InvoiceParsed } from "@/lib/invoices/schema";
 import { poundsToPence } from "@/lib/money";
 import { periodLockError } from "@/lib/period-lock";
-import { checkRebillExpenses } from "@/lib/profitability/queries";
+import {
+  checkRebillExpenses,
+  holdRebilledExpenses,
+  RebillChangedError,
+} from "@/lib/profitability/queries";
 import { getOrCreateCompanySettings } from "@/lib/settings/queries";
 import type { ActionResult } from "@/actions/result";
 
@@ -100,7 +104,8 @@ export async function createDraftInvoiceRecord(
   );
   if (rebillError) return { ok: false, error: rebillError };
 
-  const invoiceId = await db.transaction(async (tx) => {
+  const save = () => db.transaction(async (tx) => {
+    await holdRebilledExpenses(tx, companyId, rebilledExpenseIds(lineValues));
     const number = await allocateInvoiceNumber(tx, companyId, issueDate);
     const [inv] = await tx
       .insert(invoices)
@@ -123,5 +128,10 @@ export async function createDraftInvoiceRecord(
     return inv.id;
   });
 
-  return { ok: true, id: invoiceId };
+  try {
+    return { ok: true, id: await save() };
+  } catch (e) {
+    if (e instanceof RebillChangedError) return { ok: false, error: e.message };
+    throw e;
+  }
 }

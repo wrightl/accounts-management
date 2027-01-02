@@ -535,6 +535,17 @@ export function HelpGuide({
               <>Export a CSV if you want a paper trail.</>,
             ]}
           />
+          {isSoleTrader ? null : (
+            <p className="mt-3 text-sm text-foreground/90">
+              Claimed something that shouldn&apos;t have been, such as a cost from
+              before the company was incorporated? An admin can open it on{" "}
+              <HelpLink href="/expenses">Expenses</HelpLink> and choose{" "}
+              <strong>Not an allowable claim</strong>, or tick several at once. It
+              is left out of your costs, tax and director&apos;s loans but kept with
+              its receipt. If it was already paid back, it becomes money the person
+              owes the company. You can restore it later.
+            </p>
+          )}
         </section>
 
         <section aria-labelledby="bank">

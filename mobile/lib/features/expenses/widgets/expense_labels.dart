@@ -42,6 +42,7 @@ const statusChipColors = <String, ChipColors>{
   'reimbursable': (foreground: Color(0xFF581C87), background: Color(0xFFF3E8FF)),
   'reimbursed': (foreground: Color(0xFF14532D), background: Color(0xFFDCFCE7)),
   'company_paid': (foreground: Color(0xFF134E4A), background: Color(0xFFCCFBF1)),
+  'disallowed': (foreground: Color(0xFF7F1D1D), background: Color(0xFFFEE2E2)),
 };
 
 Color labelColor(String name) => _labelColors[name] ?? _labelColors['slate']!;

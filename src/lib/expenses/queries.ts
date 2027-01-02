@@ -81,7 +81,7 @@ function expenseListOrderBy(
       return [
         by(sql`case ${expenses.status}
           when 'pending' then 0 when 'recorded' then 1 when 'reimbursable' then 2
-          when 'reimbursed' then 3 when 'company_paid' then 4 end`),
+          when 'reimbursed' then 3 when 'company_paid' then 4 when 'disallowed' then 5 end`),
         ...tiebreak,
       ];
     case "amount":
@@ -230,7 +230,8 @@ export async function listExpenses(
 
 /**
  * One page of the expenses list for the web, with the count and the sterling
- * total of every expense the filters match, across all pages.
+ * total of every expense the filters match, across all pages. Claims marked as
+ * not allowed are listed but left out of the total, unless the list is only those.
  */
 export async function listExpensePage(
   companyId: string,
@@ -247,7 +248,13 @@ export async function listExpensePage(
     filters,
     async () => {
       const [row] = await db
-        .select({ n: count(), amount: sum(expenses.amountPence).mapWith(Number) })
+        .select({
+          n: count(),
+          amount: (filters.status === "disallowed"
+            ? sum(expenses.amountPence)
+            : sql`sum(${expenses.amountPence}) filter (where ${expenses.status} <> 'disallowed')`
+          ).mapWith(Number),
+        })
         .from(expenses)
         .leftJoin(clients, and(eq(expenses.clientId, clients.id), eq(clients.companyId, companyId)))
         .where(and(...expenseListConditions(companyId, filters)));
@@ -266,17 +273,20 @@ export async function getExpenseDetail(
 ) {
   const db = getDb();
   const submitter = alias(users, "submitter");
+  const disallowedBy = alias(users, "disallowed_by");
   const rows = await db
     .select({
       expense: expenses,
       paidBy: users,
       client: clients,
       submitter,
+      disallowedByName: sql<string | null>`coalesce(${disallowedBy.name}, ${disallowedBy.email})`,
     })
     .from(expenses)
     .leftJoin(users, eq(expenses.paidByUserId, users.id))
     .leftJoin(clients, and(eq(expenses.clientId, clients.id), eq(clients.companyId, expenses.companyId)))
     .leftJoin(submitter, eq(expenses.submittedByUserId, submitter.id))
+    .leftJoin(disallowedBy, eq(expenses.disallowedByUserId, disallowedBy.id))
     .where(
       and(
         eq(expenses.id, id),
@@ -308,6 +318,8 @@ export async function getExpenseDetail(
     paidBy: rows[0].paidBy,
     client: rows[0].client,
     submitter: rows[0].submitter,
+    /** Who marked it as not allowed, while it is. */
+    disallowedByName: rows[0].disallowedByName,
     receipts,
   };
 }

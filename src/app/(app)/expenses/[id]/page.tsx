@@ -6,7 +6,9 @@ import { notFound } from "next/navigation";
 import { guardTenantPage, hasPermission } from "@/lib/auth";
 import { listClients } from "@/lib/clients/queries";
 import { recordScopeFor } from "@/lib/accountant/record-scope";
+import { DisallowClaimButton, RestoreClaimButton } from "@/components/expenses/disallow";
 import { ExpenseReadOnly } from "@/components/expenses/expense-read-only";
+import { canDisallow } from "@/lib/expenses/disallow-rules";
 import { RecordQueries } from "@/components/queries/record-queries";
 import { findPossibleDuplicates, getExpenseDetail, listFounders } from "@/lib/expenses/queries";
 import { expenseStatusLabel, type ExpenseStatus } from "@/lib/expenses/categories";
@@ -63,6 +65,44 @@ export default async function ExpenseDetailPage({
     return <ExpenseReadOnly companyId={companyId} allows={allows} detail={detail} />;
   }
 
+  const listHref = expenseListReturnHref((await cookies()).get(EXPENSE_LIST_COOKIE)?.value);
+  const emailPanel = async (job: Awaited<ReturnType<typeof getInboundEmailSummary>> | null) =>
+    job ? (
+      <EmailBodyPanel
+        expenseId={id}
+        email={{
+          fromEmail: job.fromEmail,
+          subject: job.subject,
+          receivedAt: formatInstantDateTime(job.createdAt, await getDateFormat()),
+          hasHtml: job.hasHtml,
+          hasText: job.hasText,
+        }}
+      />
+    ) : null;
+  const loadInboundJob = () =>
+    detail.expense.inboundEmailJobId
+      ? getInboundEmailSummary(companyId, detail.expense.inboundEmailJobId)
+      : null;
+
+  if (detail.expense.status === "disallowed") {
+    const [run, job] = await Promise.all([
+      getReimbursementForExpense(companyId, id),
+      loadInboundJob(),
+    ]);
+    return (
+      <ExpenseReadOnly
+        companyId={companyId}
+        allows={allows}
+        detail={detail}
+        listHref={listHref}
+        run={run}
+        restore={allows("claims:correct") ? <RestoreClaimButton expenseId={id} /> : null}
+      >
+        {await emailPanel(job)}
+      </ExpenseReadOnly>
+    );
+  }
+
   const mileageOwner = await mileageOwnerId(companyId);
   const [founders, clients, orders, rebill, linkedRun, settings, settlements, mileageClaimed] = await Promise.all([
     listFounders(companyId),
@@ -78,9 +118,7 @@ export default async function ExpenseDetailPage({
   const isPending = detail.expense.status === "pending";
   const [paymentSuggestion, inboundJob, duplicates] = await Promise.all([
     isPending ? getPaymentSourceSuggestion(companyId, id) : null,
-    detail.expense.inboundEmailJobId
-      ? getInboundEmailSummary(companyId, detail.expense.inboundEmailJobId)
-      : null,
+    loadInboundJob(),
     isPending ? findPossibleDuplicates(companyId, [id]) : null,
   ]);
   const paymentSource = paymentSuggestion ? paymentSourceSummary(paymentSuggestion) : null;
@@ -96,7 +134,10 @@ export default async function ExpenseDetailPage({
     canWrite && settlements.length === 0 && isExpenseLinkable(detail.expense);
   const originalAmount = expenseOriginalAmount(detail.expense);
 
-  const listHref = expenseListReturnHref((await cookies()).get(EXPENSE_LIST_COOKIE)?.value);
+  const canMarkNotAllowed =
+    allows("claims:correct") &&
+    settings.entityType === "limited_company" &&
+    canDisallow(detail.expense.status);
 
   return (
     <ExpenseSummaryProvider
@@ -264,16 +305,17 @@ export default async function ExpenseDetailPage({
             receipts={detail.receipts}
             canWrite={canWrite}
           />
-          {inboundJob ? (
-            <EmailBodyPanel
-              expenseId={detail.expense.id}
-              email={{
-                fromEmail: inboundJob.fromEmail,
-                subject: inboundJob.subject,
-                receivedAt: formatInstantDateTime(inboundJob.createdAt, await getDateFormat()),
-                hasHtml: inboundJob.hasHtml,
-                hasText: inboundJob.hasText,
+          {await emailPanel(inboundJob)}
+          {canMarkNotAllowed ? (
+            <DisallowClaimButton
+              claim={{
+                id,
+                status: detail.expense.status,
+                spentAt: detail.expense.spentAt,
+                amountPence: detail.expense.amountPence,
+                paidByName: detail.paidBy ? detail.paidBy.name || detail.paidBy.email : null,
               }}
+              openingBalancesAsAt={settings.openingBalancesAsAt}
             />
           ) : null}
         </div>

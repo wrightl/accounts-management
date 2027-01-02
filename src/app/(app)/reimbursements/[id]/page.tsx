@@ -13,6 +13,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { Card, CardTitle, CardValue } from "@/components/ui/card";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
 import { DisplayDate } from "@/components/date-format-provider";
+import { formatGBP } from "@/lib/money";
 import { formatExpenseRef, formatReimbursementRef } from "@/lib/references";
 import { PageHeader } from "@/components/ui/page-header";
 
@@ -80,7 +81,27 @@ export default async function ReimbursementDetailPage({
           <CardTitle>Total</CardTitle>
           <CardValue>{detail.totalFormatted}</CardValue>
         </Card>
+        {detail.disallowedPence > 0 ? (
+          <>
+            <Card>
+              <CardTitle>Allowed</CardTitle>
+              <CardValue>{formatGBP(detail.reimbursement.totalPence - detail.disallowedPence)}</CardValue>
+            </Card>
+            <Card>
+              <CardTitle>Not allowed</CardTitle>
+              <CardValue>{formatGBP(detail.disallowedPence)}</CardValue>
+            </Card>
+          </>
+        ) : null}
       </div>
+      {detail.disallowedPence > 0 ? (
+        <p className="mt-3 text-sm text-muted">
+          Some of these claims have since been marked as not allowed, so{" "}
+          {formatGBP(detail.disallowedPence)} became money{" "}
+          {detail.payee.name || detail.payee.email} owes the company. Their director&apos;s loan shows
+          what is left to pay back.
+        </p>
+      ) : null}
 
       <BankSettlements settlements={settlements} className="mt-6" />
 
@@ -119,6 +140,9 @@ export default async function ReimbursementDetailPage({
                   >
                     {i.expense.description}
                   </Link>
+                  {i.expense.status === "disallowed" ? (
+                    <span className="block text-xs text-warning">Not allowed</span>
+                  ) : null}
                 </TD>
                 <TD>{i.expense.category ?? "—"}</TD>
                 <TD className="text-right">{i.expense.amountFormatted}</TD>

@@ -18,14 +18,16 @@ A company reimbursed directors for costs its accountant later said weren't allow
 - **Admins only** can disallow, restore and delete these claims. Locked periods stay protected for everyone, admins included.
 - **Three related gaps are in scope:** linking bank payments to a director's loan, settling claims from before the opening balances, and recording corporation tax payments.
 
-## 1. Disallow a claim
+## 1. Disallow a claim: built
+
+The rules are in `src/lib/expenses/disallow.ts` and the screens in `src/components/expenses/disallow.tsx`. **Delete permanently** below is part 2 and isn't built.
 
 ### What the person sees
 
 - On an expense that is Reimbursable or Reimbursed, admins get **Not an allowable claim**. It asks for a reason and shows the effect before saving:
-  - Reimbursed: "£X was paid to [director]. They will owe this back to the company."
+  - Reimbursed: "[Director] was paid back £X, and will now owe it to the company."
   - Reimbursable: "The company will no longer owe [director] £X."
-  - Dated on or before the opening balances: "Your opening balances already cover this, so today's loan balance won't change."
+  - Dated on or before the opening balances: "Your opening balances already cover £X of this, so it won't change today's director's loan balances."
 - Several expenses can be selected on the Expenses list and disallowed together with one reason.
 - The expense then shows **Not allowed**, with the reason, who did it and when. It is read-only. Admins get **Restore claim** and **Delete permanently**.
 - The Expenses list has a "Not allowed" filter. These rows are shown but left out of the totals.
@@ -63,8 +65,8 @@ The accountant pack is the exception. It must still load disallowed claims, for 
 The assistant's tools (`src/lib/assistant/tools/records.ts`) share the pack scope:
 
 - `search_expenses` leaves disallowed claims out unless asked for by status, as it does pending ones, so its total stays a total of real costs.
-- `get_expense` gives the reason and date.
-- `get_reimbursement` says how much of the run wasn't allowed. Today it can only say that an amount isn't explained.
+- `get_expense` gives the reason, the date and who marked it.
+- `get_reimbursement` says how much of the run wasn't allowed.
 - No tool can disallow, restore or delete a claim.
 
 ### Mileage and use of home
@@ -142,7 +144,7 @@ Each uses the permission of the page showing the same records, and an accountant
 
 Each leaves the app working.
 
-1. **Disallow and restore a claim.** Status, permission, shared cost condition, expense and reimbursement screens, bulk action, mileage and use of home rules, accountant pack section, assistant tools, and the status label on web and mobile.
+1. **Disallow and restore a claim (built).** Status, permission, shared cost condition, expense and reimbursement screens, bulk action, mileage and use of home rules, accountant pack section, assistant tools, and the status label on web and mobile.
 2. **Settle claims from before the opening balances.**
 3. **Link bank payments to a director's loan.**
 4. **Corporation tax payments** and the opening tax field.

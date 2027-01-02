@@ -89,6 +89,8 @@ export type Figures = {
   /** Expenses dated in the period, whatever the basis. */
   spentInPeriod: PackExpense[];
   awaitingReimbursement: PackExpense[];
+  /** Claims marked as not allowed that were spent, paid back or marked in the period. Counted nowhere. */
+  claimsNotAllowed: PackExpense[];
   /** Expenses dated in the period whose bank payment came after it. */
   paidFromBankLater: PackExpense[];
   otherIncome: PackBankTransaction[];
@@ -153,7 +155,13 @@ export function deriveFigures(data: YearEndData): Figures {
   const { period, company, isLimited, owner } = data;
   const vat = company.vatRegistered;
   const cash = data.basis === "cash";
-  const all = [...data.expenses.values()];
+  // A claim marked as not allowed is loaded only to be listed on its own: it counts nowhere.
+  const all = [...data.expenses.values()].filter((e) => e.status !== "disallowed");
+  const claimsNotAllowed = [...data.expenses.values()].filter(
+    (e) =>
+      e.status === "disallowed" &&
+      [e.spentAt, e.reimbursementPaidOn, e.disallowedOn].some((d) => inPeriod(d, period)),
+  );
 
   const expenseNetPence = (e: PackExpense) => (vat ? e.amountPence - e.vatPence : e.amountPence);
   const paidByOwner = (e: PackExpense) =>
@@ -190,10 +198,11 @@ export function deriveFigures(data: YearEndData): Figures {
     ...spentInPeriod,
     ...awaitingReimbursement,
     ...all.filter((e) => reimbursed.has(e.id)),
+    ...claimsNotAllowed,
     ...(cash ? [] : all.filter(coversIntoPeriod)),
   ]);
   const expenseRef = new Map(
-    all.filter((e) => mentioned.has(e)).map((e) => [e.id, formatExpenseRef(e.refNumber)]),
+    [...data.expenses.values()].filter((e) => mentioned.has(e)).map((e) => [e.id, formatExpenseRef(e.refNumber)]),
   );
 
   const otherIncome = data.bankTransactions.filter((t) =>
@@ -306,7 +315,7 @@ export function deriveFigures(data: YearEndData): Figures {
   const reimbursedEarlier = reimbursementRuns.flatMap((run) =>
     run.expenseIds
       .map((id) => data.expenses.get(id)!)
-      .filter((e) => e.spentAt != null && e.spentAt < period.from)
+      .filter((e) => e.status !== "disallowed" && e.spentAt != null && e.spentAt < period.from)
       .map((expense) => ({ run, expense })),
   );
   // Each expense lands in exactly one part, so the parts add up to owedToPeople.
@@ -392,6 +401,7 @@ export function deriveFigures(data: YearEndData): Figures {
     periodExpenses,
     spentInPeriod,
     awaitingReimbursement,
+    claimsNotAllowed,
     paidFromBankLater,
     otherIncome,
     unmatched,

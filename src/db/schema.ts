@@ -102,6 +102,7 @@ export const expenseStatusEnum = pgEnum("expense_status", [
   "reimbursed", // paid back to the founder
   "company_paid", // paid directly by the company
   "pending", // submitted by email, awaiting review
+  "disallowed", // a claim that shouldn't have been made; kept, but counted nowhere
 ]);
 export const expenseSourceEnum = pgEnum("expense_source", ["manual", "email"]);
 export const expensePaymentSourceEnum = pgEnum("expense_payment_source", [
@@ -1060,6 +1061,14 @@ export const expenses = pgTable(
     coversTo: date("covers_to"),
     /** The team chose to show this note to their accountant (screens and pack). */
     noteSharedWithAccountant: boolean("note_shared_with_accountant").notNull().default(false),
+    /** Set while the claim is marked as not allowed (status "disallowed"), and cleared if it is restored. */
+    disallowedAt: timestamp("disallowed_at", { withTimezone: true }),
+    disallowedByUserId: uuid("disallowed_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    disallowedReason: text("disallowed_reason"),
+    /** The status to go back to if the claim is restored. */
+    disallowedFromStatus: expenseStatusEnum("disallowed_from_status"),
     /** The inbound email this expense came from; one email can create several. */
     inboundEmailJobId: uuid("inbound_email_job_id").references(
       (): AnyPgColumn => inboundEmailJobs.id,
@@ -1080,11 +1089,12 @@ export const expenses = pgTable(
       .where(sql`${t.clientRequestId} is not null`),
     uniqueIndex("uniq_expenses_home_claim")
       .on(t.companyId, t.homeWorkerId, t.homeMonth)
-      .where(sql`${t.homeMonth} is not null`),
+      // A claim marked as not allowed doesn't use up the month.
+      .where(sql`${t.homeMonth} is not null and ${t.disallowedAt} is null`),
     // A sole trader's is one a month for the business, even after a change of owner.
     uniqueIndex("uniq_expenses_home_claim_hours")
       .on(t.companyId, t.homeMonth)
-      .where(sql`${t.homeHours} is not null`),
+      .where(sql`${t.homeHours} is not null and ${t.disallowedAt} is null`),
     index("idx_expenses_inbound_email_job").on(t.inboundEmailJobId),
     index("idx_expenses_status").on(t.status),
     index("idx_expenses_paid_by").on(t.paidByUserId),

@@ -2,6 +2,7 @@ import "server-only";
 import { and, asc, eq, gt, isNull, ne, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { companies, expenses, users } from "@/db/schema";
+import { expenseCountsAsCost } from "@/lib/expenses/accounts-scope";
 import type { MileageClaimed } from "@/lib/expenses/mileage";
 
 type Db = Pick<ReturnType<typeof getDb>, "select">;
@@ -58,7 +59,7 @@ export async function listMileageClaimed(
       and(
         eq(expenses.companyId, companyId),
         gt(expenses.mileageMiles, 0),
-        ne(expenses.status, "pending"),
+        expenseCountsAsCost,
         or(isNull(expenses.vehicleType), eq(expenses.vehicleType, "car_or_van")),
         opts.excludeExpenseId ? ne(expenses.id, opts.excludeExpenseId) : undefined,
       ),

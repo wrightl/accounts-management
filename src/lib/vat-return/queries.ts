@@ -1,7 +1,8 @@
 import "server-only";
-import { and, eq, gte, inArray, lte, ne, notInArray } from "drizzle-orm";
+import { and, eq, gte, inArray, lte, notInArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import { companies, creditNoteLineItems, creditNotes, expenses, invoiceLineItems, invoices } from "@/db/schema";
+import { expenseCountsAsCost } from "@/lib/expenses/accounts-scope";
 import type { VatAccountingScheme } from "@/db/schema";
 import { creditNoteCountsInAccounts, invoiceCountsInAccounts } from "@/lib/invoices/accounts-scope";
 import {
@@ -144,7 +145,7 @@ export async function getVatReturn(
     .where(
       and(
         eq(expenses.companyId, companyId),
-        ne(expenses.status, "pending"),
+        expenseCountsAsCost,
         gte(expenses.spentAt, from),
         lte(expenses.spentAt, to),
       ),

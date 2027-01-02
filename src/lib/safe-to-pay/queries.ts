@@ -1,7 +1,7 @@
 import "server-only";
 import { latestStoredRates } from "@/lib/document-rate";
 import { toSterlingPence } from "@/lib/currency";
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lte, ne, sum } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lte, sum } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   bankAccounts,
@@ -12,6 +12,7 @@ import {
   payments,
   recurringInvoices,
 } from "@/db/schema";
+import { expenseCountsAsCost } from "@/lib/expenses/accounts-scope";
 import { rowOfCompany } from "@/lib/tenant-scope";
 import { parseStatementBalancePence } from "@/lib/bank/summary";
 import { listMilestonesReadyToBill } from "@/lib/close/checklist";
@@ -154,7 +155,7 @@ async function averageMonthlySpendPence(companyId: string, today: string) {
     .where(
       and(
         eq(expenses.companyId, companyId),
-        ne(expenses.status, "pending"),
+        expenseCountsAsCost,
         gt(expenses.spentAt, addDays(today, -90)),
         lte(expenses.spentAt, today),
       ),

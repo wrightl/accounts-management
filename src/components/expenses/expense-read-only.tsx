@@ -1,9 +1,11 @@
+import Link from "next/link";
 import { homeClaimText, savedHomeClaim } from "@/lib/expenses/home";
 import { mileageParts, VEHICLE_LABELS, vehicleTypeOf } from "@/lib/expenses/mileage";
 import { BankSettlements } from "@/components/bank/bank-settlements";
 import { DisplayDate } from "@/components/date-format-provider";
 import { ReceiptPanel } from "@/components/expenses/receipt-panel";
 import { RecordQueries } from "@/components/queries/record-queries";
+import { Callout } from "@/components/ui/callout";
 import { Card, CardTitle, CardValue } from "@/components/ui/card";
 import { listBankSettlements } from "@/lib/bank/settlements";
 import { clientDisplayName } from "@/lib/clients/display";
@@ -11,20 +13,35 @@ import { expenseStatusLabel, type ExpenseStatus } from "@/lib/expenses/categorie
 import type { getExpenseDetail } from "@/lib/expenses/queries";
 import { formatGBP } from "@/lib/money";
 import { formatExpenseRef } from "@/lib/references";
+import type { getReimbursementForExpense } from "@/lib/reimbursements/queries";
 import type { Permission } from "@/lib/roles";
 import { PageHeader } from "@/components/ui/page-header";
 
-/** An expense for someone who can't edit it, limited to what the accountant pack exports. */
+/**
+ * An expense that can't be edited: for an accountant, limited to what the
+ * accountant pack exports, and for everyone once a claim is marked as not allowed.
+ */
 export async function ExpenseReadOnly({
   companyId,
   allows,
   detail,
+  listHref = "/expenses",
+  run,
+  restore,
+  children,
 }: {
   companyId: string;
   allows: (permission: Permission) => boolean;
   detail: NonNullable<Awaited<ReturnType<typeof getExpenseDetail>>>;
+  listHref?: string;
+  /** The paid reimbursement it was on, when it is a claim that isn't allowed. */
+  run?: Awaited<ReturnType<typeof getReimbursementForExpense>>;
+  /** Shown beside a claim that isn't allowed, for someone who can restore it. */
+  restore?: React.ReactNode;
+  /** Shown under the receipts. */
+  children?: React.ReactNode;
 }) {
-  const { expense, paidBy, client, receipts } = detail;
+  const { expense, paidBy, client, receipts, disallowedByName } = detail;
   const settlements = await listBankSettlements(companyId, { expenseId: expense.id });
   const fields: [string, React.ReactNode][] = [
     ["Reference", formatExpenseRef(expense.refNumber)],
@@ -59,7 +76,32 @@ export async function ExpenseReadOnly({
 
   return (
     <div>
-      <PageHeader backHref="/expenses" backLabel="Expenses" title={expense.description} />
+      <PageHeader backHref={listHref} backLabel="Expenses" title={expense.description} />
+      {expense.status === "disallowed" ? (
+        <Callout tone="warning" title="Not an allowable claim" className="mt-6">
+          <p className="whitespace-pre-line">{expense.disallowedReason}</p>
+          <p className="mt-1 text-muted">
+            Marked{disallowedByName ? ` by ${disallowedByName}` : ""}
+            {expense.disallowedAt ? <> on <DisplayDate value={expense.disallowedAt} /></> : null}. It is
+            left out of costs, tax and director&apos;s loans.
+          </p>
+          {run ? (
+            <p className="mt-1">
+              It was paid back to {run.payeeLabel}
+              {run.paidAt ? <> on <DisplayDate value={run.paidAt} /></> : null}, so that
+              became money they owe the company. Their director&apos;s loan shows what is left to pay
+              back.{" "}
+              <Link
+                href={`/reimbursements/${run.reimbursementId}`}
+                className="font-medium text-foreground underline-offset-2 hover:underline"
+              >
+                View reimbursement
+              </Link>
+            </p>
+          ) : null}
+          {restore ? <div className="mt-3">{restore}</div> : null}
+        </Callout>
+      ) : null}
       <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Card>
           <CardTitle>Amount</CardTitle>
@@ -76,7 +118,10 @@ export async function ExpenseReadOnly({
             </div>
           ))}
         </dl>
-        <ReceiptPanel expenseId={expense.id} receipts={receipts} canWrite={false} />
+        <div className="space-y-10">
+          <ReceiptPanel expenseId={expense.id} receipts={receipts} canWrite={false} />
+          {children}
+        </div>
       </div>
       <RecordQueries companyId={companyId} allows={allows} kind="expense" recordId={expense.id} />
     </div>

@@ -42,7 +42,7 @@ export async function GET(
       formatReimbursementRef(detail.reimbursement.refNumber),
     ].join(","),
     "",
-    ["expense_id", "date", "description", "category", "amount_gbp", "ref"].join(","),
+    ["expense_id", "date", "description", "category", "amount_gbp", "ref", "not_allowed"].join(","),
     ...detail.items.map((i) =>
       [
         i.expense.id,
@@ -51,6 +51,7 @@ export async function GET(
         csvCell(i.expense.category ?? ""),
         (i.expense.amountPence / 100).toFixed(2),
         formatExpenseRef(i.expense.refNumber),
+        i.expense.status === "disallowed" ? "yes" : "",
       ].join(","),
     ),
   ];

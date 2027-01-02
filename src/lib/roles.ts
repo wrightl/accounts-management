@@ -49,6 +49,8 @@ export type Permission =
   | "users:manage"
   /** Set the "books locked up to" date and the opening balances. */
   | "books:lock"
+  /** Mark a claim as not allowed, or restore it. Admins only: it changes past profit and what a director owes. */
+  | "claims:correct"
   /** See accountant query threads and reply to them. */
   | "queries:read"
   /** Raise, close and reopen accountant queries. */
@@ -74,6 +76,7 @@ const PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     "settings:manage",
     "users:manage",
     "books:lock",
+    "claims:correct",
     "queries:read",
     "tax:connect",
     "tax:prepare",
